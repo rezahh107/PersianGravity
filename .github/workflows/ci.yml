@@ -2,6 +2,7 @@ name: CI
 
 on:
   push:
+    branches-ignore: ['prs-lab/02240852/g013-runtime']
   pull_request:
 
 permissions:
