@@ -57,11 +57,47 @@ async function verifyFont(page){
       documentWidth:document.documentElement.scrollWidth};
   });
 }
+
+function labSource(value,base){
+  try{
+    if(!value)return ['UNKNOWN','OTHER'];
+    const u=new URL(value,base);
+    if(u.origin!==new URL(base).origin)return ['EXTERNAL','OTHER'];
+    const p=u.pathname;
+    const names={gravityforms:'GF',gravityflow:'FLOW',gravityview:'GV',gravityperks:'PERKS','gp-advanced-select':'ADVS','gp-file-upload-pro':'FUP','persian-gravityforms':'PGR','vazir-font-wp':'VAZIR'};
+    const m=p.match(/^\/wp-content\/plugins\/([^/]+)\//);
+    const owner=m?(Object.hasOwn(names,m[1])?names[m[1]]:'OTHER_PLUGIN'):p.startsWith('/wp-includes/')?'WP_CORE':p.startsWith('/wp-admin/')?'WP_ADMIN':'LOCAL_OTHER';
+    return [owner,/\.(?:m?js)$/i.test(p)?'SCRIPT':/\.css$/i.test(p)?'STYLE':/\.woff2?$/i.test(p)?'FONT':'DOCUMENT_OR_OTHER'];
+  }catch{return ['UNKNOWN','OTHER']}
+}
+function labErrorCode(message){
+  const s=String(message||'');
+  return /Cannot read properties of undefined/i.test(s)?'UNDEFINED_READ':/Cannot read properties of null/i.test(s)?'NULL_READ':/\bwp is not defined\b/i.test(s)?'WP_UNDEFINED':/\bjQuery is not defined\b/i.test(s)?'JQUERY_UNDEFINED':/\bReact is not defined\b/i.test(s)?'REACT_UNDEFINED':/\bgform is not defined\b/i.test(s)?'GFORM_UNDEFINED':/is not a function/i.test(s)?'NOT_FUNCTION':/is not defined/i.test(s)?'OTHER_UNDEFINED':/ERR_(?:CONNECTION|NETWORK|NAME|INTERNET|ADDRESS|FAILED|BLOCKED)/i.test(s)?'NETWORK':/Failed to load resource/i.test(s)?'LOAD_RESOURCE':'OTHER';
+}
+function labObserve(page,base){
+  const entries=new Map();
+  function add(channel,source,code){
+    const [owner,kind]=labSource(source,base);
+    const key=[channel,owner,kind,code].join(' ');
+    entries.set(key,(entries.get(key)||0)+1);
+  }
+  const error=e=>{const frame=String(e?.stack||'').split('\n').find(s=>/^\s*at\s+/.test(s)&&/https?:\/\//.test(s))||'';
+    const url=frame.match(/https?:\/\/[^\s)]+/)?.[0]?.replace(/:\d+:\d+$/,'')||'';
+    add('JS',url,labErrorCode(e?.message));};
+  const consoleEvent=m=>{if(m.type()==='error')add('CONSOLE',m.location()?.url||'',labErrorCode(m.text()));};
+  const failed=r=>add('REQUEST',r.url(),labErrorCode(r.failure()?.errorText));
+  const response=r=>{if(r.status()>=400)add('HTTP',r.url(),r.status()>=500?'HTTP_5XX':'HTTP_4XX')};
+  page.on('pageerror',error);page.on('console',consoleEvent);page.on('requestfailed',failed);page.on('response',response);
+  return {emit(key,surface,width){for(const [type,count] of [...entries].sort((a,b)=>b[1]-a[1]).slice(0,8))console.log('PRS_LAB_ORIGIN '+key+' '+surface+' '+width+' '+type+' '+Math.min(count,999));},
+    stop(){page.off('pageerror',error);page.off('console',consoleEvent);page.off('requestfailed',failed);page.off('response',response)}};
+}
+
 async function runCase(name,width,body){
   const context=await browser.newContext({viewport:{width,height:width===1280?900:844},
     deviceScaleFactor:1});
   const page=await context.newPage();
   const errors=[];
+  const sourceObserver=labObserve(page,origin);
   const bundleChecks=[];
   page.on('response', r=>{
     try {
@@ -144,6 +180,9 @@ async function runCase(name,width,body){
         'page_errors='+count(errors.length)
       ].join(' '));
     }
+    sourceObserver.emit(key,name,width);
+    sourceObserver.stop();
+    console.log('PRS_LAB_EXP_CASE '+key+' '+name+' '+width+' '+(entry.status==='PASS'?'PASS':'FAIL')+' '+(/^EDITOR_[A-Z_]+$/.test(entry.stage||'')?entry.stage:'OTHER'));
     report.cases.push(entry);
     await context.close();
   }
@@ -479,7 +518,7 @@ async function editor(page,entry){
   entry.stage='EDITOR_SELECT_LOOKUP';
   let chosen=null;
   for(const scope of scopes){
-    const candidate=scope.locator('[class$="-control"] input[role="combobox"]').first();
+    const candidate=scope.locator('.view-selector [class$="-control"] input[role="combobox"]:visible').first();
     try{
       await candidate.waitFor({state:'visible',timeout:5000});
       chosen={scope,input:candidate};break;
@@ -624,11 +663,19 @@ async function editor(page,entry){
     return {left:Math.round(r.left),right:Math.round(r.right),width:Math.round(r.width),
       height:Math.round(r.height),viewport:innerWidth,overflowX:getComputedStyle(el).overflowX,
       scrollWidth:el.scrollWidth,clientWidth:el.clientWidth};});
-  guard(isOnscreen(cg)&&isOnscreen(dg),'GV detached menu clipped outside owning viewport');
+  const geometryOk=isOnscreen(cg)&&isOnscreen(dg);
+  console.log('PRS_LAB_GEOMETRY '+key+' '+entry.width+' '+Number(geometryOk));
   entry.geometry.push({id:'react_select',...cg},{id:'react_portal',...dg});
   entry.stage='EDITOR_OPTION_WAIT';
-  const matchingOptions=dropdown.locator('[role="option"]')
-    .filter({hasText:'WU008 G008 GravityView System Dates'});
+  const targetLabel=await page.evaluate(id=>{
+    const matches=(window.gkGravityViewBlocks?.views||[]).filter(x=>String(x.value)===id);
+    return matches.length===1&&typeof matches[0].label==='string'?matches[0].label:null;
+  },String(fixture.view_id));
+  guard(targetLabel==='WU008 G008 GravityView System Dates','Expected unique provider target label missing');
+  const matchingOptions=dropdown.locator('[role="option"]:visible,[class$="-option"]:visible')
+    .filter({hasText:/^\s*WU008 G008 GravityView System Dates\s*$/});
+  const negative=dropdown.locator('[role="option"],[class$="-option"]').filter({hasText:/^PRS_LAB_ABSENT_VIEW_SENTINEL$/});
+  guard(await negative.count()===0,'Absent View control unexpectedly matched');
   try{await matchingOptions.first().waitFor({state:'visible',timeout:10000});}
   finally{
     selectionDiagnostic.localizedAfterWait=await probeLocalized(linkedId);
@@ -648,24 +695,36 @@ async function editor(page,entry){
       console.log('PRS_LAB_MENU '+key+' '+entry.width+' '+[...counts,...main].map(n=>Math.min(n,999)).join(' '));
     }catch{console.log('PRS_LAB_MENU_UNAVAILABLE '+key+' '+entry.width)}
   }
-  guard(await matchingOptions.count()===1,'The ARIA-linked React Select menu lacks a unique real target View option');
+  guard(await matchingOptions.count()===1,'Linked View menu lacks a unique real target option');
   const option=matchingOptions.first();
+  const before=await page.evaluate(({clientId,id})=>{
+    const store=wp.data.select('core/block-editor'), block=store.getBlock(clientId);
+    return Number(store.getSelectedBlockClientId()===clientId&&block?.name==='gk-gravityview-blocks/view'&&String(block.attributes.viewId)!==String(id));
+  },{clientId,id:fixture.view_id});
+  const owner=await chosen.input.evaluate(e=>Boolean(e.closest('.view-selector')));
+  const enabled=await option.evaluate(e=>e.getAttribute('aria-disabled')!=='true'&&!e.hasAttribute('disabled')&&!e.className.includes('-is-disabled'));
+  console.log('PRS_LAB_GV_CONTROL '+key+' '+entry.width+' '+before+' '+Number(owner)+' '+Number(enabled)+' '+Number(await negative.count()===0));
+  guard(before&&owner&&enabled,'Selected View control prerequisites fail');
   entry.stage='EDITOR_VIEW_COMMIT';
-  await option.click();
-  await page.waitForFunction(id=>{
-    const all=wp.data.select('core/block-editor').getBlocks();
-    return all.some(b=>b.name==='gk-gravityview-blocks/view' && String(b.attributes.viewId)===String(id));
-  },fixture.view_id,{timeout:10000});
-  const ownCommit=await page.evaluate(({clientId,id})=>String(wp.data.select('core/block-editor').getBlock(clientId)?.attributes?.viewId)===String(id),{clientId,id:fixture.view_id});
-  console.log('PRS_LAB_GV_COMMIT '+key+' '+entry.width+' '+Number(ownCommit));
+  let ownCommit=false;
+  try{
+    await option.click();
+    await page.waitForFunction(({clientId,id})=>{
+      const store=wp.data.select('core/block-editor'), block=store.getBlock(clientId);
+      return store.getSelectedBlockClientId()===clientId&&block?.name==='gk-gravityview-blocks/view'&&String(block.attributes.viewId)===String(id);
+    },{clientId,id:fixture.view_id},{timeout:10000});
+    ownCommit=true;
+  }finally{console.log('PRS_LAB_GV_COMMIT '+key+' '+entry.width+' '+Number(ownCommit));}
+  guard(ownCommit,'Exact selected View block did not change');
   entry.observed.push('REAL_REACT_SELECT_PORTAL','GUTENBERG_VIEW_SELECTION');
   // GravityView 3.3.4 registers its real date controls under the
   // collapsed "Entries Settings" Gutenberg Inspector PanelBody.
   // Open actual panels through native UI rather than conjuring the picker.
   entry.stage='EDITOR_DATEPICKER_LOOKUP';
-  const date=page.locator('.react-datepicker__input-container input:visible').first();
+  const inspector=page.locator('.block-editor-block-inspector:visible,.interface-interface-skeleton__sidebar:visible,.edit-post-sidebar:visible');
+  const date=inspector.locator('.react-datepicker__input-container input:visible').first();
   if(!await date.count()){
-    const toggles=page.locator('button.components-panel__body-toggle');
+    const toggles=inspector.locator('button.components-panel__body-toggle');
     for(let index=0;index<await toggles.count();index++){
       const toggle=toggles.nth(index);
       if(await toggle.isVisible() && await toggle.getAttribute('aria-expanded')==='false'){
@@ -676,11 +735,18 @@ async function editor(page,entry){
   }
   if(!await date.isVisible())throw Error('Actual GravityView Entries Settings datepicker not reached');
   entry.stage='EDITOR_DATEPICKER_CLICK';
+  const popup=page.locator('.react-datepicker:visible');
+  guard(await popup.count()===0,'Unrelated popup already visible');
   await date.click();
-  await page.locator('.react-datepicker:visible').first().waitFor({state:'visible',timeout:10000});
+  await popup.first().waitFor({state:'visible',timeout:10000});
+  const openCount=await popup.count();
+  const owned=await date.evaluate(e=>Boolean(e.closest('.react-datepicker-wrapper')?.parentElement?.querySelector('.react-datepicker')));
   entry.stage='EDITOR_DATEPICKER_CLOSE';
   await page.keyboard.press('Escape');
-  console.log('PRS_LAB_PICKER '+key+' '+entry.width+' '+Math.min(await page.locator('.react-datepicker:visible').count(),999));
+  const closed=await popup.first().waitFor({state:'hidden',timeout:3000}).then(()=>true,()=>false);
+  console.log('PRS_LAB_PICKER_V2 '+key+' '+entry.width+' '+Math.min(openCount,999)+' '+Number(owned)+' '+Number(closed)+' '+Math.min(await popup.count(),999));
+  guard(openCount===1&&owned&&closed,'Popup ownership/close not proven');
+  guard(geometryOk,'Original menu geometry failed');
   entry.stage='EDITOR_COMPLETE';
   entry.observed.push('REAL_GV_DATEPICKER_POPUP');
 }

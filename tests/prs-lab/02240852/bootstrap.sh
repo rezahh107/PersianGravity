@@ -109,11 +109,13 @@ cp "$lab/instrumented-expanded.mjs" /tmp/prs-lab-source/tests/real-integration/g
 cp "$lab/instrumented-core.mjs" /tmp/prs-lab-source/tests/real-integration/vazir-coexistence-browser.mjs
 cp "$lab/instrumented-runner.sh" /tmp/prs-lab-source/tests/real-integration/g013-run-licensed.sh
 cp "$lab/actor.php" /tmp/prs-lab-source/.prs-actor.php
+cp "$lab/db-state.php" /tmp/prs-lab-source/.prs-db.php
 cp "$lab/runtime.sh" /tmp/prs-lab-source/.prs-runtime.sh
 cd /tmp/prs-lab-source
 node --check tests/real-integration/g013-expanded-browser.mjs
 node --check tests/real-integration/vazir-coexistence-browser.mjs
 php -l .prs-actor.php
+php -l .prs-db.php
 bash -n tests/real-integration/g013-run-licensed.sh
 bash -n .prs-runtime.sh
 sudo useradd --create-home --shell /bin/bash prsprobe

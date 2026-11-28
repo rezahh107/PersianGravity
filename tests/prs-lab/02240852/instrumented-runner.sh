@@ -30,6 +30,11 @@ test "${#WU008_G013_DB_SNAPSHOT_SHA}" -eq 64
 db_compare() { wp db export "$1" --skip-comments --skip-dump-date --order-by-primary >/dev/null 2>&1; }
 uploads_compare() { tar --sort=name --mtime=@0 --owner=0 --group=0 --numeric-owner -C "$WU008_WP_PATH/wp-content" -cf "$1" uploads; }
 db_compare "$WU008_PACKAGE_DIR/prs-baseline.sql" || rm -f "$WU008_PACKAGE_DIR/prs-baseline.sql"
+logical="$WU008_PACKAGE_DIR/prs-logical.json"
+php .prs-db.php capture "$logical" || echo "PRS_LAB_DB_UNAVAILABLE CAPTURE FINAL"
+logical_compare() {
+  php .prs-db.php compare "$logical" "$1" "$2" || echo "PRS_LAB_DB_UNAVAILABLE $1 $2"
+}
 uploads_compare "$WU008_PACKAGE_DIR/prs-baseline.tar" || rm -f "$WU008_PACKAGE_DIR/prs-baseline.tar"
 cleanup() {
   local old_rc=$?
@@ -45,6 +50,7 @@ cleanup() {
   local upload_rc=$?
   wp cache flush >/dev/null 2>&1
   local cache_rc=$?
+  logical_compare CLEANUP FINAL
   echo "PRS_LAB_CLEANUP $deactivate_rc $restore_rc $upload_rc $cache_rc"
   if [ "$restore_rc" -ne 0 ] || [ "$upload_rc" -ne 0 ]; then
     echo "G013 cleanup failed; disposable DB/uploads not restored" >&2
@@ -58,7 +64,9 @@ restore_profile() {
   wp db import "$snapshot" >/dev/null
   rm -rf "$WU008_WP_PATH/wp-content/uploads"
   tar -C "$WU008_WP_PATH/wp-content" -xf "$uploads"
+  logical_compare BEFORE_FLUSH "$locale"
   wp cache flush >/dev/null
+  logical_compare AFTER_FLUSH "$locale"
   db=UNAVAILABLE; uploads_state=UNAVAILABLE
   if test -f "$WU008_PACKAGE_DIR/prs-baseline.sql" && db_compare "$WU008_PACKAGE_DIR/prs-current.sql"; then
     if cmp -s "$WU008_PACKAGE_DIR/prs-baseline.sql" "$WU008_PACKAGE_DIR/prs-current.sql"; then db=EQUAL; else db=DIFFERENT; fi

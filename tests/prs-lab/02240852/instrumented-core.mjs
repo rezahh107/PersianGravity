@@ -51,9 +51,48 @@ const result = {schema:'g013-vazir-coexistence-v1',exact_head:process.env.WU008_
   status:'INCOMPLETE',grid_acceptance:'NOT_PROVEN',pages:[],known_preexisting:['PR #96 historical six System Status overflow findings'],
   limitations:['Same disposable WordPress host; profiles run sequentially with plugin activation and state restoration.',
     'Not proof of Owner deployed Vazir settings, screen-reader speech, all possible GravityView editor portals or third-party frontends.']};
+
+function labSource(value,base){
+  try{
+    if(!value)return ['UNKNOWN','OTHER'];
+    const u=new URL(value,base);
+    if(u.origin!==new URL(base).origin)return ['EXTERNAL','OTHER'];
+    const p=u.pathname;
+    const names={gravityforms:'GF',gravityflow:'FLOW',gravityview:'GV',gravityperks:'PERKS','gp-advanced-select':'ADVS','gp-file-upload-pro':'FUP','persian-gravityforms':'PGR','vazir-font-wp':'VAZIR'};
+    const m=p.match(/^\/wp-content\/plugins\/([^/]+)\//);
+    const owner=m?(Object.hasOwn(names,m[1])?names[m[1]]:'OTHER_PLUGIN'):p.startsWith('/wp-includes/')?'WP_CORE':p.startsWith('/wp-admin/')?'WP_ADMIN':'LOCAL_OTHER';
+    return [owner,/\.(?:m?js)$/i.test(p)?'SCRIPT':/\.css$/i.test(p)?'STYLE':/\.woff2?$/i.test(p)?'FONT':'DOCUMENT_OR_OTHER'];
+  }catch{return ['UNKNOWN','OTHER']}
+}
+function labErrorCode(message){
+  const s=String(message||'');
+  return /Cannot read properties of undefined/i.test(s)?'UNDEFINED_READ':/Cannot read properties of null/i.test(s)?'NULL_READ':/\bwp is not defined\b/i.test(s)?'WP_UNDEFINED':/\bjQuery is not defined\b/i.test(s)?'JQUERY_UNDEFINED':/\bReact is not defined\b/i.test(s)?'REACT_UNDEFINED':/\bgform is not defined\b/i.test(s)?'GFORM_UNDEFINED':/is not a function/i.test(s)?'NOT_FUNCTION':/is not defined/i.test(s)?'OTHER_UNDEFINED':/ERR_(?:CONNECTION|NETWORK|NAME|INTERNET|ADDRESS|FAILED|BLOCKED)/i.test(s)?'NETWORK':/Failed to load resource/i.test(s)?'LOAD_RESOURCE':'OTHER';
+}
+function labObserve(page,base){
+  const entries=new Map();
+  function add(channel,source,code){
+    const [owner,kind]=labSource(source,base);
+    const key=[channel,owner,kind,code].join(' ');
+    entries.set(key,(entries.get(key)||0)+1);
+  }
+  const error=e=>{const frame=String(e?.stack||'').split('\n').find(s=>/^\s*at\s+/.test(s)&&/https?:\/\//.test(s))||'';
+    const url=frame.match(/https?:\/\/[^\s)]+/)?.[0]?.replace(/:\d+:\d+$/,'')||'';
+    add('JS',url,labErrorCode(e?.message));};
+  const consoleEvent=m=>{if(m.type()==='error')add('CONSOLE',m.location()?.url||'',labErrorCode(m.text()));};
+  const failed=r=>add('REQUEST',r.url(),labErrorCode(r.failure()?.errorText));
+  const response=r=>{if(r.status()>=400)add('HTTP',r.url(),r.status()>=500?'HTTP_5XX':'HTTP_4XX')};
+  page.on('pageerror',error);page.on('console',consoleEvent);page.on('requestfailed',failed);page.on('response',response);
+  return {emit(key,surface,width){for(const [type,count] of [...entries].sort((a,b)=>b[1]-a[1]).slice(0,8))console.log('PRS_LAB_ORIGIN '+key+' '+surface+' '+width+' '+type+' '+Math.min(count,999));},
+    stop(){page.off('pageerror',error);page.off('console',consoleEvent);page.off('requestfailed',failed);page.off('response',response)}};
+}
+
+const failedCases=[];
 try {
   for (const width of [1280,390]) {
-    const context = await browser.newContext({viewport:{width,height:width===1280?900:844},deviceScaleFactor:1});
+    for (const spec of pages) {
+    let context=null,events=null,sourceObserver=null,phase='LOGIN';
+    try {
+    context = await browser.newContext({viewport:{width,height:width===1280?900:844},deviceScaleFactor:1});
     const page = await context.newPage();
     const response = await page.goto(manifest.login_url,{waitUntil:'domcontentloaded'});
     if (!response?.ok()) throw Error('Real WordPress login page inaccessible');
@@ -61,8 +100,9 @@ try {
     await page.locator('#user_pass').fill(process.env.WU008_ADMIN_PASSWORD);
     await Promise.all([page.waitForURL(u=>!u.pathname.includes('wp-login.php')),
       page.locator('#wp-submit').click()]);
-    for (const spec of pages) {
-      const events=observePageEvents(page);
+      phase='NAVIGATE';
+      events=observePageEvents(page);
+      sourceObserver=labObserve(page,origin);
       const fontChecks=[];
       const fontListener=r=>{
         try{
@@ -76,6 +116,7 @@ try {
       const call = await page.goto(spec.url,{waitUntil:'domcontentloaded'});
       if (!call?.ok()) throw Error('Authenticated page unavailable: ' + spec.name + ' ' + call?.status());
       await page.locator(spec.selector).first().waitFor({state:'attached',timeout:12000});
+      phase='INTERACTION';
       // Existing exact-vendor fixtures are already created by earlier WU008 steps.
       // Exercise their actual dynamic controls rather than asserting static CSS only.
       let interaction=null;
@@ -101,13 +142,16 @@ try {
         const relevant=r=>{try{return r.method()==='POST'&&new URL(r.url()).origin===origin&&new URLSearchParams(r.postData()||'').get('gform_submit')===String(id)}catch{return false}};
         const req=r=>{if(relevant(r))gfPosts++},res=r=>{if(relevant(r.request())&&r.status()>=200&&r.status()<400)gfResponses++};
         page.on('request',req);page.on('response',res);
+        try {
         await page.keyboard.press('Enter');
         const error=page.locator('#field_'+id+'_1.gfield_error, #gform_wrapper_'+id+' .gform_validation_errors');
         await error.first().waitFor({state:'visible',timeout:20000});
         if(await field.inputValue()!=='' || await error.count()===0)
           throw Error('GF server-side required-field validation not observed');
-        page.off('request',req);page.off('response',res);
-        console.log('PRS_LAB_GF '+prefix+' '+width+' '+Math.min(gfPosts,999)+' '+Math.min(gfResponses,999));
+        }finally{
+          page.off('request',req);page.off('response',res);
+          console.log('PRS_LAB_GF '+prefix+' '+width+' '+Math.min(gfPosts,999)+' '+Math.min(gfResponses,999));
+        }
         // No valid submission/entry is created; the page is deliberately
         // captured in its authentic failed-validation state for both profiles.
       }
@@ -125,6 +169,8 @@ try {
         const selectRoot='#field_'+formId+'_'+selectId;
         await page.locator(selectRoot+' .ts-wrapper').waitFor({state:'visible',timeout:15000});
         const search=page.locator(selectRoot+' .ts-control input').first();
+        const native=page.locator('#input_'+formId+'_'+selectId);
+        const initial=await native.inputValue();
         await search.focus();
         // The previous .ts-control count() checked existence, not focus.
         // Verify that an actual editable control received keyboard focus.
@@ -137,7 +183,8 @@ try {
         await page.keyboard.press('Enter');
         const selected=await page.locator('#input_'+formId+'_'+selectId).inputValue();
         console.log('PRS_LAB_GP '+prefix+' '+width+' '+(selected==='beta-email'?'TARGET':selected?'OTHER':'EMPTY'));
-        if(!selected)throw Error('Advanced Select interaction did not synchronize native value');
+        console.log('PRS_LAB_GP_CONTROL '+prefix+' '+width+' '+(initial==='beta-email'?'TARGET':initial?'OTHER':'EMPTY')+' '+(selected==='beta-email'?'TARGET':selected?'OTHER':'EMPTY'));
+        if(initial==='beta-email'||selected!=='beta-email')throw Error('Advanced Select exact target transition not proven');
         // Pressing ArrowDown/Enter must not strand focus outside Tom Select.
         const focusedAfter=await page.evaluate(selector=>{
           const root=document.querySelector(selector);
@@ -187,6 +234,7 @@ try {
           !['rows','headers','empty','loading','mode','enableRtl'].every(k=>first[k]===second[k]))
           throw Error('Authentic AG Grid was not stably ready '+spec.name+'/'+width);
       }
+      phase='MEASURE';
       const data = await page.evaluate(async () => {
         await document.fonts.ready;
         const css = (sel) => {
@@ -267,8 +315,10 @@ try {
         }finally{await cdp.detach()}
       }catch{examined=-1;glyphs=-1}
       console.log('PRS_LAB_FONT '+prefix+' '+spec.name+' '+width+' '+Math.min(fontChecks.length,999)+' '+(fc?Math.min(fc.filter(x=>x===1).length,999):-1)+' '+examined+' '+Math.min(glyphs,99999));
+      phase='EVENT_GUARD';
       const observed = {name:spec.name,width, ...data,interaction,
         ...events.snapshot()};
+      console.log('PRS_LAB_EVENT_COUNTS '+prefix+' '+spec.name+' '+width+' '+[observed.page_errors.length,observed.console_errors.length,observed.font_network.filter(x=>x.status!==200).length].map(x=>Math.min(x,999)).join(' '));
       if(observed.font_network.some(x=>x.status!==200))
         throw Error('WOFF2 response not HTTP 200 '+spec.name+' '+width);
       if(observed.page_errors.length||observed.console_errors.length)
@@ -287,16 +337,28 @@ try {
       }
       if(locale==='fa_IR'&&data.direction!=='rtl')
         observed.rtl_diagnostic.html_root_ltr_anomaly=true;
+      phase='SCREENSHOT';
       if (['overview','gravity-form','gravityview','gravityperks'].includes(spec.name)) {
         const image=prefix + '-' + spec.name + '-' + width + '.jpg';
         await page.screenshot({path:path.join(root,image),type:'jpeg',quality:76,fullPage:true});
         observed.image=image;
       }
       result.pages.push(observed);
-      events.stop();
+      phase='DONE';
+      console.log('PRS_LAB_CORE_CASE '+prefix+' '+spec.name+' '+width+' PASS DONE');
+    }catch(error){
+      failedCases.push({name:spec.name,width,phase});
+      console.log('PRS_LAB_CORE_CASE '+prefix+' '+spec.name+' '+width+' FAIL '+phase);
+      console.error(String(error));
+    }finally{
+      if(sourceObserver){sourceObserver.emit(prefix,spec.name,width);sourceObserver.stop();}
+      if(events)events.stop();
+      if(context)await context.close();
     }
-    await context.close();
+    }
   }
+  console.log('PRS_LAB_CORE_COVERAGE '+prefix+' '+result.pages.length+' '+failedCases.length);
+  if(failedCases.length)throw Error('Diagnostic case failures; original acceptance not achieved');
   for (const width of [1280,390]) {
     const cases=result.pages.filter(p=>p.width===width);
     const samePage=cases.some(p=>p.faces?.some(f=>/vazirmatn/i.test(f.family)&&f.status==='loaded')&&
