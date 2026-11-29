@@ -1,6 +1,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { chromium } from 'playwright';
+import { classifyPageErrorOwner } from './vazir-page-events.mjs';
 import { exactGravityViewLabel, gravityViewOptionElements, gravityViewOptionSelector, gravityViewTargetLabel } from './g013-gravityview-option.mjs';
 
 const profile=process.argv[2], locale=process.argv[3];
@@ -68,12 +69,7 @@ async function runCase(name,width,body){
     const subtype=/Cannot read properties of undefined/i.test(msg)?'UNDEFINED_READ':
       /Cannot read properties of null/i.test(msg)?'NULL_READ':
       /is not a function/i.test(msg)?'NOT_FUNCTION':'OTHER';
-    const firstFrame=String(err?.stack||'').split('\n').find(x=>/https?:\/\/|blob:/i.test(x))||'';
-    const owner=/\/wp-content\/plugins\/gravityview/i.test(firstFrame)?'GRAVITYVIEW':
-      /\/wp-content\/plugins\/persiangravity/i.test(firstFrame)?'PERSIANGRAVITY':
-      /\/wp-includes\//i.test(firstFrame)?'WP_CORE':
-      /\/wp-admin\//i.test(firstFrame)?'WP_ADMIN':
-      /\/wp-content\/plugins\//i.test(firstFrame)?'OTHER_PLUGIN':'UNKNOWN';
+    const owner=classifyPageErrorOwner(err?.stack,origin);
     errors.push({name,subtype,owner}); // Never emit raw JS exception text or URLs.
   });
   const entry={name,width,status:'INCONCLUSIVE',font:null,geometry:[],observed:[],screenshot:null};
@@ -449,8 +445,8 @@ async function editor(page,entry){
     const toggle=page.locator(
       'button.editor-header__settings-toggle,button.edit-post-header__settings,.edit-post-header__settings button'
     ).first();
-    guard(await toggle.isVisible(),'Real Gutenberg Settings sidebar toggle unavailable');
-    await toggle.click();
+    if(await toggle.isVisible())await toggle.click();
+    else await page.keyboard.press('Control+Shift+Comma');
     await page.waitForFunction(()=>{
       try{return wp.data.select('core/edit-post')?.isEditorSidebarOpened?.()===true;}
       catch{return false;}

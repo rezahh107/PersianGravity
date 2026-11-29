@@ -1,3 +1,4 @@
+import { classifyPageErrorOwner } from './vazir-page-events.mjs';
 import { exactGravityViewLabel, gravityViewTargetLabel } from './g013-gravityview-option.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
@@ -250,4 +251,15 @@ test('GravityView option identification uses the exact source View ID and full l
   assert.equal(gravityViewTargetLabel('17',[...views,{value:'42',label:views[0].label}]),null);
   assert.equal(gravityViewTargetLabel('17',[{value:'17',label:'Dates (local) (#29)'}]),null);
   assert.equal(gravityViewTargetLabel('99',views),null);
+});
+
+test('Expanded page error provenance uses the installed plugin basename and site origin',()=>{
+  const site='http://127.0.0.1:8080';
+  const stack=source=>'TypeError: synthetic\n    at callback ('+source+':12:9)';
+  assert.equal(classifyPageErrorOwner(stack(site+'/wp-content/plugins/persian-gravityforms/assets/a.js'),site),'PERSIANGRAVITY');
+  assert.equal(classifyPageErrorOwner(stack(site+'/wp-content/plugins/gravityview/assets/a.js'),site),'GRAVITYVIEW');
+  assert.equal(classifyPageErrorOwner(stack(site+'/wp-content/plugins/gravityview-other/assets/a.js'),site),'OTHER_PLUGIN');
+  assert.equal(classifyPageErrorOwner(stack(site+'/wp-includes/js/core.js'),site),'WP_CORE');
+  assert.equal(classifyPageErrorOwner(stack('https://unrelated.invalid/wp-content/plugins/gravityview/a.js'),site),'UNKNOWN');
+  assert.equal(classifyPageErrorOwner('TypeError: '+site+'/wp-content/plugins/gravityview/a.js',site),'UNKNOWN');
 });

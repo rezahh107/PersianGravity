@@ -27,3 +27,21 @@ export function observePageEvents(page) {
     },
   };
 }
+
+export function classifyPageErrorOwner(stack,siteOrigin) {
+  const frame=String(stack||'').split('\n')
+    .find(line=>/^\s*at\s/.test(line)&&/https?:\/\//i.test(line));
+  const location=frame?.match(/https?:\/\/[^\s)]+/i)?.[0];
+  if(!location)return 'UNKNOWN';
+  let url;
+  try{url=new URL(location.replace(/:\d+:\d+$/,''));}
+  catch{return 'UNKNOWN';}
+  if(url.origin!==siteOrigin)return 'UNKNOWN';
+  const plugin=url.pathname.match(/^\/wp-content\/plugins\/([^/]+)\//)?.[1];
+  if(plugin==='gravityview')return 'GRAVITYVIEW';
+  if(plugin==='persian-gravityforms')return 'PERSIANGRAVITY';
+  if(plugin)return 'OTHER_PLUGIN';
+  if(url.pathname.startsWith('/wp-includes/'))return 'WP_CORE';
+  if(url.pathname.startsWith('/wp-admin/'))return 'WP_ADMIN';
+  return 'UNKNOWN';
+}
