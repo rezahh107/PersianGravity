@@ -55,7 +55,7 @@ for(const [name,mutate] of [
   ['duplicate scene',d=>d.cases[0]=d.cases[1]],
   ['clipped retained control',d=>d.cases[1].geometry[0].right=4500],
   ['duplicate geometry',d=>d.cases[1].geometry[1]=d.cases[1].geometry[0]],
-  ['unsafe screenshot path',d=>d.cases[2].screenshot='../../secret.txt'],
+  ['unsafe screenshot path',d=>d.cases[1].screenshot='../../secret.txt'],
   ['changed locale',d=>d.locale='en_US'],
   ['obsolete excluded scenario',d=>d.cases[0].name='fup-crop'],
 ])test('reject '+name,()=>{
