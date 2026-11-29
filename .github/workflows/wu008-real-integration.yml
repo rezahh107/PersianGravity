@@ -1196,6 +1196,7 @@ jobs:
           node --test tests/real-integration/vazir-release-verify.test.mjs
           node --test tests/real-integration/vazir-evidence-check.test.mjs
           node --test tests/real-integration/g013-safe-qualification-diagnostic.test.mjs
+          node --test tests/real-integration/g013-run-licensed.test.mjs
 
       - name: Stage privacy-checked bounded evidence for upload
         if: always()
@@ -1755,6 +1756,21 @@ jobs:
                 printf 'G013 stage=%s\n' "$phase_marker" | tee -a "$GITHUB_STEP_SUMMARY" ;;
             esac
           fi
+          # Validate the entire bounded byte sequence, then emit only the checked
+          # line (never cat the original file after a line-oriented check).
+          publish_g013_safe_summary() {
+            local source="$1" pattern="$2" line='' size
+            local LC_ALL=C
+            export LC_ALL
+            [[ -f "$source" ]] || return 1
+            size=$(wc -c < "$source") || return 1
+            (( size >= 2 && size <= 16385 )) || return 1
+            IFS= read -r -n 16385 line < "$source" || return 1
+            [[ ${#line} -le 16384 && "$line" =~ ^[[:print:]]+$ ]] || return 1
+            printf '%s\n' "$line" | cmp -s -- "$source" - || return 1
+            printf '%s\n' "$line" | grep -Eq -- "$pattern" || return 1
+            printf '%s\n' "$line" | tee -a "$GITHUB_STEP_SUMMARY"
+          }
           # Private G013 scenes never enter public artifacts. Disclose only
           # fixed case identities and enum status after validating the entire line.
           expanded_dir="$private_dir/artifacts/g013-acceptance-private"
@@ -1774,12 +1790,11 @@ jobs:
             blocker='(UNKNOWN|NONE|IFRAME|DIALOG|POPOVER|NOTICE|HEADER|SIDEBAR|ADMINBAR|EDITOR|OTHER|\?)/(UNKNOWN|BLOCKED|ENABLED|\?)'
             owner='(NONE|GRAVITYVIEW|PERSIANGRAVITY|WP_CORE|WP_ADMIN|OTHER_PLUGIN|UNKNOWN|\?)'
             select='(MAIN|FRAME|UNKNOWN|\?)/(YES|NO|UNKNOWN|\?)/(TRUE|FALSE|MISSING|OTHER|UNKNOWN|\?)/(TRUE|FALSE|MISSING|OTHER|UNKNOWN|\?)/(TRUE|FALSE|MISSING|OTHER|UNKNOWN|\?)'
-            diagnostic="(\[blocks=${num}/${num},ready=(YES|NO|UNKNOWN),editor=(PAGE|OTHER|UNKNOWN),id=(VALID|UNKNOWN),frames=${num},canvas=${num}/${num}/${num},canvasClick=${click},list=(VISIBLE|NOT_VISIBLE),items=${num},roles=${num}/${num}/${num},classItems=${num},identity=${num}/${num},selection=${sel}/${sel}/${sel},listClick=${click},probe=${probe},ui=${num}/${num}/${num},frame=${frame},hiddenWhy=(NONE|HTML|ARIA|CSS|UNKNOWN|\?),error=(NONE|TypeError|ReferenceError|SyntaxError|RangeError|OtherError|\?)/(NONE|UNDEFINED_READ|NULL_READ|NOT_FUNCTION|OTHER|\?),action=${action}/${action},parent=(UNKNOWN|NONE|FRAME|OTHER|\?)/(UNKNOWN|ZERO|OFFSCREEN|PARTIAL|IN_VIEW|\?),blocker=${blocker},owner=${owner},dismiss=(NOT_ATTEMPTED|ESC_SENT|BLOCKED|CLEARED|\?)/(UNKNOWN|DIALOG|FRAME|OTHER|NONE|\?),select=${select},menuFocus=${num}/${num}/${num}/${num},menuClick=${num}/${num}/${num}/${num},menuEnd=${num}/${num}/${num}/${num}/(YES|NO|UNKNOWN|\?),link=(CONTROLS|OWNS|MISSING|INVALID|\?)/${num}/(LISTBOX|OTHER|MISSING|\?)/(YES|NO|UNKNOWN|\?)/${num}/${num}\])?"
+            diagnostic="(\[blocks=${num}/${num},ready=(YES|NO|UNKNOWN|\?),editor=(PAGE|OTHER|UNKNOWN|\?),id=(VALID|UNKNOWN),frames=${num},canvas=${num}/${num}/${num},canvasClick=${click},list=(VISIBLE|NOT_VISIBLE),items=${num},roles=${num}/${num}/${num},classItems=${num},identity=${num}/${num},selection=${sel}/${sel}/${sel},listClick=${click},probe=${probe},ui=${num}/${num}/${num},frame=${frame},hiddenWhy=(NONE|HTML|ARIA|CSS|UNKNOWN|\?),error=(NONE|TypeError|ReferenceError|SyntaxError|RangeError|OtherError|\?)/(NONE|UNDEFINED_READ|NULL_READ|NOT_FUNCTION|OTHER|\?),action=${action}/${action},parent=(UNKNOWN|NONE|FRAME|OTHER|\?)/(UNKNOWN|ZERO|OFFSCREEN|PARTIAL|IN_VIEW|\?),blocker=${blocker},owner=${owner},dismiss=(NOT_ATTEMPTED|ESC_SENT|BLOCKED|CLEARED|\?)/(UNKNOWN|DIALOG|FRAME|OTHER|NONE|\?),select=${select},menuFocus=${num}/${num}/${num}/${num},menuClick=${num}/${num}/${num}/${num},menuEnd=${num}/${num}/${num}/${num}/(YES|NO|UNKNOWN|\?),link=(CONTROLS|OWNS|MISSING|INVALID|\?)/${num}/(LISTBOX|OTHER|MISSING|\?)/(YES|NO|UNKNOWN|\?)/${num}/${num}\])?"
             permitted="(PASS|FAIL|NOT_PROVEN|NOT_CAPTURED)(@(perks-admin|gv-block-editor)-(1280|390)(:${stages})?${diagnostic})?,cases=[PNFU]{4}"
-            if node tests/real-integration/g013-expanded-check.mjs safe "$expanded_dir" >"$safe_expanded" 2>>"$private_dir/diagnostics.log" &&
-              [[ "$(wc -l < "$safe_expanded")" -eq 1 ]] &&
-              grep -Eq "^G013 expanded baseline-fa_IR=${permitted} baseline-en_US=${permitted} with-vazir-fa_IR=${permitted} with-vazir-en_US=${permitted}$" "$safe_expanded"; then
-              cat "$safe_expanded" | tee -a "$GITHUB_STEP_SUMMARY"
+            if node tests/real-integration/g013-expanded-check.mjs safe "$expanded_dir" >"$safe_expanded" 2>>"$private_dir/diagnostics.log"; then
+              # Optional diagnostics must not override the qualification result.
+              publish_g013_safe_summary "$safe_expanded" "^G013 expanded baseline-fa_IR=${permitted} baseline-en_US=${permitted} with-vazir-fa_IR=${permitted} with-vazir-en_US=${permitted}$" 2>>"$private_dir/diagnostics.log" || :
             fi
           fi
           if (( qualification_rc != 0 )); then
@@ -1789,10 +1804,7 @@ jobs:
             safe_result="$private_dir/g013-safe-result.txt"
             if node tests/real-integration/g013-safe-qualification-diagnostic.mjs \
               "$private_dir/diagnostics.log" >"$safe_result" 2>>"$private_dir/diagnostics.log"; then
-              if [[ "$(wc -l < "$safe_result")" -eq 1 ]] &&
-                grep -Eq '^G013 safe_diagnostic=[A-Z_]+ captured_profiles=[0-4]/4 baseline-fa_IR=(PASS|FAIL|NOT_PROVEN|NOT_CAPTURED) baseline-en_US=(PASS|FAIL|NOT_PROVEN|NOT_CAPTURED) with-vazir-fa_IR=(PASS|FAIL|NOT_PROVEN|NOT_CAPTURED) with-vazir-en_US=(PASS|FAIL|NOT_PROVEN|NOT_CAPTURED)$' "$safe_result"; then
-                cat "$safe_result" | tee -a "$GITHUB_STEP_SUMMARY"
-              fi
+              publish_g013_safe_summary "$safe_result" '^G013 safe_diagnostic=(NEW_DOCUMENT_OVERFLOW|GRID_MODE_DIFFERENCE|ENGLISH_GRID_MODE|PROFILE_ENVIRONMENT_DIFFERENCE|UNADMITTED_FONT_FAMILY|UNADMITTED_FONT_WEIGHT|UNAPPROVED_EVIDENCE_FIELD|UNSAFE_EVIDENCE_VALUE|FONT_OR_BROWSER_OBSERVATION|EVIDENCE_COVERAGE|GRID_STATUS_INCONSISTENT|IDENTITY_OR_SETTINGS|OTHER_PUBLIC_BOUNDARY|OTHER_EVIDENCE_BOUNDARY|NO_RECOGNIZED_ERROR) captured_profiles=[0-4]/4 baseline-fa_IR=(PASS|FAIL|NOT_PROVEN|NOT_CAPTURED) baseline-en_US=(PASS|FAIL|NOT_PROVEN|NOT_CAPTURED) with-vazir-fa_IR=(PASS|FAIL|NOT_PROVEN|NOT_CAPTURED) with-vazir-en_US=(PASS|FAIL|NOT_PROVEN|NOT_CAPTURED) input_status=(READ|UNAVAILABLE|OVERSIZE) profile_records=[0-9]{1,7} duplicate_records=[0-9]{1,7} unknown_records=[0-9]{1,7} conflicting_profiles=[0-4] failure_records=[0-9]{1,7} reason_counts=(NONE|(NEW_DOCUMENT_OVERFLOW|GRID_MODE_DIFFERENCE|ENGLISH_GRID_MODE|PROFILE_ENVIRONMENT_DIFFERENCE|UNADMITTED_FONT_FAMILY|UNADMITTED_FONT_WEIGHT|UNAPPROVED_EVIDENCE_FIELD|UNSAFE_EVIDENCE_VALUE|FONT_OR_BROWSER_OBSERVATION|EVIDENCE_COVERAGE|GRID_STATUS_INCONSISTENT|IDENTITY_OR_SETTINGS|OTHER_PUBLIC_BOUNDARY|OTHER_EVIDENCE_BOUNDARY):[1-9][0-9]{0,6}(,(NEW_DOCUMENT_OVERFLOW|GRID_MODE_DIFFERENCE|ENGLISH_GRID_MODE|PROFILE_ENVIRONMENT_DIFFERENCE|UNADMITTED_FONT_FAMILY|UNADMITTED_FONT_WEIGHT|UNAPPROVED_EVIDENCE_FIELD|UNSAFE_EVIDENCE_VALUE|FONT_OR_BROWSER_OBSERVATION|EVIDENCE_COVERAGE|GRID_STATUS_INCONSISTENT|IDENTITY_OR_SETTINGS|OTHER_PUBLIC_BOUNDARY|OTHER_EVIDENCE_BOUNDARY):[1-9][0-9]{0,6}){0,13})$' 2>>"$private_dir/diagnostics.log" || :
             fi
           fi
           exit "$qualification_rc"

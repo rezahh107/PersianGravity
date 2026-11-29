@@ -2,12 +2,38 @@
 # G013 disposable WU008 qualification only. No production site or vendor writes.
 set -euo pipefail
 : "${WU008_WP_CLI:?}" "${WU008_WP_PATH:?}" "${WU008_PACKAGE_DIR:?}"
-: "${WU008_ARTIFACT_DIR:?}" "${WU008_PGR_SHA:?}"
+: "${WU008_ARTIFACT_DIR:?}" "${WU008_PGR_SHA:?}" "${WU008_PGR_ZIP_NAME:?}"
 wp() { php "$WU008_WP_CLI" --path="$WU008_WP_PATH" "$@"; }
 evidence_dir="$WU008_ARTIFACT_DIR/vazir-coexistence-evidence"
 mkdir -p "$evidence_dir" "$WU008_PACKAGE_DIR"
 # Fail closed, but disclose only a fixed phase enum in the Actions summary.
 phase() { printf '%s\n' "$1" > "$WU008_PACKAGE_DIR/g013-stage"; }
+verify_package_integrity() {
+  local zip="dist/$WU008_PGR_ZIP_NAME" entries grep_rc
+  # Check the actual archive, not just the exit status of a conditional pipe.
+  if ! unzip -tq "$zip" >/dev/null; then
+    echo 'G013 production ZIP integrity check failed' >&2
+    return 1
+  fi
+  if ! entries=$(unzip -Z1 "$zip"); then
+    echo 'G013 production ZIP inventory unavailable' >&2
+    return 1
+  fi
+  if grep -Eiq '(vazir-font-wp|vazirmatn.*\.woff2)' <<< "$entries"; then
+    echo 'Vazir font payload contaminated the PGR production ZIP' >&2
+    return 1
+  else
+    grep_rc=$?
+    if (( grep_rc != 1 )); then
+      echo 'G013 production ZIP inventory check failed' >&2
+      return 1
+    fi
+  fi
+}
+# Independent of any subsequent licensed-browser failure; the built product
+# must be admissible before using it in the qualification below.
+phase PACKAGE_INTEGRITY
+verify_package_integrity
 phase PRECHECK
 wp eval-file tests/real-integration/g013-extended-fixture.php
 test -s "$WU008_ARTIFACT_DIR/g013-extended-fixture.json"
@@ -31,16 +57,19 @@ cleanup() {
   local old_rc=$?
   trap - EXIT
   set +e
-  wp plugin deactivate vazir-font-wp >/dev/null 2>&1
-  wp db import "$snapshot" >/dev/null
-  local restore_rc=$?
-  rm -rf "$WU008_WP_PATH/wp-content/plugins/vazir-font-wp"
-  rm -rf "$WU008_WP_PATH/wp-content/uploads"
-  tar -C "$WU008_WP_PATH/wp-content" -xf "$uploads"
-  local upload_rc=$?
-  wp cache flush >/dev/null 2>&1
-  if [ "$restore_rc" -ne 0 ] || [ "$upload_rc" -ne 0 ]; then
-    echo "G013 cleanup failed; disposable DB/uploads not restored" >&2
+  local cleanup_failed=0
+  # The plugin is absent during baseline-only runs; that is not a failed
+  # deactivation. Once installed, any failure must remain observable.
+  if [[ -e "$WU008_WP_PATH/wp-content/plugins/vazir-font-wp" || -L "$WU008_WP_PATH/wp-content/plugins/vazir-font-wp" ]]; then
+    wp plugin deactivate vazir-font-wp >/dev/null 2>&1 || cleanup_failed=1
+  fi
+  wp db import "$snapshot" >/dev/null || cleanup_failed=1
+  rm -rf "$WU008_WP_PATH/wp-content/plugins/vazir-font-wp" || cleanup_failed=1
+  rm -rf "$WU008_WP_PATH/wp-content/uploads" || cleanup_failed=1
+  tar -C "$WU008_WP_PATH/wp-content" -xf "$uploads" || cleanup_failed=1
+  wp cache flush >/dev/null 2>&1 || cleanup_failed=1
+  if (( cleanup_failed != 0 )); then
+    echo "G013 cleanup failed; disposable state restoration not established" >&2
     exit 1
   fi
   exit "$old_rc"
@@ -152,12 +181,6 @@ phase INDEPENDENT_GATE
 # Record native RTL failures accurately; the paired font gate rejects an
 # unobserved mode or a new WITH_VAZIR-only mode change, not an existing ag-ltr.
 node tests/real-integration/vazir-evidence-check.mjs "$evidence_dir" check
-phase PACKAGE_INTEGRITY
-if unzip -Z1 "dist/$WU008_PGR_ZIP_NAME" | grep -Ei '(vazir-font-wp|vazirmatn.*\.woff2)'; then
-  echo 'Vazir font payload contaminated the PGR production ZIP' >&2
-  exit 1
-fi
-
 phase EXPANDED_VALIDATION
 if (( expanded_failed != 0 )); then
   echo "G013_APPROVED_EXTENDED_CASE_NOT_PROVEN: independent core checks completed; overall acceptance rejected" >&2

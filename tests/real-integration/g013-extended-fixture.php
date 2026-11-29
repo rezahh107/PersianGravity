@@ -40,5 +40,12 @@ $spec = array(
 	'view_id' => $view_id,
 	'perks_admin_url' => admin_url( 'admin.php?page=gwp_perks' ),
 );
-file_put_contents( $dir . '/g013-extended-fixture.json',
-	wp_json_encode( $spec, JSON_UNESCAPED_SLASHES ) . "\n" );
+$json = wp_json_encode( $spec, JSON_UNESCAPED_SLASHES );
+if ( ! is_string( $json ) || '' === $json ) {
+	throw new RuntimeException( 'G013 fixture JSON encoding failed.' );
+}
+$payload = $json . "\n";
+$written = file_put_contents( $dir . '/g013-extended-fixture.json', $payload );
+if ( strlen( $payload ) !== $written ) {
+	throw new RuntimeException( 'G013 fixture evidence write failed.' );
+}

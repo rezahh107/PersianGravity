@@ -19,27 +19,79 @@ const reasonCodes=[
   [/grid status|Grid assessment|native Grid result/, 'GRID_STATUS_INCONSISTENT'],
   [/wrong|profile identity|plugin identity|release identity|settings/, 'IDENTITY_OR_SETTINGS'],
 ];
-export function diagnosticSummary(raw) {
-  const input=typeof raw==='string'?raw:'';
+const MAX_LOG_BYTES=1000000;
+const capturePattern=/^G013_PROFILE_CAPTURED (BASELINE|WITH_VAZIR) (fa_IR|en_US) GRID=(PASS|FAIL|NOT_PROVEN)\r?$/;
+
+function summarize(input,inputStatus) {
   const observations=new Map();
-  for(const match of input.matchAll(/^G013_PROFILE_CAPTURED (BASELINE|WITH_VAZIR) (fa_IR|en_US) GRID=(PASS|FAIL|NOT_PROVEN)\r?$/gm)){
+  let profileRecords=0, duplicates=0, unknown=0;
+  for(const line of input.split('\n')){
+    if(!line.startsWith('G013_PROFILE_CAPTURED'))continue;
+    const match=capturePattern.exec(line);
+    if(!match){unknown++;continue;}
+    profileRecords++;
     const name=(match[1]==='BASELINE'?'baseline-':'with-vazir-')+match[2];
-    if(profiles.includes(name))observations.set(name,match[3]);
+    if(observations.has(name))duplicates++;
+    else observations.set(name,new Set());
+    observations.get(name).add(match[3]);
   }
-  const tokens=[...input.matchAll(/(?:G013_EVIDENCE_REJECTED|G013_PUBLIC_BOUNDARY_REJECTED): ([^\r\n]{0,280})/g)];
-  const last=tokens.at(-1);
-  const category=!last?'NO_RECOGNIZED_ERROR':
-    reasonCodes.find(([regex])=>regex.test(last[1]))?.[1]||
-    (input.slice(last.index,last.index+35).includes('PUBLIC_BOUNDARY')?'OTHER_PUBLIC_BOUNDARY':'OTHER_EVIDENCE_BOUNDARY');
-  const values=profiles.map(key=>key+'='+(observations.get(key)||'NOT_CAPTURED'));
-  return 'G013 safe_diagnostic='+category+' captured_profiles='+observations.size+'/4 '+values.join(' ');
+  const counts=new Map();
+  let category='NO_RECOGNIZED_ERROR', failureRecords=0;
+  const markers=[...input.matchAll(/(G013_EVIDENCE_REJECTED|G013_PUBLIC_BOUNDARY_REJECTED): /g)];
+  for(let i=0;i<markers.length;i++){
+    const marker=markers[i];
+    const start=marker.index+marker[0].length;
+    const end=Math.min(start+280,markers[i+1]?.index??input.length);
+    const reason=input.slice(start,end).split(/[\r\n]/,1)[0];
+    category=reasonCodes.find(([regex])=>regex.test(reason))?.[1]||
+      (marker[1]==='G013_PUBLIC_BOUNDARY_REJECTED'?'OTHER_PUBLIC_BOUNDARY':'OTHER_EVIDENCE_BOUNDARY');
+    counts.set(category,(counts.get(category)||0)+1);
+    failureRecords++;
+  }
+  let conflicts=0;
+  const values=profiles.map(key=>{
+    const observed=observations.get(key);
+    if(!observed)return key+'=NOT_CAPTURED';
+    if(observed.size!==1){conflicts++;return key+'=NOT_PROVEN';}
+    return key+'='+[...observed][0];
+  });
+  const reasons=[...counts].map(([code,n])=>code+':'+n).join(',')||'NONE';
+  return 'G013 safe_diagnostic='+category+' captured_profiles='+observations.size+'/4 '+values.join(' ')+
+    ' input_status='+inputStatus+' profile_records='+profileRecords+' duplicate_records='+duplicates+
+    ' unknown_records='+unknown+' conflicting_profiles='+conflicts+' failure_records='+failureRecords+' reason_counts='+reasons;
 }
+
+export function diagnosticSummary(raw) {
+  if(typeof raw!=='string')return summarize('','UNAVAILABLE');
+  if(Buffer.byteLength(raw,'utf8')>MAX_LOG_BYTES)return summarize('','OVERSIZE');
+  return summarize(raw,'READ');
+}
+
+function summarizeFile(target){
+  let fd;
+  try{
+    if(!target||!path.isAbsolute(target))return summarize('','UNAVAILABLE');
+    fd=fs.openSync(target,fs.constants.O_RDONLY|fs.constants.O_NONBLOCK);
+    const stat=fs.fstatSync(fd);
+    if(!stat.isFile())return summarize('','UNAVAILABLE');
+    if(stat.size>MAX_LOG_BYTES)return summarize('','OVERSIZE');
+    // Bound the actual read too, in case the file grows after fstat.
+    const bytes=Buffer.alloc(MAX_LOG_BYTES+1);
+    let n=0;
+    while(n<bytes.length){
+      const got=fs.readSync(fd,bytes,n,bytes.length-n,null);
+      if(got===0)break;
+      n+=got;
+    }
+    if(n>MAX_LOG_BYTES)return summarize('','OVERSIZE');
+    return summarize(bytes.subarray(0,n).toString('utf8'),'READ');
+  }catch{
+    return summarize('','UNAVAILABLE');
+  }finally{
+    if(fd!==undefined)fs.closeSync(fd);
+  }
+}
+
 if(process.argv[1] && path.resolve(process.argv[1])===fileURLToPath(import.meta.url)){
-  let raw='';
-  try {
-    const target=process.argv[2];
-    if(target && path.isAbsolute(target) && fs.statSync(target).isFile() && fs.statSync(target).size<=1000000)
-      raw=fs.readFileSync(target,'utf8');
-  } catch { /* Unreadable private log is not a reason to publish its path/details. */ }
-  console.log(diagnosticSummary(raw));
+  console.log(summarizeFile(process.argv[2]));
 }
