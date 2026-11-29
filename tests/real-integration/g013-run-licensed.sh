@@ -119,7 +119,7 @@ restore_profile() {
   fi
 }
 # Keep independent four-profile Vazir results observable even if an approved
-# editor/Perks scene fails. That failure still blocks aggregate acceptance.
+# retained Perks scene fails. That failure still blocks aggregate acceptance.
 expanded_failed=0
 capture_expanded() {
   if ! node tests/real-integration/g013-expanded-browser.mjs "$1" "$2"; then
@@ -182,9 +182,11 @@ phase INDEPENDENT_GATE
 # unobserved mode or a new WITH_VAZIR-only mode change, not an existing ag-ltr.
 node tests/real-integration/vazir-evidence-check.mjs "$evidence_dir" check
 phase EXPANDED_VALIDATION
+if ! node tests/real-integration/g013-expanded-check.mjs check "$WU008_ARTIFACT_DIR/g013-acceptance-private" "$WU008_PGR_SHA"; then
+  expanded_failed=1
+fi
 if (( expanded_failed != 0 )); then
   echo "G013_APPROVED_EXTENDED_CASE_NOT_PROVEN: independent core checks completed; overall acceptance rejected" >&2
   exit 1
 fi
-node tests/real-integration/g013-expanded-check.mjs check "$WU008_ARTIFACT_DIR/g013-acceptance-private" "$WU008_PGR_SHA"
 phase COMPLETE

@@ -79,18 +79,10 @@ test('PHP fixture writer fails on real write errors and encoding failure instead
   try{
     const manifest=path.join(dir,'manifest.json'), out=path.join(dir,'out'), shim=path.join(dir,'wp-shim.php');
     fs.mkdirSync(out);
-    fs.writeFileSync(manifest,JSON.stringify({g008_gravityview:{view_id:42}}));
+    fs.writeFileSync(manifest,JSON.stringify({persiangravity_source_commit:'a'.repeat(40)}));
     fs.writeFileSync(shim,`<?php
     define('ABSPATH', __DIR__);
-    class GFAPI {}
-    class WP_Block_Type_Registry {
-      static function get_instance() { return new self; }
-      function get_registered($name) { return $name === 'gk-gravityview-blocks/view' ? $this : null; }
-      function get_attributes() { return array('viewId'=>array()); }
-    }
-    function get_post_type($id) { return $id === 42 ? 'gravityview' : null; }
-    function wp_insert_post($post,$strict) { return str_contains($post['post_content'],'wp:paragraph') ? 78 : 77; }
-    function is_wp_error($value) { return false; }
+    // No Gutenberg or GravityView editor APIs are provided to the retained fixture.
     function admin_url($suffix) { return 'http://localhost/wp-admin/' . $suffix; }
     function wp_json_encode($spec,$flags) { return getenv('ENCODE_FAIL') === '1' ? false : json_encode($spec,$flags); }
     require $argv[1];`);
@@ -99,7 +91,7 @@ test('PHP fixture writer fails on real write errors and encoding failure instead
     let result=run(out,false);
     assert.equal(result.status,0,result.stderr);
     const output=path.join(out,'g013-extended-fixture.json');
-    assert.deepEqual(JSON.parse(fs.readFileSync(output,'utf8')),{schema:'g013-real-extended-fixture-v2',head:'a'.repeat(40),editor_page_id:77,editor_url:'http://localhost/wp-admin/post.php?post=77&action=edit',editor_control_id:78,editor_control_url:'http://localhost/wp-admin/post.php?post=78&action=edit',view_id:42,perks_admin_url:'http://localhost/wp-admin/admin.php?page=gwp_perks'});
+    assert.deepEqual(JSON.parse(fs.readFileSync(output,'utf8')),{schema:'g013-real-extended-fixture-v3',head:'a'.repeat(40),perks_admin_url:'http://localhost/wp-admin/admin.php?page=gwp_perks'});
     fs.unlinkSync(output);
     result=run(path.join(dir,'missing'),false);
     assert.notEqual(result.status,0,'PHP warning must not be an exit-zero fixture result');
@@ -109,4 +101,17 @@ test('PHP fixture writer fails on real write errors and encoding failure instead
     assert.match(result.stderr,/G013 fixture JSON encoding failed/);
     assert.ok(!fs.existsSync(output));
   }finally{fs.rmSync(dir,{recursive:true,force:true});}
+});
+
+test('A03 aggregate gate rejects either a retained producer or independent validator failure',()=>{
+  const tail=runner.slice(runner.lastIndexOf('phase EXPANDED_VALIDATION'));
+  assert.ok(tail.includes('g013-expanded-check.mjs check'));
+  for(const [producer,validator,expected] of [[0,0,0],[1,0,1],[0,1,1],[1,1,1]]){
+    const script='set -euo pipefail\nexpanded_failed="$1"; CHECK_RC="$2"; WU008_ARTIFACT_DIR=fixture; WU008_PGR_SHA=fixture\n'+
+      'phase() { printf "%s\\n" "$1"; }\nnode() { printf "CHECK_EXECUTED\\n"; return "$CHECK_RC"; }\n'+tail;
+    const result=bash(script,[String(producer),String(validator)]);
+    assert.equal(result.status,expected,result.stderr);
+    assert.match(result.stdout,/CHECK_EXECUTED/);
+    assert.equal(result.stdout.includes('COMPLETE'),expected===0);
+  }
 });

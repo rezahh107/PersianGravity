@@ -110,7 +110,7 @@ function publicationFixture(fn){
       fs.rmSync(step,{force:true,recursive:true});
       if(stepFails)fs.mkdirSync(step);
       const script=`set -euo pipefail
-qualification_rc="$1"; private_dir="$2"; GITHUB_STEP_SUMMARY="$3"
+qualification_rc="$1"; private_dir="$2"; GITHUB_STEP_SUMMARY="$3"; WU008_PGR_SHA='aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa'
 RESULT_INPUT="$4"; EXPANDED_INPUT="$5"; PRODUCER_RC="$6"
 node() {
   case "$1" in
@@ -129,7 +129,7 @@ node() {
   }finally{fs.rmSync(dir,{recursive:true,force:true});}
 }
 const validSummary=diagnosticSummary('G013_PROFILE_CAPTURED BASELINE fa_IR GRID=FAIL\nG013_EVIDENCE_REJECTED: new Vazir-only document overflow\nG013_PUBLIC_BOUNDARY_REJECTED: unexpected field')+'\n';
-const validExpanded='G013 expanded baseline-fa_IR=NOT_PROVEN@gv-block-editor-1280:EDITOR_OPTION_WAIT,cases=PPNN,gv1280=UNKNOWN/UNKNOWN/UNKNOWN/UNKNOWN/UNKNOWN/UNKNOWN,gv390=UNKNOWN/UNKNOWN/UNKNOWN/UNKNOWN/UNKNOWN/UNKNOWN baseline-en_US=PASS,cases=PPPP,gv1280=UNKNOWN/UNKNOWN/UNKNOWN/UNKNOWN/UNKNOWN/UNKNOWN,gv390=UNKNOWN/UNKNOWN/UNKNOWN/UNKNOWN/UNKNOWN/UNKNOWN with-vazir-fa_IR=FAIL@perks-admin-390,cases=PFPP,gv1280=UNKNOWN/UNKNOWN/UNKNOWN/UNKNOWN/UNKNOWN/UNKNOWN,gv390=UNKNOWN/UNKNOWN/UNKNOWN/UNKNOWN/UNKNOWN/UNKNOWN with-vazir-en_US=NOT_CAPTURED,cases=UUUU,gv1280=UNKNOWN/UNKNOWN/UNKNOWN/UNKNOWN/UNKNOWN/UNKNOWN,gv390=UNKNOWN/UNKNOWN/UNKNOWN/UNKNOWN/UNKNOWN/UNKNOWN\n';
+const validExpanded='G013 expanded baseline-fa_IR=NOT_PROVEN,cases=NP,deferred=DEFERRED_BY_OWNER/NOT_PROVEN baseline-en_US=PASS,cases=PP,deferred=DEFERRED_BY_OWNER/NOT_PROVEN with-vazir-fa_IR=FAIL,cases=PF,deferred=DEFERRED_BY_OWNER/NOT_PROVEN with-vazir-en_US=NOT_CAPTURED,cases=UU,deferred=DEFERRED_BY_OWNER/NOT_PROVEN\n';
 
 for(const [format,line] of [['summary',validSummary],['expanded',validExpanded]])test('actual WU008 '+format+' consumer validates complete bytes, not a matching line',()=>{
   publicationFixture(run=>{
@@ -169,11 +169,10 @@ test('actual WU008 summary guard retains closed grammar and does not override qu
     for(const bad of [validSummary.replace('NEW_DOCUMENT_OVERFLOW:1','PRIVATE_CANARY:1'),validSummary.replace('input_status=READ','input_status=PRIVATE_CANARY'),validSummary.replace('safe_diagnostic=UNAPPROVED_EVIDENCE_FIELD','safe_diagnostic=PRIVATE_CANARY')]){
       const result=run(bad,'');assert.equal(result.stdout.length,0);assert.equal(result.published.length,0);
     }
-    for(const bad of [validExpanded.replace('EDITOR_OPTION_WAIT','PRIVATE_CANARY'),validExpanded.replace('cases=PPNN','cases=PPXX'),
-      validExpanded.replace('gv390=UNKNOWN','gv390=PRIVATE_CANARY'),
-      validExpanded.replace('gv1280=UNKNOWN','gv390=UNKNOWN'),
-      validExpanded.replace('UNKNOWN/UNKNOWN baseline-en_US','UNKNOWN/PRIVATE_FINGERPRINT baseline-en_US'),
-      validExpanded.replace('gv390=UNKNOWN/UNKNOWN/UNKNOWN','gv390=PAGE_CHECK/LOGIN/ARBITRARY_PLUGIN')]){
+    for(const bad of [validExpanded.replace('cases=NP','cases=NPXX'),validExpanded.replace('cases=NP','cases=NX'),
+      validExpanded.replace('deferred=DEFERRED_BY_OWNER/NOT_PROVEN','deferred=DEFERRED_BY_OWNER/PASS'),
+      validExpanded.replace('NOT_PROVEN,cases=NP','PRIVATE_CANARY,cases=NP'),
+      validExpanded.replace('cases=PP','cases=PP,gv1280=PRIVATE_CANARY')]){
       const result=run('',bad);assert.equal(result.stdout.length,0);assert.equal(result.published.length,0);
     }
     for(const rc of [0,7]){
@@ -196,7 +195,7 @@ test('actual WU008 failure-summary block consumes the CLI result without changin
     const log=path.join(dir,'diagnostics.log'), summaryFile=path.join(dir,'step-summary.txt');
     const raw='G013_PROFILE_CAPTURED BASELINE fa_IR GRID=FAIL\nError: G013_EVIDENCE_REJECTED: new Vazir-only document overflow\nError: G013_PUBLIC_BOUNDARY_REJECTED: unexpected field PRIVATE_CANARY\n';
     fs.writeFileSync(log,raw);
-    const run=rc=>spawnSync('bash',['-c','set -euo pipefail\nqualification_rc="$1"; private_dir="$2"; GITHUB_STEP_SUMMARY="$3"\n'+block,'fixture',String(rc),dir,summaryFile],{cwd:root,encoding:'utf8'});
+    const run=rc=>spawnSync('bash',['-c','set -euo pipefail\nqualification_rc="$1"; private_dir="$2"; GITHUB_STEP_SUMMARY="$3"; WU008_PGR_SHA=aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\n'+block,'fixture',String(rc),dir,summaryFile],{cwd:root,encoding:'utf8'});
     const failure=run(7);
     assert.equal(failure.status,7,failure.stderr);
     assert.equal(failure.stdout,diagnosticSummary(raw)+'\n');
@@ -216,29 +215,19 @@ test('actual Expanded safe CLI output is admitted by the WU008 publication consu
   const dir=fs.mkdtempSync(path.join(os.tmpdir(),'g013-expanded-real-cli-'));
   try{
     const exe=fileURLToPath(new URL('./g013-expanded-check.mjs',import.meta.url));
-    const names=['perks-admin','gv-block-editor'], widths=[1280,390];
+    const head='a'.repeat(40), widths=[1280,390];
     const profiles=['baseline-fa_IR','baseline-en_US','with-vazir-fa_IR','with-vazir-en_US'];
     for(const key of profiles.slice(0,3)){
-      const cases=names.flatMap(name=>widths.map(width=>({name,width,status:'PASS'})));
-      if(key==='baseline-fa_IR'){
-        cases[2].status='NOT_PROVEN';cases[2].stage='EDITOR_COMPLETE';
-        cases[2].failureStage='PAGE_CHECK';
-        cases[2].editorControl='SAME_EXCEPTION';
-        cases[2].firstPageError={observedAt:'EDITOR_OPTION_WAIT',owner:'GRAVITY_FORMS',name:'TypeError',subtype:'UNDEFINED_READ',stack:'SYNTHETIC_PRIVATE_CANARY'};
-        cases[3].status='NOT_PROVEN';cases[3].failureStage='EDITOR_SIDEBAR_OPEN';
-        cases[3].firstPageError={observedAt:'SYNTHETIC_PRIVATE_CANARY',owner:'SYNTHETIC_PRIVATE_CANARY',name:'SYNTHETIC_PRIVATE_CANARY',subtype:'SYNTHETIC_PRIVATE_CANARY'};
-        cases[2].selectionDiagnostic={schema:'g013-gutenberg-selection-v1',rootCount:21,clientIdValidated:true,pageErrorKind:'TypeError',pageErrorOwner:'OTHER_PLUGIN',selectLinkVia:'CONTROLS',unapproved:'SYNTHETIC_PRIVATE_CANARY'};
-      }
+      const cases=widths.map(width=>({name:'perks-admin',width,status:'PASS'}));
+      if(key==='baseline-fa_IR'){cases[0].status='NOT_PROVEN';cases[1].status='FAIL';cases[0].privateError='SYNTHETIC_PRIVATE_CANARY';}
       if(key==='with-vazir-fa_IR')cases[1].status='FAIL';
-      fs.writeFileSync(path.join(dir,key+'.json'),JSON.stringify({schema:'g013-extended-browser-v2',status:cases.every(c=>c.status==='PASS')?'PASS':'FAIL',cases}));
+      fs.writeFileSync(path.join(dir,key+'.json'),JSON.stringify({schema:'g013-extended-browser-v3',head,status:'NOT_PROVEN',cases}));
     }
-    const producer=spawnSync(process.execPath,[exe,'safe',dir],{encoding:'utf8'});
+    const producer=spawnSync(process.execPath,[exe,'safe',dir,head],{encoding:'utf8'});
     assert.equal(producer.status,0,producer.stderr);
-    assert.match(producer.stdout,/baseline-fa_IR=NOT_PROVEN@gv-block-editor-1280:EDITOR_COMPLETE\[blocks=20\+\/\?,ready=\?,editor=\?,id=VALID/);
-    assert.match(producer.stdout,/gv1280=PAGE_CHECK\/EDITOR_OPTION_WAIT\/GRAVITY_FORMS\/TypeError\/UNDEFINED_READ\/SAME_EXCEPTION,gv390=EDITOR_SIDEBAR_OPEN\/UNKNOWN\/UNKNOWN\/UNKNOWN\/UNKNOWN\/UNKNOWN/);
-    assert.match(producer.stdout,/with-vazir-fa_IR=FAIL@perks-admin-390,cases=PFPP/);
-    assert.match(producer.stdout,/with-vazir-en_US=NOT_CAPTURED,cases=UUUU/);
-    assert.equal(producer.stdout.match(/,gv(?:1280|390)=/g).length,8);
+    assert.match(producer.stdout,/baseline-fa_IR=FAIL,cases=NF,deferred=DEFERRED_BY_OWNER\/NOT_PROVEN/);
+    assert.match(producer.stdout,/with-vazir-fa_IR=FAIL,cases=PF,deferred=DEFERRED_BY_OWNER\/NOT_PROVEN/);
+    assert.match(producer.stdout,/with-vazir-en_US=NOT_CAPTURED,cases=UU,deferred=DEFERRED_BY_OWNER\/NOT_PROVEN/);
     assert.ok(!producer.stdout.includes('SYNTHETIC_PRIVATE_CANARY'));
     publicationFixture(run=>{
       const accepted=run('',producer.stdout);

@@ -3,7 +3,7 @@ import path from 'node:path';
 import {pageErrorOwners} from './vazir-page-events.mjs';
 
 export const profiles=['baseline-fa_IR','baseline-en_US','with-vazir-fa_IR','with-vazir-en_US'];
-export const names=['perks-admin','gv-block-editor'];
+export const names=['perks-admin'];
 export const widths=[1280,390];
 const allowedEditorStages=new Set(["EDITOR_NAVIGATE","EDITOR_BLOCK_WAIT","EDITOR_BLOCK_FOUND","EDITOR_BLOCK_SELECT","EDITOR_CANVAS_LOCATE","EDITOR_CANVAS_CLICK","EDITOR_DIALOG_DISMISS","EDITOR_LIST_OPEN","EDITOR_LIST_ITEM","EDITOR_LIST_CLICK","EDITOR_BLOCK_SELECTED","EDITOR_SIDEBAR_OPEN","EDITOR_SELECT_LOOKUP","EDITOR_SELECT_FOCUS","EDITOR_DROPDOWN_WAIT","EDITOR_OPTION_WAIT","EDITOR_VIEW_COMMIT","EDITOR_DATEPICKER_LOOKUP","EDITOR_DATEPICKER_CLICK","EDITOR_DATEPICKER_CLOSE","EDITOR_COMPLETE"]);
 const caseStages=new Set([...allowedEditorStages,'LOGIN','INTERACTION','PAGE_CHECK','FONT_CHECK','SCREENSHOT']);
@@ -22,15 +22,13 @@ function boundedGravityViewCase(entry){
 }
 
 export const claims={
-  'perks-admin':['REAL_PERKS_STANDALONE_SETTINGS','KEYBOARD_TAB_TOGGLE','MANAGE_RESTORED'],
-  'gv-block-editor':['REAL_GV_GUTENBERG_BLOCK',
-    'REAL_REACT_SELECT_PORTAL','GUTENBERG_VIEW_SELECTION','REAL_GV_DATEPICKER_POPUP']
+  'perks-admin':['REAL_PERKS_STANDALONE_SETTINGS','KEYBOARD_TAB_TOGGLE','MANAGE_RESTORED','FORMER_PANEL_HIDDEN']
 };
 const must=(yes,message)=>{if(!yes)throw Error('G013_EXTENDED_EVIDENCE_REJECTED: '+message);};
 const isObj=x=>x&&typeof x==='object'&&!Array.isArray(x);
 const caseKey=c=>c.name+'/'+c.width;
 export function validateReport(doc,key,head,{files=false,dir=null}={}){
-  must(isObj(doc)&&doc.schema==='g013-extended-browser-v2'&&doc.head===head&&
+  must(isObj(doc)&&doc.schema==='g013-extended-browser-v3'&&doc.head===head&&
     doc.profile===(key.startsWith('baseline-')?'BASELINE':'WITH_VAZIR')&&
     doc.locale===(key.endsWith('fa_IR')?'fa_IR':'en_US'),'profile identity '+key);
   must(isObj(doc.environment)&&doc.environment.wordpress==='6.8.3'&&
@@ -43,7 +41,11 @@ export function validateReport(doc,key,head,{files=false,dir=null}={}){
     doc.environment.gravity.gravityperks==='2.3.16'&&
     doc.environment.gravity.gpadvancedselect==='1.1.21',
     'required exact licensed version identities');
-  must(Array.isArray(doc.cases)&&doc.cases.length===4,'missing true executed scenarios');
+  must(Array.isArray(doc.deferred)&&doc.deferred.length===2&&widths.every(width=>
+    doc.deferred.filter(x=>isObj(x)&&x.name==='gv-block-editor'&&x.width===width&&
+      x.status==='DEFERRED_BY_OWNER'&&x.qualification==='NOT_PROVEN'&&Object.keys(x).length===4).length===1),
+    'missing or misrepresented Owner-deferred inventory');
+  must(Array.isArray(doc.cases)&&doc.cases.length===2,'missing true executed retained scenarios');
   const seen=new Set();
   for(const c of doc.cases){
     must(isObj(c)&&names.includes(c.name)&&widths.includes(c.width),'unknown scenario');
@@ -61,11 +63,12 @@ export function validateReport(doc,key,head,{files=false,dir=null}={}){
     if(key.startsWith('with-vazir-')&&key.endsWith('fa_IR'))
       must(c.font.loadedFace&&c.font.hasVazir,
         'missing authentic WITH_VAZIR Persian font '+key+'/'+k);
-    must(Array.isArray(c.geometry)&&c.geometry.length>=2,
+    must(Array.isArray(c.geometry)&&c.geometry.length===2&&
+      ['manage_tab','install_tab'].every(id=>c.geometry.filter(g=>g?.id===id).length===1),
       'missing nested geometry '+key+'/'+k);
     for(const g of c.geometry){
       must(isObj(g)&&typeof g.id==='string'&&
-        ['manage_tab','install_tab','react_select','react_portal']
+        ['manage_tab','install_tab']
           .includes(g.id),'unexpected geometry id');
       for(const num of ['left','right','width','height','viewport','scrollWidth','clientWidth'])
         must(Number.isFinite(g[num]),'missing numeric geometry');
@@ -82,7 +85,7 @@ export function validateReport(doc,key,head,{files=false,dir=null}={}){
         bytes.at(-2)===0xff&&bytes.at(-1)===0xd9,'corrupt genuine screenshot');
     }
   }
-  must(seen.size===4&&doc.status==='PASS','expanded run aggregate not PASS');
+  must(seen.size===2&&doc.status==='PASS','expanded run aggregate not PASS');
 }
 export function validateAll(dir,head,{files=true}={}){
   must(/^[a-f0-9]{40}$/.test(head),'missing source Head');
@@ -117,7 +120,7 @@ export function validateAll(dir,head,{files=true}={}){
       }
     }
   }
-  return {profiles:4,scenarios:16};
+  return {profiles:4,scenarios:8};
 }
 // No raw DOM, IDs or free-form strings leave the private runner. Only the
 // fixed diagnostic schema and bounded integer/enum values may reach Actions.
@@ -179,41 +182,36 @@ function safeSelectionDiagnostic(value){
     cat(value.selectLinkVisible,['YES','NO','UNKNOWN'])+'/'+
     count(value.selectLinkOptions)+'/'+count(value.selectLinkTarget)+']';
 }
-export function safeSummary(dir){
+// A03 summary is diagnostic only; excluded records cannot supply a successful case.
+export function safeSummary(dir,head){
   return profiles.map(key=>{
     let kind='NOT_CAPTURED',d=null;
     try{
-      d=JSON.parse(fs.readFileSync(path.join(dir,key+'.json'),'utf8'));
-      if(d.schema==='g013-extended-browser-v2'&&Array.isArray(d.cases)){
-        const v=d.cases.map(x=>x.status);
-        kind=d.status==='PASS'&&v.length===4&&v.every(x=>x==='PASS')?'PASS':
-          v.includes('FAIL')?'FAIL':'NOT_PROVEN';
+      const file=path.join(dir,key+'.json');
+      if(fs.existsSync(file)){
+        kind='NOT_PROVEN';
+        if(fs.statSync(file).size<=2000000)d=JSON.parse(fs.readFileSync(file,'utf8'));
+        if(d?.schema==='g013-extended-browser-v3'&&d.head===head&&Array.isArray(d.cases)){
+          if(d.cases.some(c=>c?.name==='perks-admin'&&widths.includes(c.width)&&c.status==='FAIL'))kind='FAIL';
+          try{validateReport(d,key,head);kind='PASS';}catch{}
+        }else d=null;
       }
-    }catch{}
-    const failed=d?.cases?.find?.(c=>isObj(c)&&names.includes(c.name)&&widths.includes(c.width)&&c.status!=='PASS');
-    const bounded=failed?'@'+failed.name+'-'+failed.width:'';
-    const stage=failed?.name==='gv-block-editor'&&allowedEditorStages.has(failed?.stage)?':'+failed.stage:'';
-    const diagnostic=failed?.name==='gv-block-editor'?safeSelectionDiagnostic(failed.selectionDiagnostic):'';
-    // Fixed order: Perks 1280/390, then GravityView 1280/390.
-    // These are observed case statuses, never a replacement for the strict gate.
-    const caseCode=(name,width)=>{
-      const c=d?.cases?.find?.(x=>x?.name===name&&x?.width===width);
-      return c?.status==='PASS'?'P':c?.status==='FAIL'?'F':
-        c?.status==='NOT_PROVEN'?'N':'U';
+    }catch{kind='NOT_PROVEN';d=null;}
+    const at=width=>{
+      const rows=Array.isArray(d?.cases)?d.cases.filter(c=>c?.name==='perks-admin'&&c.width===width):[];
+      return rows.length===1?rows[0]:null;
     };
-    const cases=names.map(name=>widths.map(width=>caseCode(name,width)).join('')).join('');
-    const gravityViewAt=width=>{
-      const rows=Array.isArray(d?.cases)?d.cases.filter(c=>c?.name==='gv-block-editor'&&c?.width===width):[];
-      return boundedGravityViewCase(rows.length===1?rows[0]:null);
-    };
-    return key+'='+kind+bounded+stage+diagnostic+',cases='+cases+
-      ',gv1280='+gravityViewAt(1280)+',gv390='+gravityViewAt(390);
+    const codes=widths.map(width=>{
+      const c=at(width);
+      return c?.status==='PASS'?'P':c?.status==='FAIL'?'F':c?.status==='NOT_PROVEN'?'N':'U';
+    }).join('');
+    return key+'='+kind+',cases='+codes+',deferred=DEFERRED_BY_OWNER/NOT_PROVEN';
   }).join(' ');
 }
 if(import.meta.url===new URL('file://'+process.argv[1]).href){
   const action=process.argv[2],dir=process.argv[3],head=process.argv[4];
   if(action==='safe'){
-    console.log('G013 expanded '+safeSummary(dir));
+    console.log('G013 expanded '+safeSummary(dir,head));
   }else if(action==='check'){
     const result=validateAll(dir,head);
     console.log('G013_EXPANDED_INDEPENDENT_GATE_PASS exact Head '+result.scenarios+' authentic cases');

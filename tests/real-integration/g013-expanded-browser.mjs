@@ -12,20 +12,20 @@ for(const key of ['WU008_ARTIFACT_DIR','WU008_MANIFEST_PATH','WU008_ADMIN_PASSWO
 const manifest=JSON.parse(fs.readFileSync(process.env.WU008_MANIFEST_PATH,'utf8'));
 const fixture=JSON.parse(fs.readFileSync(path.join(process.env.WU008_ARTIFACT_DIR,'g013-extended-fixture.json'),'utf8'));
 const expectedHead=process.env.WU008_PGR_SHA;
-if(fixture.schema!=='g013-real-extended-fixture-v2'||fixture.head!==expectedHead||
+if(fixture.schema!=='g013-real-extended-fixture-v3'||fixture.head!==expectedHead||
   manifest.persiangravity_source_commit!==expectedHead)
   throw Error('Expanded fixture/head mismatch');
 const origin=new URL(manifest.admin_url).origin;
-for(const url of [fixture.editor_url,fixture.editor_control_url,fixture.perks_admin_url,manifest.login_url])
+for(const url of [fixture.perks_admin_url,manifest.login_url])
   if(new URL(url).origin!==origin)throw Error('Expanded browser disallowed origin');
 const dir=path.join(process.env.WU008_ARTIFACT_DIR,'g013-acceptance-private');
 fs.mkdirSync(dir,{recursive:true});
 const key=profile.toLowerCase().replace('_','-')+'-'+locale;
 const browser=await chromium.launch({headless:true});
-const report={schema:'g013-extended-browser-v2',head:expectedHead,profile,locale,
+const report={schema:'g013-extended-browser-v3',head:expectedHead,profile,locale,
   environment:{wordpress:'6.8.3',php:manifest.php_version,gravity:manifest.versions,
     chromium:browser.version(),playwright:'1.55.0',snapshot:process.env.WU008_G013_DB_SNAPSHOT_SHA},
-  cases:[],status:'INCOMPLETE'};
+  cases:[],deferred:[1280,390].map(width=>({name:'gv-block-editor',width,status:'DEFERRED_BY_OWNER',qualification:'NOT_PROVEN'})),status:'INCOMPLETE'};
 const widths=[1280,390];
 function guard(ok,msg){if(!ok)throw Error(msg);}
 async function login(page){
@@ -177,20 +177,29 @@ async function perks(page,entry){
   const install=page.locator('h2.nav-tab-wrapper a[href="#install"]').first();
   await manage.waitFor({state:'visible',timeout:15000});
   await install.waitFor({state:'visible',timeout:15000});
+  guard(await page.locator('h2.nav-tab-wrapper a[href="#manage"]').count()===1&&
+    await page.locator('h2.nav-tab-wrapper a[href="#install"]').count()===1,'Perks tabs lack unique ownership');
+  const managePanel=page.locator('div#manage.tab-container'), installPanel=page.locator('div#install.tab-container');
+  guard(await managePanel.count()===1&&await installPanel.count()===1,'Perks panels lack unique ownership');
+  guard(await managePanel.isVisible()&&!(await installPanel.isVisible())&&
+    await manage.evaluate(el=>el.classList.contains('nav-tab-active')),'Perks initial Manage state not established');
   const mg=await measure(page,'h2.nav-tab-wrapper a[href="#manage"]');
   const ig=await measure(page,'h2.nav-tab-wrapper a[href="#install"]');
   guard(isOnscreen(mg)&&isOnscreen(ig),'Real Perks admin nav is clipped');
   await install.focus();
   guard(await install.evaluate(el=>el===document.activeElement),'Perks tab not keyboard focusable');
   await page.keyboard.press('Enter');
-  await page.locator('div#install.tab-container').waitFor({state:'visible',timeout:12000});
+  await installPanel.waitFor({state:'visible',timeout:12000});
+  await managePanel.waitFor({state:'hidden',timeout:12000});
   guard(await install.evaluate(el=>el.classList.contains('nav-tab-active')),'Perks install tab did not activate');
   await manage.focus();
+  guard(await manage.evaluate(el=>el===document.activeElement),'Perks Manage tab not keyboard focusable');
   await page.keyboard.press('Enter');
-  await page.locator('div#manage.tab-container').waitFor({state:'visible',timeout:12000});
+  await managePanel.waitFor({state:'visible',timeout:12000});
+  await installPanel.waitFor({state:'hidden',timeout:12000});
   guard(await manage.evaluate(el=>el.classList.contains('nav-tab-active')),'Perks manage tab did not restore');
   entry.geometry.push({id:'manage_tab',...mg},{id:'install_tab',...ig});
-  entry.observed.push('REAL_PERKS_STANDALONE_SETTINGS','KEYBOARD_TAB_TOGGLE','MANAGE_RESTORED');
+  entry.observed.push('REAL_PERKS_STANDALONE_SETTINGS','KEYBOARD_TAB_TOGGLE','MANAGE_RESTORED','FORMER_PANEL_HIDDEN');
 }
 // Classify known Playwright actionability reasons. Never expose the raw
 // message: Playwright errors can include selectors and private DOM excerpts.
@@ -694,12 +703,12 @@ async function editor(page,entry){
 try{
   for(const width of widths){
     await runCase('perks-admin',width,perks);
-    await runCase('gv-block-editor',width,editor);
+    // A03: the editor implementation is retained but not invoked; its historical result is not a PASS.
   }
-  report.status=report.cases.every(c=>c.status==='PASS')?'PASS':'NOT_PROVEN';
+  report.status=report.cases.length===2&&report.cases.every(c=>c.status==='PASS')?'PASS':'NOT_PROVEN';
 }finally{
   fs.writeFileSync(path.join(dir,key+'.json'),JSON.stringify(report,null,2)+'\n');
   await browser.close();
 }
 if(report.status!=='PASS')throw Error('G013 expanded authentic browser coverage incomplete: '+profile+' '+locale);
-console.log('G013_EXPANDED_BROWSER_PASS '+profile+' '+locale+' four authentic scenarios');
+console.log('G013_EXPANDED_BROWSER_PASS '+profile+' '+locale+' two authentic retained scenarios');
