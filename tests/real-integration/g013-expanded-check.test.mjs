@@ -1,3 +1,4 @@
+import { exactGravityViewLabel, gravityViewTargetLabel } from './g013-gravityview-option.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {validateReport,validateAll,claims,names,safeSummary} from './g013-expanded-check.mjs';
@@ -234,4 +235,19 @@ test('corrupt screenshot bytes fail',()=>{
     for(const c of d.cases)fs.writeFileSync(path.join(dir,c.screenshot),'not a jpeg');
     assert.throws(()=>validateReport(d,key,head,{files:true,dir}),/corrupt genuine screenshot/);
   }finally{fs.rmSync(dir,{recursive:true,force:true});}
+});
+
+test('GravityView option identification uses the exact source View ID and full localized label',()=>{
+  const views=[{value:'17',label:'Dates (local) (#17)'},{value:'29',label:'Dates (local) (#29)'}];
+  const label=gravityViewTargetLabel('17',views);
+  assert.equal(label,'Dates (local) (#17)');
+  const match=exactGravityViewLabel(label);
+  assert.match('  Dates   (local) (#17)  ',match);
+  assert.doesNotMatch(views[1].label,match);
+  assert.doesNotMatch('Dates (local)',match);
+  assert.doesNotMatch('Other Dates (local) (#17)',match);
+  assert.equal(gravityViewTargetLabel('17',[...views,{...views[0]}]),null);
+  assert.equal(gravityViewTargetLabel('17',[...views,{value:'42',label:views[0].label}]),null);
+  assert.equal(gravityViewTargetLabel('17',[{value:'17',label:'Dates (local) (#29)'}]),null);
+  assert.equal(gravityViewTargetLabel('99',views),null);
 });

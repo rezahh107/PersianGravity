@@ -1,6 +1,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { chromium } from 'playwright';
+import { exactGravityViewLabel, gravityViewOptionElements, gravityViewOptionSelector, gravityViewTargetLabel } from './g013-gravityview-option.mjs';
 
 const profile=process.argv[2], locale=process.argv[3];
 if(!['BASELINE','WITH_VAZIR'].includes(profile)||!['fa_IR','en_US'].includes(locale))
@@ -469,7 +470,7 @@ async function editor(page,entry){
   // editor load. The genuine ViewSelector passes these entries to react-select.
   // Observe the actual selector document; never inject or mutate options.
   const probeLocalized=async(menuId=null)=>{
-    try{return await chosen.scope.evaluate(({targetId,menuId})=>{
+    try{return await chosen.scope.evaluate(({targetId,menuId,optionSelector})=>{
       const unavailable={sourceState:'UNAVAILABLE',shapeState:'UNAVAILABLE',
         viewCount:-1,malformedCount:-1,targetState:'UNKNOWN',
         menuState:menuId?'UNAVAILABLE':'NOT_REACHED',optionCount:-1,
@@ -494,7 +495,7 @@ async function editor(page,entry){
       if(!menuId)return result;
       const menu=document.getElementById(menuId);
       if(!menu)return result;
-      const options=[...menu.querySelectorAll('[role="option"]')];
+      const options=[...menu.querySelectorAll(optionSelector)];
       const visible=el=>{
         const rect=el.getBoundingClientRect(),style=getComputedStyle(el);
         return rect.width>0&&rect.height>0&&style.display!=='none'&&
@@ -503,14 +504,14 @@ async function editor(page,entry){
       const norm=value=>String(value||'').replace(/\s+/g,' ').trim();
       const active=options.filter(visible);
       const matches=target&&typeof target.label==='string'?
-        active.filter(el=>norm(el.textContent).includes(norm(target.label))):[];
+        active.filter(el=>norm(el.textContent)===norm(target.label)):[];
       return {...result,menuState:'PRESENT',optionCount:options.length,
-        visibleOptionCount:active.length,
+        visibleOptionCount:active.length,targetMatchCount:matches.length,
         optionTargetState:!target?'UNKNOWN':matches.length?'PRESENT':'ABSENT',
         optionEnabledState:!matches.length?'UNKNOWN':
           matches.some(el=>el.getAttribute('aria-disabled')!=='true'&&
             !el.hasAttribute('disabled'))?'PRESENT':'ABSENT'};
-    },{targetId:String(fixture.view_id),menuId});}
+    },{targetId:String(fixture.view_id),menuId,optionSelector:gravityViewOptionElements});}
     catch{return {sourceState:'UNAVAILABLE',shapeState:'UNKNOWN',
       viewCount:-1,malformedCount:-1,targetState:'UNKNOWN',
       menuState:menuId?'UNAVAILABLE':'NOT_REACHED',optionCount:-1,
@@ -591,9 +592,9 @@ async function editor(page,entry){
     selectionDiagnostic.selectTargetOptionsFrame=last.frames.target;
     selectionDiagnostic.selectFirstVisible=await dropdown.count()&&await dropdown.isVisible()?'YES':'NO';
     selectionDiagnostic.selectLinkVisible=selectionDiagnostic.selectFirstVisible;
-    selectionDiagnostic.selectLinkOptions=await dropdown.locator('[role="option"]').count();
-    selectionDiagnostic.selectLinkTarget=await dropdown.locator('[role="option"]')
-      .filter({hasText:'WU008 G008 GravityView System Dates'}).count();
+    selectionDiagnostic.selectLinkOptions=await dropdown.locator(gravityViewOptionSelector).count();
+    const probe=await probeLocalized(linkedId);
+    selectionDiagnostic.selectLinkTarget=probe.targetMatchCount;
   }
   const cg=await chosen.input.evaluate(el=>{const r=el.getBoundingClientRect();
     return {left:Math.round(r.left),right:Math.round(r.right),width:Math.round(r.width),
@@ -606,18 +607,27 @@ async function editor(page,entry){
   guard(isOnscreen(cg)&&isOnscreen(dg),'GV detached menu clipped outside owning viewport');
   entry.geometry.push({id:'react_select',...cg},{id:'react_portal',...dg});
   entry.stage='EDITOR_OPTION_WAIT';
-  const matchingOptions=dropdown.locator('[role="option"]')
-    .filter({hasText:'WU008 G008 GravityView System Dates'});
+  const targetLabel=await chosen.scope.evaluate(gravityViewTargetLabel,String(fixture.view_id));
+  guard(targetLabel,'The GravityView option source lacks a unique label for the exact fixture View');
+  const exactLabel=exactGravityViewLabel(targetLabel);
+  const matchingOptions=dropdown.locator(gravityViewOptionSelector).filter({hasText:exactLabel});
   try{await matchingOptions.first().waitFor({state:'visible',timeout:10000});}
   finally{selectionDiagnostic.localizedAfterWait=await probeLocalized(linkedId);}
   guard(await matchingOptions.count()===1,'The ARIA-linked React Select menu lacks a unique real target View option');
   const option=matchingOptions.first();
+  guard(await option.evaluate(el=>!el.hasAttribute('disabled')&&el.getAttribute('aria-disabled')!=='true'&&
+    ![...el.classList].some(name=>name.endsWith('-option--is-disabled'))),'The target GravityView option is disabled');
+  const targetBlockSelected=({clientId,viewId,committed})=>{
+    const store=wp.data.select('core/block-editor'),block=store.getBlock(clientId);
+    return store.getSelectedBlockClientId()===clientId&&block?.name==='gk-gravityview-blocks/view'&&
+      (String(block.attributes.viewId)===viewId)===committed;
+  };
+  const targetIdentity={clientId,viewId:String(fixture.view_id)};
+  guard(await page.evaluate(targetBlockSelected,{...targetIdentity,committed:false}),
+    'The target GravityView block must be selected and must not already contain the fixture View');
   entry.stage='EDITOR_VIEW_COMMIT';
   await option.click();
-  await page.waitForFunction(id=>{
-    const all=wp.data.select('core/block-editor').getBlocks();
-    return all.some(b=>b.name==='gk-gravityview-blocks/view' && String(b.attributes.viewId)===String(id));
-  },fixture.view_id,{timeout:10000});
+  await page.waitForFunction(targetBlockSelected,{...targetIdentity,committed:true},{timeout:10000});
   entry.observed.push('REAL_REACT_SELECT_PORTAL','GUTENBERG_VIEW_SELECTION');
   // GravityView 3.3.4 registers its real date controls under the
   // collapsed "Entries Settings" Gutenberg Inspector PanelBody.
