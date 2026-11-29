@@ -39,18 +39,31 @@ const knownPlugins=new Map([
 ]);
 export const pageErrorOwners=[...knownPlugins.values(),'WP_CORE','WP_ADMIN','UNKNOWN'];
 
-export function classifyPageErrorOwner(stack,siteOrigin) {
+function firstSameOriginFrame(stack,siteOrigin) {
   const frame=String(stack||'').split('\n')
     .find(line=>/^\s*at\s/.test(line));
   const location=frame?.match(/(?:^|[\s(])(https?:\/\/[^\s)]+)/i)?.[1];
-  if(!location)return 'UNKNOWN';
+  if(!location)return null;
+  const offset=location.match(/:(\d+):(\d+)$/);
   let url;
-  try{url=new URL(location.replace(/:\d+:\d+$/,''));}
-  catch{return 'UNKNOWN';}
-  if(url.origin!==siteOrigin)return 'UNKNOWN';
-  const plugin=url.pathname.match(/^\/wp-content\/plugins\/([^/]+)\//)?.[1];
+  try{url=new URL(offset?location.slice(0,offset.index):location);}
+  catch{return null;}
+  return url.origin===siteOrigin?{path:url.pathname,offset:offset?.[0]}:null;
+}
+
+export function pageErrorSignature(error,siteOrigin) {
+  const frame=firstSameOriginFrame(error?.stack,siteOrigin);
+  if(!frame?.offset||typeof error?.message!=='string')return null;
+  // Compare privately within one runner. Never serialize this value or a hash of it.
+  return JSON.stringify([frame.path,frame.offset,error.name,error.message]);
+}
+
+export function classifyPageErrorOwner(stack,siteOrigin) {
+  const frame=firstSameOriginFrame(stack,siteOrigin);
+  if(!frame)return 'UNKNOWN';
+  const plugin=frame.path.match(/^\/wp-content\/plugins\/([^/]+)\//)?.[1];
   if(plugin)return knownPlugins.get(plugin)||'UNKNOWN';
-  if(url.pathname.startsWith('/wp-includes/'))return 'WP_CORE';
-  if(url.pathname.startsWith('/wp-admin/'))return 'WP_ADMIN';
+  if(frame.path.startsWith('/wp-includes/'))return 'WP_CORE';
+  if(frame.path.startsWith('/wp-admin/'))return 'WP_ADMIN';
   return 'UNKNOWN';
 }

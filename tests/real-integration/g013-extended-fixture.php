@@ -32,11 +32,23 @@ $editor_post = wp_insert_post(
 if ( is_wp_error( $editor_post ) || (int) $editor_post < 1 ) {
 	throw new RuntimeException( 'G013 genuine WordPress fixture page creation failed.' );
 }
+$control_post = wp_insert_post(
+	array(
+		'post_type' => 'page', 'post_status' => 'publish',
+		'post_title' => 'G013 Disposable Editor Control',
+		'post_content' => '<!-- wp:paragraph --><p>G013 editor initialization control</p><!-- /wp:paragraph -->',
+	), true
+);
+if ( is_wp_error( $control_post ) || (int) $control_post < 1 || (int) $control_post === (int) $editor_post ) {
+	throw new RuntimeException( 'G013 Gutenberg control page creation failed.' );
+}
 $spec = array(
 	'schema' => 'g013-real-extended-fixture-v2',
 	'head' => (string) getenv( 'WU008_PGR_SHA' ),
 	'editor_page_id' => (int) $editor_post,
 	'editor_url' => admin_url( 'post.php?post=' . (int) $editor_post . '&action=edit' ),
+	'editor_control_id' => (int) $control_post,
+	'editor_control_url' => admin_url( 'post.php?post=' . (int) $control_post . '&action=edit' ),
 	'view_id' => $view_id,
 	'perks_admin_url' => admin_url( 'admin.php?page=gwp_perks' ),
 );

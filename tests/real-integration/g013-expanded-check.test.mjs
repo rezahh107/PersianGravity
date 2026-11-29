@@ -1,4 +1,4 @@
-import { classifyPageErrorOwner } from './vazir-page-events.mjs';
+import { classifyPageErrorOwner, pageErrorSignature } from './vazir-page-events.mjs';
 import { exactGravityViewLabel, gravityViewTargetLabel } from './g013-gravityview-option.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
@@ -265,4 +265,19 @@ test('Expanded page error provenance uses the installed plugin basename and site
   assert.equal(classifyPageErrorOwner(stack('https://unrelated.invalid/wp-content/plugins/gravityview/a.js'),site),'UNKNOWN');
   assert.equal(classifyPageErrorOwner(stack('blob:'+site+'/anonymous')+stack(site+'/wp-content/plugins/gravityview/a.js'),site),'UNKNOWN');
   assert.equal(classifyPageErrorOwner('TypeError: '+site+'/wp-content/plugins/gravityview/a.js',site),'UNKNOWN');
+});
+
+
+test('private exception signature compares the same script and offset without query data',()=>{
+  const site='http://127.0.0.1:8080';
+  const error=(query,column,message='synthetic')=>({
+    name:'TypeError',message,stack:'TypeError\n    at example ('+site+
+      '/wp-content/plugins/gravityforms/build/editor.js?'+query+':4:'+column+')',
+  });
+  const first=pageErrorSignature(error('first',7),site);
+  assert.ok(first);
+  assert.equal(first,pageErrorSignature(error('second',7),site));
+  assert.notEqual(first,pageErrorSignature(error('first',8),site));
+  assert.notEqual(first,pageErrorSignature(error('first',7,'other'),site));
+  assert.equal(pageErrorSignature(error('first',7),'https://unrelated.invalid'),null);
 });

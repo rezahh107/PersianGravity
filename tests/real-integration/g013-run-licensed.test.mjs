@@ -89,7 +89,7 @@ test('PHP fixture writer fails on real write errors and encoding failure instead
       function get_attributes() { return array('viewId'=>array()); }
     }
     function get_post_type($id) { return $id === 42 ? 'gravityview' : null; }
-    function wp_insert_post($post,$strict) { return 77; }
+    function wp_insert_post($post,$strict) { return str_contains($post['post_content'],'wp:paragraph') ? 78 : 77; }
     function is_wp_error($value) { return false; }
     function admin_url($suffix) { return 'http://localhost/wp-admin/' . $suffix; }
     function wp_json_encode($spec,$flags) { return getenv('ENCODE_FAIL') === '1' ? false : json_encode($spec,$flags); }
@@ -99,7 +99,7 @@ test('PHP fixture writer fails on real write errors and encoding failure instead
     let result=run(out,false);
     assert.equal(result.status,0,result.stderr);
     const output=path.join(out,'g013-extended-fixture.json');
-    assert.deepEqual(JSON.parse(fs.readFileSync(output,'utf8')),{schema:'g013-real-extended-fixture-v2',head:'a'.repeat(40),editor_page_id:77,editor_url:'http://localhost/wp-admin/post.php?post=77&action=edit',view_id:42,perks_admin_url:'http://localhost/wp-admin/admin.php?page=gwp_perks'});
+    assert.deepEqual(JSON.parse(fs.readFileSync(output,'utf8')),{schema:'g013-real-extended-fixture-v2',head:'a'.repeat(40),editor_page_id:77,editor_url:'http://localhost/wp-admin/post.php?post=77&action=edit',editor_control_id:78,editor_control_url:'http://localhost/wp-admin/post.php?post=78&action=edit',view_id:42,perks_admin_url:'http://localhost/wp-admin/admin.php?page=gwp_perks'});
     fs.unlinkSync(output);
     result=run(path.join(dir,'missing'),false);
     assert.notEqual(result.status,0,'PHP warning must not be an exit-zero fixture result');

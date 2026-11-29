@@ -129,7 +129,7 @@ node() {
   }finally{fs.rmSync(dir,{recursive:true,force:true});}
 }
 const validSummary=diagnosticSummary('G013_PROFILE_CAPTURED BASELINE fa_IR GRID=FAIL\nG013_EVIDENCE_REJECTED: new Vazir-only document overflow\nG013_PUBLIC_BOUNDARY_REJECTED: unexpected field')+'\n';
-const validExpanded='G013 expanded baseline-fa_IR=NOT_PROVEN@gv-block-editor-1280:EDITOR_OPTION_WAIT,cases=PPNN,gv1280=UNKNOWN/UNKNOWN/UNKNOWN/UNKNOWN/UNKNOWN,gv390=UNKNOWN/UNKNOWN/UNKNOWN/UNKNOWN/UNKNOWN baseline-en_US=PASS,cases=PPPP,gv1280=UNKNOWN/UNKNOWN/UNKNOWN/UNKNOWN/UNKNOWN,gv390=UNKNOWN/UNKNOWN/UNKNOWN/UNKNOWN/UNKNOWN with-vazir-fa_IR=FAIL@perks-admin-390,cases=PFPP,gv1280=UNKNOWN/UNKNOWN/UNKNOWN/UNKNOWN/UNKNOWN,gv390=UNKNOWN/UNKNOWN/UNKNOWN/UNKNOWN/UNKNOWN with-vazir-en_US=NOT_CAPTURED,cases=UUUU,gv1280=UNKNOWN/UNKNOWN/UNKNOWN/UNKNOWN/UNKNOWN,gv390=UNKNOWN/UNKNOWN/UNKNOWN/UNKNOWN/UNKNOWN\n';
+const validExpanded='G013 expanded baseline-fa_IR=NOT_PROVEN@gv-block-editor-1280:EDITOR_OPTION_WAIT,cases=PPNN,gv1280=UNKNOWN/UNKNOWN/UNKNOWN/UNKNOWN/UNKNOWN/UNKNOWN,gv390=UNKNOWN/UNKNOWN/UNKNOWN/UNKNOWN/UNKNOWN/UNKNOWN baseline-en_US=PASS,cases=PPPP,gv1280=UNKNOWN/UNKNOWN/UNKNOWN/UNKNOWN/UNKNOWN/UNKNOWN,gv390=UNKNOWN/UNKNOWN/UNKNOWN/UNKNOWN/UNKNOWN/UNKNOWN with-vazir-fa_IR=FAIL@perks-admin-390,cases=PFPP,gv1280=UNKNOWN/UNKNOWN/UNKNOWN/UNKNOWN/UNKNOWN/UNKNOWN,gv390=UNKNOWN/UNKNOWN/UNKNOWN/UNKNOWN/UNKNOWN/UNKNOWN with-vazir-en_US=NOT_CAPTURED,cases=UUUU,gv1280=UNKNOWN/UNKNOWN/UNKNOWN/UNKNOWN/UNKNOWN/UNKNOWN,gv390=UNKNOWN/UNKNOWN/UNKNOWN/UNKNOWN/UNKNOWN/UNKNOWN\n';
 
 for(const [format,line] of [['summary',validSummary],['expanded',validExpanded]])test('actual WU008 '+format+' consumer validates complete bytes, not a matching line',()=>{
   publicationFixture(run=>{
@@ -172,6 +172,7 @@ test('actual WU008 summary guard retains closed grammar and does not override qu
     for(const bad of [validExpanded.replace('EDITOR_OPTION_WAIT','PRIVATE_CANARY'),validExpanded.replace('cases=PPNN','cases=PPXX'),
       validExpanded.replace('gv390=UNKNOWN','gv390=PRIVATE_CANARY'),
       validExpanded.replace('gv1280=UNKNOWN','gv390=UNKNOWN'),
+      validExpanded.replace('UNKNOWN/UNKNOWN baseline-en_US','UNKNOWN/PRIVATE_FINGERPRINT baseline-en_US'),
       validExpanded.replace('gv390=UNKNOWN/UNKNOWN/UNKNOWN','gv390=PAGE_CHECK/LOGIN/ARBITRARY_PLUGIN')]){
       const result=run('',bad);assert.equal(result.stdout.length,0);assert.equal(result.published.length,0);
     }
@@ -222,6 +223,7 @@ test('actual Expanded safe CLI output is admitted by the WU008 publication consu
       if(key==='baseline-fa_IR'){
         cases[2].status='NOT_PROVEN';cases[2].stage='EDITOR_COMPLETE';
         cases[2].failureStage='PAGE_CHECK';
+        cases[2].editorControl='SAME_EXCEPTION';
         cases[2].firstPageError={observedAt:'EDITOR_OPTION_WAIT',owner:'GRAVITY_FORMS',name:'TypeError',subtype:'UNDEFINED_READ',stack:'SYNTHETIC_PRIVATE_CANARY'};
         cases[3].status='NOT_PROVEN';cases[3].failureStage='EDITOR_SIDEBAR_OPEN';
         cases[3].firstPageError={observedAt:'SYNTHETIC_PRIVATE_CANARY',owner:'SYNTHETIC_PRIVATE_CANARY',name:'SYNTHETIC_PRIVATE_CANARY',subtype:'SYNTHETIC_PRIVATE_CANARY'};
@@ -233,7 +235,7 @@ test('actual Expanded safe CLI output is admitted by the WU008 publication consu
     const producer=spawnSync(process.execPath,[exe,'safe',dir],{encoding:'utf8'});
     assert.equal(producer.status,0,producer.stderr);
     assert.match(producer.stdout,/baseline-fa_IR=NOT_PROVEN@gv-block-editor-1280:EDITOR_COMPLETE\[blocks=20\+\/\?,ready=\?,editor=\?,id=VALID/);
-    assert.match(producer.stdout,/gv1280=PAGE_CHECK\/EDITOR_OPTION_WAIT\/GRAVITY_FORMS\/TypeError\/UNDEFINED_READ,gv390=EDITOR_SIDEBAR_OPEN\/UNKNOWN\/UNKNOWN\/UNKNOWN\/UNKNOWN/);
+    assert.match(producer.stdout,/gv1280=PAGE_CHECK\/EDITOR_OPTION_WAIT\/GRAVITY_FORMS\/TypeError\/UNDEFINED_READ\/SAME_EXCEPTION,gv390=EDITOR_SIDEBAR_OPEN\/UNKNOWN\/UNKNOWN\/UNKNOWN\/UNKNOWN\/UNKNOWN/);
     assert.match(producer.stdout,/with-vazir-fa_IR=FAIL@perks-admin-390,cases=PFPP/);
     assert.match(producer.stdout,/with-vazir-en_US=NOT_CAPTURED,cases=UUUU/);
     assert.equal(producer.stdout.match(/,gv(?:1280|390)=/g).length,8);

@@ -1,7 +1,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { chromium } from 'playwright';
-import { classifyPageErrorOwner } from './vazir-page-events.mjs';
+import { classifyPageErrorOwner, pageErrorSignature } from './vazir-page-events.mjs';
 import { exactGravityViewLabel, gravityViewOptionElements, gravityViewOptionSelector, gravityViewTargetLabel } from './g013-gravityview-option.mjs';
 
 const profile=process.argv[2], locale=process.argv[3];
@@ -16,7 +16,7 @@ if(fixture.schema!=='g013-real-extended-fixture-v2'||fixture.head!==expectedHead
   manifest.persiangravity_source_commit!==expectedHead)
   throw Error('Expanded fixture/head mismatch');
 const origin=new URL(manifest.admin_url).origin;
-for(const url of [fixture.editor_url,fixture.perks_admin_url,manifest.login_url])
+for(const url of [fixture.editor_url,fixture.editor_control_url,fixture.perks_admin_url,manifest.login_url])
   if(new URL(url).origin!==origin)throw Error('Expanded browser disallowed origin');
 const dir=path.join(process.env.WU008_ARTIFACT_DIR,'g013-acceptance-private');
 fs.mkdirSync(dir,{recursive:true});
@@ -58,11 +58,43 @@ async function verifyFont(page){
       documentWidth:document.documentElement.scrollWidth};
   });
 }
+function caseContext(width){
+  return browser.newContext({viewport:{width,height:width===1280?900:844},deviceScaleFactor:1});
+}
+
+async function compareEditorInitialization(width,signature){
+  if(!signature)return 'UNAVAILABLE';
+  let context;
+  try{
+    context=await caseContext(width);
+    const page=await context.newPage();
+    const signatures=[];
+    await login(page);
+    page.on('pageerror',error=>signatures.push(pageErrorSignature(error,origin)));
+    await goto(page,fixture.editor_control_url);
+    await page.waitForLoadState('load',{timeout:15000});
+    await page.waitForFunction(postId=>{
+      const editor=window.wp?.data?.select('core/editor');
+      const blocks=window.wp?.data?.select('core/block-editor')?.getBlocks();
+      return String(editor?.getCurrentPostId())===String(postId)&&editor?.isEditorReady()&&
+        blocks?.length===1&&blocks[0].name==='core/paragraph';
+    },fixture.editor_control_id,{timeout:15000});
+    await page.evaluate(()=>new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve))));
+    if(signatures.includes(signature))return 'SAME_EXCEPTION';
+    if(signatures.some(Boolean))return 'OTHER_EXCEPTION';
+    return signatures.length?'UNAVAILABLE':'NONE_OBSERVED';
+  }catch{
+    return 'UNAVAILABLE';
+  }finally{
+    if(context)await context.close().catch(()=>{});
+  }
+}
+
 async function runCase(name,width,body){
-  const context=await browser.newContext({viewport:{width,height:width===1280?900:844},
-    deviceScaleFactor:1});
+  const context=await caseContext(width);
   const page=await context.newPage();
   const errors=[];
+  let firstSignature=null;
   const entry={name,width,status:'INCONCLUSIVE',font:null,geometry:[],observed:[],screenshot:null};
   let phase='LOGIN';
   const currentPhase=()=>phase==='INTERACTION'?(entry.stage||phase):phase;
@@ -73,6 +105,7 @@ async function runCase(name,width,body){
       /Cannot read properties of null/i.test(msg)?'NULL_READ':
       /is not a function/i.test(msg)?'NOT_FUNCTION':'OTHER';
     const owner=classifyPageErrorOwner(err?.stack,origin);
+    if(errors.length===0)firstSignature=pageErrorSignature(err,origin);
     errors.push({name,subtype,owner,observedAt:currentPhase()});
   });
   try{
@@ -132,8 +165,12 @@ async function runCase(name,width,body){
         'page_errors='+count(errors.length)
       ].join(' '));
     }
-    report.cases.push(entry);
     await context.close();
+    if(name==='gv-block-editor'&&entry.firstPageError?.owner==='GRAVITY_FORMS'&&
+        ['EDITOR_BLOCK_WAIT','EDITOR_BLOCK_FOUND'].includes(entry.firstPageError.observedAt)){
+      entry.editorControl=await compareEditorInitialization(width,firstSignature);
+    }
+    report.cases.push(entry);
   }
 }
 function isOnscreen(g){

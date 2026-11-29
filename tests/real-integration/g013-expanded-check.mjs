@@ -17,7 +17,8 @@ function boundedGravityViewCase(entry){
   const failure=entry?.status==='PASS'?'NONE':phase(entry?.failureStage||entry?.stage);
   const observed=error?[phase(error.observedAt),bounded(error.owner,pageErrorOwners),
     bounded(error.name,errorKinds),bounded(error.subtype,errorSubtypes)]:Array(4).fill(entry?.firstPageError===null?'NONE':'UNKNOWN');
-  return [failure,...observed].join('/');
+  const control=bounded(entry?.editorControl,['SAME_EXCEPTION','OTHER_EXCEPTION','NONE_OBSERVED','UNAVAILABLE']);
+  return [failure,...observed,control].join('/');
 }
 
 export const claims={
