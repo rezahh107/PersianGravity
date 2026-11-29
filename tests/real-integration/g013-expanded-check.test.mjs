@@ -1,5 +1,5 @@
 import { classifyPageErrorOwner, pageErrorSignature } from './vazir-page-events.mjs';
-import { exactGravityViewLabel, gravityViewTargetLabel } from './g013-gravityview-option.mjs';
+import { exactGravityViewLabel, gravityViewTargetLabel, nativeEditorControlReady } from './g013-gravityview-option.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {validateReport,validateAll,claims,names,safeSummary} from './g013-expanded-check.mjs';
@@ -280,4 +280,16 @@ test('private exception signature compares the same script and offset without qu
   assert.notEqual(first,pageErrorSignature(error('first',8),site));
   assert.notEqual(first,pageErrorSignature(error('first',7,'other'),site));
   assert.equal(pageErrorSignature(error('first',7),'https://unrelated.invalid'),null);
+});
+
+
+test('native editor control recognises only the exact paragraph page with the pinned selectors',()=>{
+  const stores=(id,type,names)=>({select:key=>key==='core/editor'?
+    {getCurrentPostId:()=>id,getCurrentPostType:()=>type}:
+    {getBlocks:()=>names.map(name=>({name}))}});
+  assert.equal(nativeEditorControlReady(17,stores(17,'page',['core/paragraph'])),true);
+  assert.equal(nativeEditorControlReady(17,stores(18,'page',['core/paragraph'])),false);
+  assert.equal(nativeEditorControlReady(17,stores(17,'post',['core/paragraph'])),false);
+  assert.equal(nativeEditorControlReady(17,stores(17,'page',['gk-gravityview-blocks/view'])),false);
+  assert.equal(nativeEditorControlReady(17,stores(17,'page',[])),false);
 });

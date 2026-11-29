@@ -1795,7 +1795,7 @@ jobs:
             # stack-source class, exception kind/subtype, and native editor control.
             case_phase="(${stages}|LOGIN|INTERACTION|PAGE_CHECK|FONT_CHECK|SCREENSHOT|NONE|UNKNOWN)"
             component='(NONE|UNKNOWN|GRAVITYVIEW|PERSIANGRAVITY|GRAVITY_FORMS|GRAVITY_FLOW|GRAVITY_PERKS|ADVANCED_SELECT|VAZIR|WP_CORE|WP_ADMIN)'
-            observation="${case_phase}/${case_phase}/${component}/(NONE|UNKNOWN|TypeError|ReferenceError|SyntaxError|RangeError|OtherError)/(NONE|UNKNOWN|UNDEFINED_READ|NULL_READ|NOT_FUNCTION|OTHER)/(UNKNOWN|SAME_EXCEPTION|OTHER_EXCEPTION|NONE_OBSERVED|UNAVAILABLE)"
+            observation="${case_phase}/${case_phase}/${component}/(NONE|UNKNOWN|TypeError|ReferenceError|SyntaxError|RangeError|OtherError)/(NONE|UNKNOWN|UNDEFINED_READ|NULL_READ|NOT_FUNCTION|OTHER)/(UNKNOWN|SAME_EXCEPTION|OTHER_EXCEPTION|NONE_OBSERVED|SIGNATURE_UNAVAILABLE|CONTROL_NOT_READY)"
             permitted="(PASS|FAIL|NOT_PROVEN|NOT_CAPTURED)(@(perks-admin|gv-block-editor)-(1280|390)(:${stages})?${diagnostic})?,cases=[PNFU]{4},gv1280=${observation},gv390=${observation}"
             if node tests/real-integration/g013-expanded-check.mjs safe "$expanded_dir" >"$safe_expanded" 2>>"$private_dir/diagnostics.log"; then
               # Optional diagnostics must not override the qualification result.

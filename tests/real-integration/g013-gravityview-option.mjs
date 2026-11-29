@@ -21,3 +21,11 @@ export function exactGravityViewLabel(label){
   const escape=part=>part.replace(/[.*+?^$()|[\]\\{}]/g,'\\$&');
   return new RegExp('^\\s*'+label.split(' ').map(escape).join('\\s+')+'\\s*$');
 }
+
+// These selectors are available on the pinned WordPress 6.8.3 editor.
+export function nativeEditorControlReady(postId, data=globalThis.wp?.data){
+  const editor=data?.select('core/editor');
+  const blocks=data?.select('core/block-editor')?.getBlocks();
+  return String(editor?.getCurrentPostId())===String(postId)&&editor.getCurrentPostType()==='page'&&
+    blocks?.length===1&&blocks[0].name==='core/paragraph';
+}

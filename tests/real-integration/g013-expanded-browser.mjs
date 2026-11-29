@@ -2,7 +2,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { chromium } from 'playwright';
 import { classifyPageErrorOwner, pageErrorSignature } from './vazir-page-events.mjs';
-import { exactGravityViewLabel, gravityViewOptionElements, gravityViewOptionSelector, gravityViewTargetLabel } from './g013-gravityview-option.mjs';
+import { exactGravityViewLabel, gravityViewOptionElements, gravityViewOptionSelector, gravityViewTargetLabel, nativeEditorControlReady } from './g013-gravityview-option.mjs';
 
 const profile=process.argv[2], locale=process.argv[3];
 if(!['BASELINE','WITH_VAZIR'].includes(profile)||!['fa_IR','en_US'].includes(locale))
@@ -63,7 +63,7 @@ function caseContext(width){
 }
 
 async function compareEditorInitialization(width,signature){
-  if(!signature)return 'UNAVAILABLE';
+  if(!signature)return 'SIGNATURE_UNAVAILABLE';
   let context;
   try{
     context=await caseContext(width);
@@ -73,18 +73,13 @@ async function compareEditorInitialization(width,signature){
     page.on('pageerror',error=>signatures.push(pageErrorSignature(error,origin)));
     await goto(page,fixture.editor_control_url);
     await page.waitForLoadState('load',{timeout:15000});
-    await page.waitForFunction(postId=>{
-      const editor=window.wp?.data?.select('core/editor');
-      const blocks=window.wp?.data?.select('core/block-editor')?.getBlocks();
-      return String(editor?.getCurrentPostId())===String(postId)&&editor?.isEditorReady()&&
-        blocks?.length===1&&blocks[0].name==='core/paragraph';
-    },fixture.editor_control_id,{timeout:15000});
+    await page.waitForFunction(nativeEditorControlReady,fixture.editor_control_id,{timeout:15000});
     await page.evaluate(()=>new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve))));
     if(signatures.includes(signature))return 'SAME_EXCEPTION';
     if(signatures.some(Boolean))return 'OTHER_EXCEPTION';
-    return signatures.length?'UNAVAILABLE':'NONE_OBSERVED';
+    return signatures.length?'SIGNATURE_UNAVAILABLE':'NONE_OBSERVED';
   }catch{
-    return 'UNAVAILABLE';
+    return 'CONTROL_NOT_READY';
   }finally{
     if(context)await context.close().catch(()=>{});
   }
