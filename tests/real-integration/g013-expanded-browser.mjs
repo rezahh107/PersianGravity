@@ -63,6 +63,9 @@ async function runCase(name,width,body){
     deviceScaleFactor:1});
   const page=await context.newPage();
   const errors=[];
+  const entry={name,width,status:'INCONCLUSIVE',font:null,geometry:[],observed:[],screenshot:null};
+  let phase='LOGIN';
+  const currentPhase=()=>phase==='INTERACTION'?(entry.stage||phase):phase;
   page.on('pageerror',err=>{
     const name=['TypeError','ReferenceError','SyntaxError','RangeError'].includes(err?.name)?err.name:'OtherError';
     const msg=String(err?.message||'');
@@ -70,28 +73,35 @@ async function runCase(name,width,body){
       /Cannot read properties of null/i.test(msg)?'NULL_READ':
       /is not a function/i.test(msg)?'NOT_FUNCTION':'OTHER';
     const owner=classifyPageErrorOwner(err?.stack,origin);
-    errors.push({name,subtype,owner}); // Never emit raw JS exception text or URLs.
+    errors.push({name,subtype,owner,observedAt:currentPhase()});
   });
-  const entry={name,width,status:'INCONCLUSIVE',font:null,geometry:[],observed:[],screenshot:null};
   try{
     await login(page);
+    phase='INTERACTION';
     await body(page,entry);
+    phase='PAGE_CHECK';
     guard(!errors.length,'Real browser page exception');
+    phase='FONT_CHECK';
     entry.font=await verifyFont(page);
     if(profile==='BASELINE')guard(!entry.font.loadedFace&&!entry.font.hasVazir,'Baseline font contamination');
     if(profile==='WITH_VAZIR'&&locale==='fa_IR')
       guard(entry.font.loadedFace&&entry.font.hasVazir,'Authentic Persian Vazirmatn not computed and loaded');
-    entry.status='PASS';
+    phase='SCREENSHOT';
     const image=key+'-'+name+'-'+width+'.jpg';
     await page.screenshot({path:path.join(dir,image),type:'jpeg',quality:75,fullPage:true});
+    guard(!errors.length,'Real browser page exception');
     entry.screenshot=image;
+    entry.status='PASS';
   }catch(err){
     entry.status='NOT_PROVEN';
+    entry.failureStage=currentPhase();
     entry.failure_class=err?.name==='TimeoutError'?'WAIT_OR_UNAVAILABLE':'UNSATISFIED_REAL_BEHAVIOR';
     // The detailed error is private, never included in the public G013 artifact.
     const details=key+'-'+name+'-'+width+'.private-error.txt';
     fs.writeFileSync(path.join(dir,details),String(err?.stack||err).slice(0,1500)+'\n');
   }finally{
+    // Stack source and event time describe observations, not causation.
+    entry.firstPageError=errors[0]||null;
     if(entry.selectionDiagnostic){
       entry.selectionDiagnostic.pageErrors=errors.length;
       entry.selectionDiagnostic.pageErrorKind=errors.length===0?'NONE':errors[0].name;

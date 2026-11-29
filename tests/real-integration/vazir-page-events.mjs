@@ -28,19 +28,28 @@ export function observePageEvents(page) {
   };
 }
 
+const knownPlugins=new Map([
+  ['gravityview','GRAVITYVIEW'],
+  ['persian-gravityforms','PERSIANGRAVITY'],
+  ['gravityforms','GRAVITY_FORMS'],
+  ['gravityflow','GRAVITY_FLOW'],
+  ['gravityperks','GRAVITY_PERKS'],
+  ['gp-advanced-select','ADVANCED_SELECT'],
+  ['vazir-font-wp','VAZIR'],
+]);
+export const pageErrorOwners=[...knownPlugins.values(),'WP_CORE','WP_ADMIN','UNKNOWN'];
+
 export function classifyPageErrorOwner(stack,siteOrigin) {
   const frame=String(stack||'').split('\n')
-    .find(line=>/^\s*at\s/.test(line)&&/https?:\/\//i.test(line));
-  const location=frame?.match(/https?:\/\/[^\s)]+/i)?.[0];
+    .find(line=>/^\s*at\s/.test(line));
+  const location=frame?.match(/(?:^|[\s(])(https?:\/\/[^\s)]+)/i)?.[1];
   if(!location)return 'UNKNOWN';
   let url;
   try{url=new URL(location.replace(/:\d+:\d+$/,''));}
   catch{return 'UNKNOWN';}
   if(url.origin!==siteOrigin)return 'UNKNOWN';
   const plugin=url.pathname.match(/^\/wp-content\/plugins\/([^/]+)\//)?.[1];
-  if(plugin==='gravityview')return 'GRAVITYVIEW';
-  if(plugin==='persian-gravityforms')return 'PERSIANGRAVITY';
-  if(plugin)return 'OTHER_PLUGIN';
+  if(plugin)return knownPlugins.get(plugin)||'UNKNOWN';
   if(url.pathname.startsWith('/wp-includes/'))return 'WP_CORE';
   if(url.pathname.startsWith('/wp-admin/'))return 'WP_ADMIN';
   return 'UNKNOWN';

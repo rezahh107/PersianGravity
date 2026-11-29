@@ -1,10 +1,25 @@
 import fs from 'node:fs';
 import path from 'node:path';
+import {pageErrorOwners} from './vazir-page-events.mjs';
 
 export const profiles=['baseline-fa_IR','baseline-en_US','with-vazir-fa_IR','with-vazir-en_US'];
 export const names=['perks-admin','gv-block-editor'];
 export const widths=[1280,390];
 const allowedEditorStages=new Set(["EDITOR_NAVIGATE","EDITOR_BLOCK_WAIT","EDITOR_BLOCK_FOUND","EDITOR_BLOCK_SELECT","EDITOR_CANVAS_LOCATE","EDITOR_CANVAS_CLICK","EDITOR_DIALOG_DISMISS","EDITOR_LIST_OPEN","EDITOR_LIST_ITEM","EDITOR_LIST_CLICK","EDITOR_BLOCK_SELECTED","EDITOR_SIDEBAR_OPEN","EDITOR_SELECT_LOOKUP","EDITOR_SELECT_FOCUS","EDITOR_DROPDOWN_WAIT","EDITOR_OPTION_WAIT","EDITOR_VIEW_COMMIT","EDITOR_DATEPICKER_LOOKUP","EDITOR_DATEPICKER_CLICK","EDITOR_DATEPICKER_CLOSE","EDITOR_COMPLETE"]);
+const caseStages=new Set([...allowedEditorStages,'LOGIN','INTERACTION','PAGE_CHECK','FONT_CHECK','SCREENSHOT']);
+const errorKinds=['TypeError','ReferenceError','SyntaxError','RangeError','OtherError'];
+const errorSubtypes=['UNDEFINED_READ','NULL_READ','NOT_FUNCTION','OTHER'];
+
+function boundedGravityViewCase(entry){
+  const phase=value=>caseStages.has(value)?value:'UNKNOWN';
+  const bounded=(value,allowed)=>allowed.includes(value)?value:'UNKNOWN';
+  const error=entry?.firstPageError;
+  const failure=entry?.status==='PASS'?'NONE':phase(entry?.failureStage||entry?.stage);
+  const observed=error?[phase(error.observedAt),bounded(error.owner,pageErrorOwners),
+    bounded(error.name,errorKinds),bounded(error.subtype,errorSubtypes)]:Array(4).fill(entry?.firstPageError===null?'NONE':'UNKNOWN');
+  return [failure,...observed].join('/');
+}
+
 export const claims={
   'perks-admin':['REAL_PERKS_STANDALONE_SETTINGS','KEYBOARD_TAB_TOGGLE','MANAGE_RESTORED'],
   'gv-block-editor':['REAL_GV_GUTENBERG_BLOCK',
@@ -143,7 +158,7 @@ function safeSelectionDiagnostic(value){
     cat(value.frameParentBox,['UNKNOWN','ZERO','OFFSCREEN','PARTIAL','IN_VIEW'])+
     ',blocker='+cat(value.frameBlocker,['UNKNOWN','NONE','IFRAME','DIALOG','POPOVER','NOTICE','HEADER','SIDEBAR','ADMINBAR','EDITOR','OTHER'])+'/'+
     cat(value.framePointer,['UNKNOWN','BLOCKED','ENABLED'])+
-    ',owner='+cat(value.pageErrorOwner,['NONE','GRAVITYVIEW','PERSIANGRAVITY','WP_CORE','WP_ADMIN','OTHER_PLUGIN','UNKNOWN'])+
+    ',owner='+cat(value.pageErrorOwner,['NONE',...pageErrorOwners])+
     ',dismiss='+cat(value.dialogDismiss,['NOT_ATTEMPTED','ESC_SENT','BLOCKED','CLEARED'])+'/'+
     cat(value.dialogAfter,['UNKNOWN','DIALOG','FRAME','OTHER','NONE'])+
     ',select='+cat(value.selectScope,['MAIN','FRAME','UNKNOWN'])+'/'+
@@ -186,7 +201,12 @@ export function safeSummary(dir){
         c?.status==='NOT_PROVEN'?'N':'U';
     };
     const cases=names.map(name=>widths.map(width=>caseCode(name,width)).join('')).join('');
-    return key+'='+kind+bounded+stage+diagnostic+',cases='+cases;
+    const gravityViewAt=width=>{
+      const rows=Array.isArray(d?.cases)?d.cases.filter(c=>c?.name==='gv-block-editor'&&c?.width===width):[];
+      return boundedGravityViewCase(rows.length===1?rows[0]:null);
+    };
+    return key+'='+kind+bounded+stage+diagnostic+',cases='+cases+
+      ',gv1280='+gravityViewAt(1280)+',gv390='+gravityViewAt(390);
   }).join(' ');
 }
 if(import.meta.url===new URL('file://'+process.argv[1]).href){

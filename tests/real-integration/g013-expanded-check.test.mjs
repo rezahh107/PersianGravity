@@ -258,8 +258,11 @@ test('Expanded page error provenance uses the installed plugin basename and site
   const stack=source=>'TypeError: synthetic\n    at callback ('+source+':12:9)';
   assert.equal(classifyPageErrorOwner(stack(site+'/wp-content/plugins/persian-gravityforms/assets/a.js'),site),'PERSIANGRAVITY');
   assert.equal(classifyPageErrorOwner(stack(site+'/wp-content/plugins/gravityview/assets/a.js'),site),'GRAVITYVIEW');
-  assert.equal(classifyPageErrorOwner(stack(site+'/wp-content/plugins/gravityview-other/assets/a.js'),site),'OTHER_PLUGIN');
+  assert.equal(classifyPageErrorOwner(stack(site+'/wp-content/plugins/gravityview-other/assets/a.js'),site),'UNKNOWN');
+  assert.equal(classifyPageErrorOwner(stack(site+'/wp-content/plugins/gravityforms/assets/a.js'),site),'GRAVITY_FORMS');
+  assert.equal(classifyPageErrorOwner(stack(site+'/wp-content/plugins/gp-advanced-select/assets/a.js'),site),'ADVANCED_SELECT');
   assert.equal(classifyPageErrorOwner(stack(site+'/wp-includes/js/core.js'),site),'WP_CORE');
   assert.equal(classifyPageErrorOwner(stack('https://unrelated.invalid/wp-content/plugins/gravityview/a.js'),site),'UNKNOWN');
+  assert.equal(classifyPageErrorOwner(stack('blob:'+site+'/anonymous')+stack(site+'/wp-content/plugins/gravityview/a.js'),site),'UNKNOWN');
   assert.equal(classifyPageErrorOwner('TypeError: '+site+'/wp-content/plugins/gravityview/a.js',site),'UNKNOWN');
 });
