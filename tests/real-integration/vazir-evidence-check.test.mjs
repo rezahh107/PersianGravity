@@ -134,6 +134,39 @@ expectReject('genuine newly induced Vazir-only document overflow is review-requi
   pair.classification='WITH_VAZIR_ONLY_OVERFLOW';
   write(f,'comparison.json',report);
 });
+function setExistingOverflow(f,baseline,withVazir){
+  for(const [key,width] of [['baseline-fa_IR',baseline],['with-vazir-fa_IR',withVazir]]){
+    const d=read(f,key+'.json');
+    d.pages.find(p=>p.name==='settings'&&p.width===390).document_width=width;
+    write(f,key+'.json',d);
+  }
+  const report=read(f,'comparison.json');
+  const pair=report.comparisons.find(p=>p.locale==='fa_IR'&&p.page==='settings'&&p.width===390);
+  pair.baseline_document_width=baseline;
+  pair.with_vazir_document_width=withVazir;
+  pair.classification='PRESENT_IN_BOTH';
+  write(f,'comparison.json',report);
+}
+for(const [baseline,withVazir] of [[410,410],[410,405]])test('unchanged or improved existing overflow remains admissible '+baseline+'/'+withVazir,()=>{
+  const f=makeFixture();
+  try{
+    setExistingOverflow(f,baseline,withVazir);
+    assert.equal(validateEvidence(f.dir,HEAD).length,36);
+    const result=publish(f);
+    assert.equal(result.status,0,result.stderr);
+  }finally{remove(f);}
+});
+test('worsened existing overflow rejects a numerically consistent pair at both real gates',()=>{
+  const f=makeFixture();
+  try{
+    setExistingOverflow(f,410,411);
+    assert.throws(()=>validateEvidence(f.dir,HEAD),/worsened preexisting document overflow/);
+    const result=publish(f);
+    assert.notEqual(result.status,0);
+    assert.match(result.stderr,/worsened preexisting document overflow/);
+    assert.throws(()=>writeComparison(f.dir,HEAD),/worsened preexisting document overflow/);
+  }finally{remove(f);}
+});
 expectReject('changed classification inconsistent with numbers',f=>{
   const d=read(f,'comparison.json');d.comparisons[0].classification='PRESENT_IN_BOTH';
   write(f,'comparison.json',d);

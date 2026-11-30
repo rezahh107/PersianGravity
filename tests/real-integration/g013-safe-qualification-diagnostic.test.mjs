@@ -160,6 +160,22 @@ for(const [format,line] of [['summary',validSummary],['expanded',validExpanded]]
       }
   });
 });
+test('worsened overflow gets a distinct safe code and is admitted by the actual summary consumer',()=>{
+  const summary=diagnosticSummary('G013_EVIDENCE_REJECTED: worsened preexisting document overflow SYNTHETIC_PRIVATE_CANARY')+'\n';
+  assert.match(summary,/safe_diagnostic=WORSENED_DOCUMENT_OVERFLOW/);
+  assert.match(summary,/reason_counts=WORSENED_DOCUMENT_OVERFLOW:1$/m);
+  assert.ok(!summary.includes('SYNTHETIC_PRIVATE_CANARY'));
+  publicationFixture(run=>{
+    const result=run(summary,'');
+    assert.equal(result.status,7);
+    assert.equal(result.stdout.toString(),summary);
+    assert.deepEqual(result.published,result.stdout);
+    const rejected=run(summary+'SYNTHETIC_PRIVATE_CANARY','');
+    assert.equal(rejected.status,7);
+    assert.equal(rejected.stdout.length,0);
+    assert.equal(rejected.published.length,0);
+  });
+});
 test('actual WU008 summary guard retains closed grammar and does not override qualification status',()=>{
   publicationFixture(run=>{
     for(const summary of [diagnosticSummary('x'.repeat(1000001)),diagnosticSummary(undefined)]){

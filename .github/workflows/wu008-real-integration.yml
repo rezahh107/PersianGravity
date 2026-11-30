@@ -1547,6 +1547,9 @@ jobs:
           ok(pubPairKeys.size===36,'incomplete paired coverage');
           ok(!pubPairs.some(p=>p.classification==='WITH_VAZIR_ONLY_OVERFLOW'),
             'new Vazir-only document overflow');
+          ok(!pubPairs.some(p=>p.classification==='PRESENT_IN_BOTH' &&
+            p.with_vazir_document_width>p.baseline_document_width),
+            'worsened preexisting document overflow');
           const pubNames=fs.readdirSync(dir),pubNamesExpected=new Set(['README.md','comparison.json','official-release.json','vazir-settings.json']);
           for(const p of profiles){pubNamesExpected.add(p+'.json');
             for(const w of widths)for(const n of screens)pubNamesExpected.add(p+'-'+n+'-'+w+'.jpg');
@@ -1676,6 +1679,9 @@ jobs:
           // acceptance solely because the source comparison self-reported PASS.
           ok(!report.comparisons.some(p=>p.classification==='WITH_VAZIR_ONLY_OVERFLOW'),
             'new Vazir-only document overflow');
+          ok(!report.comparisons.some(p=>p.classification==='PRESENT_IN_BOTH' &&
+            p.with_vazir_document_width>p.baseline_document_width),
+            'worsened preexisting document overflow');
           function jpegDimensions(bytes,name) {
             ok(bytes.length>=100 && bytes[0]===255 && bytes[1]===216, 'corrupt JPEG SOI '+name);
             let pos=2,frame=null,scan=false,ended=false;
@@ -1793,7 +1799,7 @@ jobs:
             safe_result="$private_dir/g013-safe-result.txt"
             if node tests/real-integration/g013-safe-qualification-diagnostic.mjs \
               "$private_dir/diagnostics.log" >"$safe_result" 2>>"$private_dir/diagnostics.log"; then
-              publish_g013_safe_summary "$safe_result" '^G013 safe_diagnostic=(NEW_DOCUMENT_OVERFLOW|GRID_MODE_DIFFERENCE|ENGLISH_GRID_MODE|PROFILE_ENVIRONMENT_DIFFERENCE|UNADMITTED_FONT_FAMILY|UNADMITTED_FONT_WEIGHT|UNAPPROVED_EVIDENCE_FIELD|UNSAFE_EVIDENCE_VALUE|FONT_OR_BROWSER_OBSERVATION|EVIDENCE_COVERAGE|GRID_STATUS_INCONSISTENT|IDENTITY_OR_SETTINGS|OTHER_PUBLIC_BOUNDARY|OTHER_EVIDENCE_BOUNDARY|NO_RECOGNIZED_ERROR) captured_profiles=[0-4]/4 baseline-fa_IR=(PASS|FAIL|NOT_PROVEN|NOT_CAPTURED) baseline-en_US=(PASS|FAIL|NOT_PROVEN|NOT_CAPTURED) with-vazir-fa_IR=(PASS|FAIL|NOT_PROVEN|NOT_CAPTURED) with-vazir-en_US=(PASS|FAIL|NOT_PROVEN|NOT_CAPTURED) input_status=(READ|UNAVAILABLE|OVERSIZE) profile_records=[0-9]{1,7} duplicate_records=[0-9]{1,7} unknown_records=[0-9]{1,7} conflicting_profiles=[0-4] failure_records=[0-9]{1,7} reason_counts=(NONE|(NEW_DOCUMENT_OVERFLOW|GRID_MODE_DIFFERENCE|ENGLISH_GRID_MODE|PROFILE_ENVIRONMENT_DIFFERENCE|UNADMITTED_FONT_FAMILY|UNADMITTED_FONT_WEIGHT|UNAPPROVED_EVIDENCE_FIELD|UNSAFE_EVIDENCE_VALUE|FONT_OR_BROWSER_OBSERVATION|EVIDENCE_COVERAGE|GRID_STATUS_INCONSISTENT|IDENTITY_OR_SETTINGS|OTHER_PUBLIC_BOUNDARY|OTHER_EVIDENCE_BOUNDARY):[1-9][0-9]{0,6}(,(NEW_DOCUMENT_OVERFLOW|GRID_MODE_DIFFERENCE|ENGLISH_GRID_MODE|PROFILE_ENVIRONMENT_DIFFERENCE|UNADMITTED_FONT_FAMILY|UNADMITTED_FONT_WEIGHT|UNAPPROVED_EVIDENCE_FIELD|UNSAFE_EVIDENCE_VALUE|FONT_OR_BROWSER_OBSERVATION|EVIDENCE_COVERAGE|GRID_STATUS_INCONSISTENT|IDENTITY_OR_SETTINGS|OTHER_PUBLIC_BOUNDARY|OTHER_EVIDENCE_BOUNDARY):[1-9][0-9]{0,6}){0,13})$' 2>>"$private_dir/diagnostics.log" || :
+              publish_g013_safe_summary "$safe_result" '^G013 safe_diagnostic=(NEW_DOCUMENT_OVERFLOW|WORSENED_DOCUMENT_OVERFLOW|GRID_MODE_DIFFERENCE|ENGLISH_GRID_MODE|PROFILE_ENVIRONMENT_DIFFERENCE|UNADMITTED_FONT_FAMILY|UNADMITTED_FONT_WEIGHT|UNAPPROVED_EVIDENCE_FIELD|UNSAFE_EVIDENCE_VALUE|FONT_OR_BROWSER_OBSERVATION|EVIDENCE_COVERAGE|GRID_STATUS_INCONSISTENT|IDENTITY_OR_SETTINGS|OTHER_PUBLIC_BOUNDARY|OTHER_EVIDENCE_BOUNDARY|NO_RECOGNIZED_ERROR) captured_profiles=[0-4]/4 baseline-fa_IR=(PASS|FAIL|NOT_PROVEN|NOT_CAPTURED) baseline-en_US=(PASS|FAIL|NOT_PROVEN|NOT_CAPTURED) with-vazir-fa_IR=(PASS|FAIL|NOT_PROVEN|NOT_CAPTURED) with-vazir-en_US=(PASS|FAIL|NOT_PROVEN|NOT_CAPTURED) input_status=(READ|UNAVAILABLE|OVERSIZE) profile_records=[0-9]{1,7} duplicate_records=[0-9]{1,7} unknown_records=[0-9]{1,7} conflicting_profiles=[0-4] failure_records=[0-9]{1,7} reason_counts=(NONE|(NEW_DOCUMENT_OVERFLOW|WORSENED_DOCUMENT_OVERFLOW|GRID_MODE_DIFFERENCE|ENGLISH_GRID_MODE|PROFILE_ENVIRONMENT_DIFFERENCE|UNADMITTED_FONT_FAMILY|UNADMITTED_FONT_WEIGHT|UNAPPROVED_EVIDENCE_FIELD|UNSAFE_EVIDENCE_VALUE|FONT_OR_BROWSER_OBSERVATION|EVIDENCE_COVERAGE|GRID_STATUS_INCONSISTENT|IDENTITY_OR_SETTINGS|OTHER_PUBLIC_BOUNDARY|OTHER_EVIDENCE_BOUNDARY):[1-9][0-9]{0,6}(,(NEW_DOCUMENT_OVERFLOW|WORSENED_DOCUMENT_OVERFLOW|GRID_MODE_DIFFERENCE|ENGLISH_GRID_MODE|PROFILE_ENVIRONMENT_DIFFERENCE|UNADMITTED_FONT_FAMILY|UNADMITTED_FONT_WEIGHT|UNAPPROVED_EVIDENCE_FIELD|UNSAFE_EVIDENCE_VALUE|FONT_OR_BROWSER_OBSERVATION|EVIDENCE_COVERAGE|GRID_STATUS_INCONSISTENT|IDENTITY_OR_SETTINGS|OTHER_PUBLIC_BOUNDARY|OTHER_EVIDENCE_BOUNDARY):[1-9][0-9]{0,6}){0,14})$' 2>>"$private_dir/diagnostics.log" || :
             fi
           fi
           exit "$qualification_rc"

@@ -211,6 +211,9 @@ export function validateEvidence(dir,head,{comparison=true,files=true}={}) {
   // change: require review, never silently promote a paired PASS.
   expect(!expected.some(p=>p.classification==='WITH_VAZIR_ONLY_OVERFLOW'),
     'new Vazir-only document overflow');
+  expect(!expected.some(p=>p.classification==='PRESENT_IN_BOTH' &&
+    p.with_vazir_document_width>p.baseline_document_width),
+    'worsened preexisting document overflow');
   if(comparison) {
     const report=read(dir,'comparison.json');
     expect(record(report) && report.schema==='g013-vazir-compare-v1' &&

@@ -82,6 +82,8 @@ The successful limited pair at WU008 42623634425 reports `PAIR_PASS_NATIVE_RTL_F
 
 The original 36-pair classification separated preexisting overflow from newly observed WITH_VAZIR-only overflow, but did not make the latter block an overall paired PASS. For G-013's non-regression destination, a newly induced document-level horizontal overflow is now a review-required FAIL in the producer and both independently implemented publisher paths. A preexisting overflow visible in BASELINE (including historical System Status) remains a separate, non-Vazir finding. A fixture reproducing a numerically consistent 390px BASELINE/402px WITH_VAZIR case must be rejected by both boundaries; legitimate zero-new-overflow cases continue to pass. This new check still cannot prove the absence of nested clipping, wrapping or visual alignment differences without independent screenshot review.
 
+The follow-up non-regression gate retains the four comparison classifications, but independently rejects any measured increase in document width when both paired pages already overflow. Equal or improved existing overflow remains distinguishable from newly induced or worsened overflow. The closed Safe Summary reports `WORSENED_DOCUMENT_OVERFLOW` separately. This rule concerns measured document geometry only, not visual causality or nested clipping; exact-candidate CI and browser proof are required.
+
 
 ### 2026-11-11 — Current G-013 scope (PGR-SCOPE-FUP-EXIT-2026-11-11)
 
