@@ -1,0 +1,202 @@
+{
+  "evidence_class": "AUTHENTIC_SCANNER_SAVE_RECOVERY",
+  "head": "973520461961e81b4c6ed74fb01cee3fe2dd8c3d",
+  "mode": "repaired",
+  "locale": "fa_IR",
+  "wordpress": "6.8.3",
+  "gravityforms": "3.1.1.1",
+  "scenarios": [
+    {
+      "name": "invalid_create_after",
+      "registry_before": "f6454e97ce111cafcb2dac60b2177166c2aac7397f63309d4d995847eec80833",
+      "registry_after": "f6454e97ce111cafcb2dac60b2177166c2aac7397f63309d4d995847eec80833",
+      "gf_mapping_unchanged": true,
+      "observed": "INLINE_EDITABLE_RETAINED_VALUES_AND_ERROR"
+    },
+    {
+      "name": "corrected_create_retry",
+      "registry_before": "f6454e97ce111cafcb2dac60b2177166c2aac7397f63309d4d995847eec80833",
+      "registry_after": "b887e00932bd6ec3ef8934d165f997fc6d5216ba1aeb8110fd7a710cc5dfd2cf",
+      "gf_mapping_unchanged": true,
+      "observed": "RETRY_SAVED"
+    },
+    {
+      "name": "invalid_edit_retention",
+      "registry_before": "b887e00932bd6ec3ef8934d165f997fc6d5216ba1aeb8110fd7a710cc5dfd2cf",
+      "registry_after": "b887e00932bd6ec3ef8934d165f997fc6d5216ba1aeb8110fd7a710cc5dfd2cf",
+      "gf_mapping_unchanged": true,
+      "observed": "IMMUTABLE_CONTRACT_REJECTED_WITH_EDITABLE_VALUES"
+    },
+    {
+      "name": "corrected_edit_retry",
+      "registry_before": "b887e00932bd6ec3ef8934d165f997fc6d5216ba1aeb8110fd7a710cc5dfd2cf",
+      "registry_after": "a94347e45407dc62f038829b837ee9dd6fc19082550eba54f3200ecd0a27d964",
+      "gf_mapping_unchanged": true,
+      "observed": "RETRY_EDIT_SAVED"
+    },
+    {
+      "name": "mismatched_edit_id_retains_original_identity",
+      "registry_before": "a94347e45407dc62f038829b837ee9dd6fc19082550eba54f3200ecd0a27d964",
+      "registry_after": "a94347e45407dc62f038829b837ee9dd6fc19082550eba54f3200ecd0a27d964",
+      "gf_mapping_unchanged": true,
+      "observed": "REJECTED_IMMUTABLE_ID_RESTORED_ORIGINAL_EDIT_ID_REVISION_AND_INCARNATION"
+    },
+    {
+      "name": "mismatched_edit_id_corrected_retry",
+      "registry_before": "a94347e45407dc62f038829b837ee9dd6fc19082550eba54f3200ecd0a27d964",
+      "registry_after": "f8172d6d5b240ffb0e93b190446c1c2e3f90887af26e1ceb57854bd8a28f68c9",
+      "gf_mapping_unchanged": true,
+      "observed": "ORIGINAL_PROFILE_EDIT_ONLY_REVISION_INCREMENTED_ONCE"
+    },
+    {
+      "name": "stale_edit_conflict",
+      "registry_before": "f41cf2b1457e86a78f2a5df4e92e8c13b0a93c1f56b134413ab8b38518d7570b",
+      "registry_after": "f41cf2b1457e86a78f2a5df4e92e8c13b0a93c1f56b134413ab8b38518d7570b",
+      "gf_mapping_unchanged": true,
+      "observed": "REFUSED_STALE_CAS_SAVED_NEWER_VERSION_UNCHANGED"
+    },
+    {
+      "name": "controlled_write_failure",
+      "registry_before": "f41cf2b1457e86a78f2a5df4e92e8c13b0a93c1f56b134413ab8b38518d7570b",
+      "registry_after": "f41cf2b1457e86a78f2a5df4e92e8c13b0a93c1f56b134413ab8b38518d7570b",
+      "gf_mapping_unchanged": true,
+      "observed": "PRE_UPDATE_FILTER_REJECTED_WRITE_AND_FORM_RETAINED"
+    },
+    {
+      "name": "cancel_create_1280",
+      "registry_before": "f41cf2b1457e86a78f2a5df4e92e8c13b0a93c1f56b134413ab8b38518d7570b",
+      "registry_after": "f41cf2b1457e86a78f2a5df4e92e8c13b0a93c1f56b134413ab8b38518d7570b",
+      "gf_mapping_unchanged": true,
+      "observed": "{\"method\":\"pointer GET\",\"tabIndex\":0,\"label\":\"لغو بدون ذخیره\",\"direction\":\"rtl\",\"dpr\":1,\"zoom\":1,\"scrollWidth\":1280,\"viewportWidth\":1280}"
+    },
+    {
+      "name": "cancel_create_390",
+      "registry_before": "f41cf2b1457e86a78f2a5df4e92e8c13b0a93c1f56b134413ab8b38518d7570b",
+      "registry_after": "f41cf2b1457e86a78f2a5df4e92e8c13b0a93c1f56b134413ab8b38518d7570b",
+      "gf_mapping_unchanged": true,
+      "observed": "{\"method\":\"keyboard Enter GET\",\"tabIndex\":0,\"label\":\"لغو بدون ذخیره\",\"direction\":\"rtl\",\"dpr\":1,\"zoom\":1,\"scrollWidth\":390,\"viewportWidth\":390}"
+    },
+    {
+      "name": "cancel_create_320",
+      "registry_before": "f41cf2b1457e86a78f2a5df4e92e8c13b0a93c1f56b134413ab8b38518d7570b",
+      "registry_after": "f41cf2b1457e86a78f2a5df4e92e8c13b0a93c1f56b134413ab8b38518d7570b",
+      "gf_mapping_unchanged": true,
+      "observed": "{\"method\":\"keyboard Enter GET\",\"tabIndex\":0,\"label\":\"لغو بدون ذخیره\",\"direction\":\"rtl\",\"dpr\":1,\"zoom\":1,\"scrollWidth\":320,\"viewportWidth\":320}"
+    },
+    {
+      "name": "cancel_edit_1280",
+      "registry_before": "f41cf2b1457e86a78f2a5df4e92e8c13b0a93c1f56b134413ab8b38518d7570b",
+      "registry_after": "f41cf2b1457e86a78f2a5df4e92e8c13b0a93c1f56b134413ab8b38518d7570b",
+      "gf_mapping_unchanged": true,
+      "observed": "{\"method\":\"keyboard Enter GET\",\"width\":1280,\"originalId\":\"wu008_ui_long_label\",\"protectedIdentityPreserved\":true}"
+    },
+    {
+      "name": "cancel_edit_390",
+      "registry_before": "f41cf2b1457e86a78f2a5df4e92e8c13b0a93c1f56b134413ab8b38518d7570b",
+      "registry_after": "f41cf2b1457e86a78f2a5df4e92e8c13b0a93c1f56b134413ab8b38518d7570b",
+      "gf_mapping_unchanged": true,
+      "observed": "{\"method\":\"keyboard Enter GET\",\"width\":390,\"originalId\":\"wu008_ui_long_label\",\"protectedIdentityPreserved\":true}"
+    },
+    {
+      "name": "cancel_edit_320",
+      "registry_before": "f41cf2b1457e86a78f2a5df4e92e8c13b0a93c1f56b134413ab8b38518d7570b",
+      "registry_after": "f41cf2b1457e86a78f2a5df4e92e8c13b0a93c1f56b134413ab8b38518d7570b",
+      "gf_mapping_unchanged": true,
+      "observed": "{\"method\":\"keyboard Enter GET\",\"width\":320,\"originalId\":\"wu008_ui_long_label\",\"protectedIdentityPreserved\":true}"
+    }
+  ],
+  "persisting_registry_data": "DISPOSABLE_WU008_ONLY",
+  "screenshots": [
+    {
+      "filename": "fa_IR-after-invalid-create-1280.png",
+      "width": 1280,
+      "direction": "rtl",
+      "horizontalOverflow": false
+    },
+    {
+      "filename": "fa_IR-after-invalid-create-390.png",
+      "width": 390,
+      "direction": "rtl",
+      "horizontalOverflow": false
+    },
+    {
+      "filename": "fa_IR-after-invalid-create-320.png",
+      "width": 320,
+      "direction": "rtl",
+      "horizontalOverflow": false
+    },
+    {
+      "filename": "fa_IR-after-invalid-edit-1280.png",
+      "width": 1280,
+      "direction": "rtl",
+      "horizontalOverflow": false
+    },
+    {
+      "filename": "fa_IR-after-invalid-edit-390.png",
+      "width": 390,
+      "direction": "rtl",
+      "horizontalOverflow": false
+    },
+    {
+      "filename": "fa_IR-after-invalid-edit-320.png",
+      "width": 320,
+      "direction": "rtl",
+      "horizontalOverflow": false
+    },
+    {
+      "filename": "fa_IR-after-immutable-id-mismatch-1280.png",
+      "width": 1280,
+      "direction": "rtl",
+      "horizontalOverflow": false
+    },
+    {
+      "filename": "fa_IR-after-immutable-id-mismatch-390.png",
+      "width": 390,
+      "direction": "rtl",
+      "horizontalOverflow": false
+    },
+    {
+      "filename": "fa_IR-after-immutable-id-mismatch-320.png",
+      "width": 320,
+      "direction": "rtl",
+      "horizontalOverflow": false
+    },
+    {
+      "filename": "fa_IR-after-stale-edit-1280.png",
+      "width": 1280,
+      "direction": "rtl",
+      "horizontalOverflow": false
+    },
+    {
+      "filename": "fa_IR-after-stale-edit-390.png",
+      "width": 390,
+      "direction": "rtl",
+      "horizontalOverflow": false
+    },
+    {
+      "filename": "fa_IR-after-stale-edit-320.png",
+      "width": 320,
+      "direction": "rtl",
+      "horizontalOverflow": false
+    },
+    {
+      "filename": "fa_IR-after-write-failure-1280.png",
+      "width": 1280,
+      "direction": "rtl",
+      "horizontalOverflow": false
+    },
+    {
+      "filename": "fa_IR-after-write-failure-390.png",
+      "width": 390,
+      "direction": "rtl",
+      "horizontalOverflow": false
+    },
+    {
+      "filename": "fa_IR-after-write-failure-320.png",
+      "width": 320,
+      "direction": "rtl",
+      "horizontalOverflow": false
+    }
+  ],
+  "status": "PASS"
+}
