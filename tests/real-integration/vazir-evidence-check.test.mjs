@@ -8,6 +8,7 @@ import {inflateSync} from 'node:zlib';
 import {EventEmitter} from 'node:events';
 import {fileURLToPath} from 'node:url';
 import {observePageEvents} from './vazir-page-events.mjs';
+import {isRequiredFixturePost,matchesGravityViewRows} from './g013-interaction-oracles.mjs';
 import {PROFILES,SURFACES,WIDTHS,SCREENSHOTS,VAZIR_SHA,
   validateEvidence,writeComparison} from './vazir-evidence-check.mjs';
 
@@ -47,6 +48,8 @@ function makeFixture() {
         faces:positive?[{family:'Vazirmatn',weight:'400',status:'loaded'}]:[],
         font_network:positive?[{url:'vazirmatn-400.woff2',status:200}]:[],
         page_errors:[],console_errors:[],...(image?{image}:{}),
+        ...(name==='gravity-form'?{interaction:{type:'authentic-gf-server-validation',post_verified:true,server_error_verified:true,focus_verified:true}}:{}),
+        ...(name==='gravityview'?{interaction:{type:'authentic-gravityview',tokens_seen:3,distinct_rows:3}}:{}),
         ...(name==='gravityperks'?{interaction:{type:'authentic-tom-select',previous_value:'EMPTY',
           selected_value:'beta-email',focus_verified:true}}:{}),
         ...(['gravity-flow','flow-frontend'].includes(name)?{grid_mode:{
@@ -112,6 +115,40 @@ test('18-per-profile is real producer contract, historical 12 guard rejected it'
 });
 expectReject('12-case historical mismatch rejected, never silently reduces coverage',f=>{
   const d=read(f,PROFILES[0]+'.json');d.pages=d.pages.slice(0,12);write(f,PROFILES[0]+'.json',d);
+});
+test('native required-field POST predicate rejects unrelated and nonempty requests',()=>{
+  const action='http://fixture.invalid/?page_id=17#gform_3',id=3;
+  const req={url:'http://fixture.invalid/?page_id=17',method:'POST',mainNavigation:true,
+    postData:'gform_submit=3&input_1='};
+  assert.equal(isRequiredFixturePost(req,action,id),true);
+  for(const wrong of [{method:'GET'},{mainNavigation:false},{url:'http://other.invalid/?page_id=17'},
+    {url:'http://fixture.invalid/?page_id=18'},{postData:'gform_submit=4&input_1='},
+    {postData:'gform_submit=3&input_1=value'},{postData:'gform_submit=3'},
+    {postData:'gform_submit=3&input_1=&input_1=x'}])
+    assert.equal(isRequiredFixturePost({...req,...wrong},action,id),false);
+});
+test('GravityView row oracle rejects unrelated text, duplicates and mixed tables',()=>{
+  const tokens=['A','B','C'],rows=[['A','date'],['B','date'],['C','date']];
+  assert.equal(matchesGravityViewRows([rows],tokens),true);
+  for(const wrong of [[['A B C']],[[['A'],['A'],['C']]],[[['A'],['B']],[['C']]],
+    [rows,rows],[[['A','B'],['B'],['C']]],[[['A'],['B'],['C'],['extra']]]])
+    assert.equal(matchesGravityViewRows(wrong,tokens),false);
+  assert.equal(matchesGravityViewRows([rows],[]),false);
+});
+for(const [surface,name,mutate] of [
+  ['gravity-form','missing server validation',p=>{delete p.interaction;}],
+  ['gravity-form','client-only error',p=>{p.interaction.post_verified=false;}],
+  ['gravity-form','missing server response error',p=>{delete p.interaction.server_error_verified;}],
+  ['gravity-form','wrong GF witness type',p=>{p.interaction={type:'authentic-gravityview',tokens_seen:3,distinct_rows:3};}],
+  ['gravityview','missing row evidence',p=>{delete p.interaction;}],
+  ['gravityview','incomplete row inventory',p=>{p.interaction.distinct_rows=2;}],
+  ['gravityview','incorrect token inventory',p=>{p.interaction.tokens_seen=2;}],
+  ['overview','borrowed GravityView witness',p=>{p.interaction={type:'authentic-gravityview',tokens_seen:3,distinct_rows:3};}],
+  ['overview','borrowed GF witness',p=>{p.interaction={type:'authentic-gf-server-validation',post_verified:true,server_error_verified:true,focus_verified:true};}],
+])expectReject('reject retained interaction: '+name,f=>{
+  const key='baseline-fa_IR',doc=read(f,key+'.json');
+  mutate(doc.pages.find(p=>p.name===surface&&p.width===390));
+  write(f,key+'.json',doc);
 });
 expectReject('missing browser case',f=>{
   const d=read(f,PROFILES[0]+'.json');d.pages.pop();write(f,PROFILES[0]+'.json',d);

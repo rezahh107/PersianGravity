@@ -1424,11 +1424,20 @@ jobs:
               }
               if(Object.hasOwn(p,'active_control')&&p.active_control!==null)ok(pubTagNames.has(p.active_control),'unapproved DOM tag');
               if(p.name==='gravityperks')ok(p.interaction?.type==='authentic-tom-select','missing Advanced Select evidence');
+              if(p.name==='gravity-form')ok(p.interaction?.type==='authentic-gf-server-validation','missing GF server validation evidence');
+              if(p.name==='gravityview')ok(p.interaction?.type==='authentic-gravityview','missing GravityView row evidence');
               if(Object.hasOwn(p,'interaction')&&p.interaction!==null){
-                pubClosed(p.interaction,['type','tokens_seen','previous_value','selected_value','focus_verified'],'interaction',['type']);
+                pubClosed(p.interaction,['type','tokens_seen','distinct_rows','previous_value','selected_value','focus_verified','post_verified','server_error_verified'],'interaction',['type']);
                 if(p.interaction.type==='authentic-gravityview'){
-                  pubClosed(p.interaction,['type','tokens_seen'],'gravityview interaction',['type','tokens_seen']);
-                  pubNumber(p.interaction.tokens_seen,'gravityview tokens',1,100);
+                  ok(p.name==='gravityview','wrong GravityView surface');
+                  pubClosed(p.interaction,['type','tokens_seen','distinct_rows'],'gravityview interaction',['type','tokens_seen','distinct_rows']);
+                  ok(p.interaction.tokens_seen===3&&p.interaction.distinct_rows===3,'GravityView exact row coverage');
+                }else if(p.interaction.type==='authentic-gf-server-validation'){
+                  ok(p.name==='gravity-form','wrong GF surface');
+                  pubClosed(p.interaction,['type','post_verified','server_error_verified','focus_verified'],'GF validation interaction',
+                    ['type','post_verified','server_error_verified','focus_verified']);
+                  ok(p.interaction.post_verified===true&&p.interaction.server_error_verified===true&&p.interaction.focus_verified===true,
+                    'GF server validation flags');
                 }else if(p.interaction.type==='authentic-tom-select'){
                   ok(p.name==='gravityperks','wrong Advanced Select surface');
                   pubClosed(p.interaction,['type','previous_value','selected_value','focus_verified'],'perks interaction',

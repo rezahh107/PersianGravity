@@ -1,4 +1,5 @@
 import { observePageEvents } from './vazir-page-events.mjs';
+import {isRequiredFixturePost,matchesGravityViewRows} from './g013-interaction-oracles.mjs';
 import fs from 'node:fs';
 import path from 'node:path';
 import { chromium } from 'playwright';
@@ -86,20 +87,63 @@ try {
         await page.keyboard.press('Tab');
         if(!await submit.evaluate(el=>document.activeElement===el))
           throw Error('GF Tab order did not reach the submit control');
-        await page.keyboard.press('Enter');
-        const error=page.locator('#field_'+id+'_1.gfield_error, #gform_wrapper_'+id+' .gform_validation_errors');
-        await error.first().waitFor({state:'visible',timeout:20000});
-        if(await field.inputValue()!=='' || await error.count()===0)
+        const form=page.locator('#gform_'+id);
+        const action=await form.evaluate(el=>({url:el.action,method:el.method}));
+        if(action.method.toLowerCase()!=='post'||new URL(action.url).origin!==origin||
+          !await field.evaluate((el,id)=>el.form?.id==='gform_'+id,id)||
+          !await submit.evaluate((el,id)=>el.form?.id==='gform_'+id,id))
+          throw Error('GF exact native POST form ownership not observed');
+        const errorSelector='#gform_wrapper_'+id+' #field_'+id+'_1.gfield_error';
+        if(await page.locator(errorSelector).count()!==0)
+          throw Error('GF negative control already had a validation error');
+        const [validation]=await Promise.all([
+          page.waitForResponse(response=>{
+            const req=response.request();
+            return isRequiredFixturePost({url:req.url(),method:req.method(),
+              mainNavigation:req.isNavigationRequest()&&req.frame()===page.mainFrame(),
+              postData:req.postData()},action.url,id);
+          },{timeout:20000}),
+          page.keyboard.press('Enter')
+        ]);
+        if(!validation.ok())throw Error('GF required-field POST did not return successful HTTP response');
+        const html=await validation.text();
+        await page.waitForLoadState('domcontentloaded');
+        // Parse the actual POST response as inert HTML. A client-created error
+        // in the live DOM alone cannot supply the server-side witness.
+        const serverError=await page.evaluate(({html,id})=>{
+          const doc=new DOMParser().parseFromString(html,'text/html');
+          const form=doc.getElementById('gform_'+id);
+          return Boolean(form?.querySelector('#field_'+id+'_1.gfield_error'));
+        },{html,id});
+        const error=page.locator(errorSelector);
+        await error.waitFor({state:'visible',timeout:20000});
+        if(!serverError||await field.inputValue()!==''||await error.count()!==1)
           throw Error('GF server-side required-field validation not observed');
+        interaction={type:'authentic-gf-server-validation',post_verified:true,
+          server_error_verified:true,focus_verified:true};
         // No valid submission/entry is created; the page is deliberately
         // captured in its authentic failed-validation state for both profiles.
       }
       if(spec.name==='gravityview'){
+        // The exact G008 setup creates three distinct entries in one native
+        // default_table View. A token in unrelated body text is not a row.
         const tokens=manifest.g008_gravityview.entries.map(x=>x.token);
-        await page.waitForFunction(
-          expected=>expected.every(token=>document.body?.innerText.includes(token)),
+        if(tokens.length!==3||new Set(tokens).size!==3||tokens.some(t=>typeof t!=='string'||!t.trim()))
+          throw Error('GravityView exact three-entry fixture missing');
+        await page.waitForFunction(expected=>expected.every(token=>
+          [...document.querySelectorAll('td')].some(cell=>cell.textContent.replace(/\\s+/g,' ').trim()===token)),
           tokens,{timeout:20000});
-        interaction={type:'authentic-gravityview',tokens_seen:tokens.length};
+        const tables=await page.evaluate(()=>{
+          const visible=el=>{const r=el.getBoundingClientRect(),s=getComputedStyle(el);
+            return r.width>0&&r.height>0&&s.display!=='none'&&s.visibility!=='hidden';};
+          return [...document.querySelectorAll('table')].filter(visible).map(table=>
+            [...table.tBodies].flatMap(body=>[...body.rows]).filter(visible).map(row=>
+              [...row.cells].filter(cell=>cell.tagName==='TD'&&visible(cell))
+                .map(cell=>cell.textContent.replace(/\\s+/g,' ').trim())));
+        });
+        if(!matchesGravityViewRows(tables,tokens))
+          throw Error('GravityView exact distinct visible table rows not observed');
+        interaction={type:'authentic-gravityview',tokens_seen:3,distinct_rows:3};
       }
       if(spec.name==='gravityperks'){
         const formId=Number(manifest.gravityperks_form_id);

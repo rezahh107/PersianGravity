@@ -158,11 +158,20 @@ function page(v,where,locale,key) {
     if(v.active_control!==null)ensure(tagNames.has(v.active_control),where+'.active_control unsafe DOM tag');
   }
   if(v.name==='gravityperks')ensure(v.interaction?.type==='authentic-tom-select',where+'.interaction missing Advanced Select evidence');
+  if(v.name==='gravity-form')ensure(v.interaction?.type==='authentic-gf-server-validation',where+'.interaction missing GF server validation evidence');
+  if(v.name==='gravityview')ensure(v.interaction?.type==='authentic-gravityview',where+'.interaction missing GravityView row evidence');
   if(Object.hasOwn(v,'interaction') && v.interaction!==null){
-    fields(v.interaction,where+'.interaction',['type','tokens_seen','previous_value','selected_value','focus_verified'],['type']);
+    fields(v.interaction,where+'.interaction',['type','tokens_seen','distinct_rows','previous_value','selected_value','focus_verified','post_verified','server_error_verified'],['type']);
     if(v.interaction.type==='authentic-gravityview'){
-      fields(v.interaction,where+'.interaction',['type','tokens_seen'],['type','tokens_seen']);
-      numeric(v.interaction.tokens_seen,where+'.tokens_seen',1,100);
+      ensure(v.name==='gravityview',where+'.interaction wrong GravityView surface');
+      fields(v.interaction,where+'.interaction',['type','tokens_seen','distinct_rows'],['type','tokens_seen','distinct_rows']);
+      ensure(v.interaction.tokens_seen===3&&v.interaction.distinct_rows===3,where+'.GravityView exact row coverage');
+    } else if(v.interaction.type==='authentic-gf-server-validation'){
+      ensure(v.name==='gravity-form',where+'.interaction wrong GF surface');
+      fields(v.interaction,where+'.interaction',['type','post_verified','server_error_verified','focus_verified'],
+        ['type','post_verified','server_error_verified','focus_verified']);
+      ensure(v.interaction.post_verified===true&&v.interaction.server_error_verified===true&&v.interaction.focus_verified===true,
+        where+'.GF server validation flags');
     } else if(v.interaction.type==='authentic-tom-select'){
       ensure(v.name==='gravityperks',where+'.interaction wrong Advanced Select surface');
       fields(v.interaction,where+'.interaction',['type','previous_value','selected_value','focus_verified'],
