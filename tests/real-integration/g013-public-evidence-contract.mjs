@@ -145,7 +145,15 @@ function page(v,where,locale,key) {
   choice(v.direction,['rtl','ltr'],where+'.direction');
   ensure(isObj(v.body),where+'.body missing');
   for(const name of ['body','headline','label','input','button','icon'])if(Object.hasOwn(v,name))style(v[name],where+'.'+name);
-  if(Object.hasOwn(v,'rtl_diagnostic'))diagnosis(v.rtl_diagnostic,where+'.rtl_diagnostic',locale);
+  if(Object.hasOwn(v,'rtl_diagnostic')){
+    const d=v.rtl_diagnostic;
+    diagnosis(d,where+'.rtl_diagnostic',locale);
+    ensure(d.viewport.width===v.viewport&&d.document_width===v.document_width&&
+      d.html.computed===v.direction&&d.body.computed===v.body.direction,
+      where+'.inconsistent Grid/viewport/document observation');
+    ensure(d.visible_inbox.every(e=>e.direction===e.css_direction),where+'.inconsistent inbox direction observation');
+    ensure(d.grid_mode===null||d.grid_nodes>0,where+'.grid mode without observed nodes');
+  }
   if(Object.hasOwn(v,'active_control')) {
     if(v.active_control!==null)ensure(tagNames.has(v.active_control),where+'.active_control unsafe DOM tag');
   }
@@ -187,6 +195,8 @@ function page(v,where,locale,key) {
     const expected=locale==='fa_IR'?'rtl':'ltr';
     ensure(v.grid_mode.expected===expected,where+'.grid expected');
     choice(v.grid_mode.actual,['rtl','ltr',null],where+'.grid actual');
+    ensure(isObj(v.rtl_diagnostic)&&v.grid_mode.actual===v.rtl_diagnostic.grid_mode,
+      where+'.inconsistent Grid mode observation');
     const status=v.grid_mode.actual===null?'NOT_PROVEN':v.grid_mode.actual===expected?'PASS':'FAIL';
     ensure(v.grid_mode.status===status,where+'.grid status disguised');
   } else ensure(!Object.hasOwn(v,'grid_mode'),where+'.unexpected grid_mode');

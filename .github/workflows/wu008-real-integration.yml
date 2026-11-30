@@ -1413,7 +1413,15 @@ jobs:
               pubClosed(p.body,['family','weight','direction','width','height','overflowX'],label+'.body',
                 ['family','weight','direction','width','height','overflowX']);
               for(const n of ['body','headline','label','input','button','icon'])if(Object.hasOwn(p,n))pubStyle(p[n],label+'.'+n);
-              if(Object.hasOwn(p,'rtl_diagnostic'))pubDiagnostic(p.rtl_diagnostic,label+'.rtl',locale,p.width);
+              if(Object.hasOwn(p,'rtl_diagnostic')){
+                const d=p.rtl_diagnostic;
+                pubDiagnostic(d,label+'.rtl',locale,p.width);
+                ok(d.viewport.width===p.viewport&&d.document_width===p.document_width&&
+                  d.html.computed===p.direction&&d.body.computed===p.body.direction,
+                  'inconsistent Grid/viewport/document observation');
+                ok(d.visible_inbox.every(e=>e.direction===e.css_direction),'inconsistent inbox direction observation');
+                ok(d.grid_mode===null||d.grid_nodes>0,'grid mode without observed nodes');
+              }
               if(Object.hasOwn(p,'active_control')&&p.active_control!==null)ok(pubTagNames.has(p.active_control),'unapproved DOM tag');
               if(p.name==='gravityperks')ok(p.interaction?.type==='authentic-tom-select','missing Advanced Select evidence');
               if(Object.hasOwn(p,'interaction')&&p.interaction!==null){
@@ -1452,6 +1460,8 @@ jobs:
                 const expected=locale==='fa_IR'?'rtl':'ltr';
                 pubChoice(p.grid_mode.expected,[expected],'native grid expected');
                 pubChoice(p.grid_mode.actual,['rtl','ltr',null],'native grid actual');
+                ok(p.rtl_diagnostic&&p.grid_mode.actual===p.rtl_diagnostic.grid_mode,
+                  'inconsistent Grid mode observation');
                 const state=p.grid_mode.actual===null?'NOT_PROVEN':p.grid_mode.actual===expected?'PASS':'FAIL';
                 pubChoice(p.grid_mode.status,[state],'native grid status');
                 if(state==='FAIL')assessment='FAIL';
@@ -1799,7 +1809,7 @@ jobs:
             safe_result="$private_dir/g013-safe-result.txt"
             if node tests/real-integration/g013-safe-qualification-diagnostic.mjs \
               "$private_dir/diagnostics.log" >"$safe_result" 2>>"$private_dir/diagnostics.log"; then
-              publish_g013_safe_summary "$safe_result" '^G013 safe_diagnostic=(NEW_DOCUMENT_OVERFLOW|WORSENED_DOCUMENT_OVERFLOW|GRID_MODE_DIFFERENCE|ENGLISH_GRID_MODE|PROFILE_ENVIRONMENT_DIFFERENCE|UNADMITTED_FONT_FAMILY|UNADMITTED_FONT_WEIGHT|UNAPPROVED_EVIDENCE_FIELD|UNSAFE_EVIDENCE_VALUE|FONT_OR_BROWSER_OBSERVATION|EVIDENCE_COVERAGE|GRID_STATUS_INCONSISTENT|IDENTITY_OR_SETTINGS|OTHER_PUBLIC_BOUNDARY|OTHER_EVIDENCE_BOUNDARY|NO_RECOGNIZED_ERROR) captured_profiles=[0-4]/4 baseline-fa_IR=(PASS|FAIL|NOT_PROVEN|NOT_CAPTURED) baseline-en_US=(PASS|FAIL|NOT_PROVEN|NOT_CAPTURED) with-vazir-fa_IR=(PASS|FAIL|NOT_PROVEN|NOT_CAPTURED) with-vazir-en_US=(PASS|FAIL|NOT_PROVEN|NOT_CAPTURED) input_status=(READ|UNAVAILABLE|OVERSIZE) profile_records=[0-9]{1,7} duplicate_records=[0-9]{1,7} unknown_records=[0-9]{1,7} conflicting_profiles=[0-4] failure_records=[0-9]{1,7} reason_counts=(NONE|(NEW_DOCUMENT_OVERFLOW|WORSENED_DOCUMENT_OVERFLOW|GRID_MODE_DIFFERENCE|ENGLISH_GRID_MODE|PROFILE_ENVIRONMENT_DIFFERENCE|UNADMITTED_FONT_FAMILY|UNADMITTED_FONT_WEIGHT|UNAPPROVED_EVIDENCE_FIELD|UNSAFE_EVIDENCE_VALUE|FONT_OR_BROWSER_OBSERVATION|EVIDENCE_COVERAGE|GRID_STATUS_INCONSISTENT|IDENTITY_OR_SETTINGS|OTHER_PUBLIC_BOUNDARY|OTHER_EVIDENCE_BOUNDARY):[1-9][0-9]{0,6}(,(NEW_DOCUMENT_OVERFLOW|WORSENED_DOCUMENT_OVERFLOW|GRID_MODE_DIFFERENCE|ENGLISH_GRID_MODE|PROFILE_ENVIRONMENT_DIFFERENCE|UNADMITTED_FONT_FAMILY|UNADMITTED_FONT_WEIGHT|UNAPPROVED_EVIDENCE_FIELD|UNSAFE_EVIDENCE_VALUE|FONT_OR_BROWSER_OBSERVATION|EVIDENCE_COVERAGE|GRID_STATUS_INCONSISTENT|IDENTITY_OR_SETTINGS|OTHER_PUBLIC_BOUNDARY|OTHER_EVIDENCE_BOUNDARY):[1-9][0-9]{0,6}){0,14})$' 2>>"$private_dir/diagnostics.log" || :
+              publish_g013_safe_summary "$safe_result" '^G013 safe_diagnostic=(NEW_DOCUMENT_OVERFLOW|WORSENED_DOCUMENT_OVERFLOW|NESTED_CONTROL_CLIPPING|GRID_MODE_DIFFERENCE|ENGLISH_GRID_MODE|PROFILE_ENVIRONMENT_DIFFERENCE|UNADMITTED_FONT_FAMILY|UNADMITTED_FONT_WEIGHT|UNAPPROVED_EVIDENCE_FIELD|UNSAFE_EVIDENCE_VALUE|FONT_OR_BROWSER_OBSERVATION|EVIDENCE_COVERAGE|GRID_STATUS_INCONSISTENT|IDENTITY_OR_SETTINGS|OTHER_PUBLIC_BOUNDARY|OTHER_EVIDENCE_BOUNDARY|NO_RECOGNIZED_ERROR) captured_profiles=[0-4]/4 baseline-fa_IR=(PASS|FAIL|NOT_PROVEN|NOT_CAPTURED) baseline-en_US=(PASS|FAIL|NOT_PROVEN|NOT_CAPTURED) with-vazir-fa_IR=(PASS|FAIL|NOT_PROVEN|NOT_CAPTURED) with-vazir-en_US=(PASS|FAIL|NOT_PROVEN|NOT_CAPTURED) input_status=(READ|UNAVAILABLE|OVERSIZE) profile_records=[0-9]{1,7} duplicate_records=[0-9]{1,7} unknown_records=[0-9]{1,7} conflicting_profiles=[0-4] failure_records=[0-9]{1,7} reason_counts=(NONE|(NEW_DOCUMENT_OVERFLOW|WORSENED_DOCUMENT_OVERFLOW|NESTED_CONTROL_CLIPPING|GRID_MODE_DIFFERENCE|ENGLISH_GRID_MODE|PROFILE_ENVIRONMENT_DIFFERENCE|UNADMITTED_FONT_FAMILY|UNADMITTED_FONT_WEIGHT|UNAPPROVED_EVIDENCE_FIELD|UNSAFE_EVIDENCE_VALUE|FONT_OR_BROWSER_OBSERVATION|EVIDENCE_COVERAGE|GRID_STATUS_INCONSISTENT|IDENTITY_OR_SETTINGS|OTHER_PUBLIC_BOUNDARY|OTHER_EVIDENCE_BOUNDARY):[1-9][0-9]{0,6}(,(NEW_DOCUMENT_OVERFLOW|WORSENED_DOCUMENT_OVERFLOW|NESTED_CONTROL_CLIPPING|GRID_MODE_DIFFERENCE|ENGLISH_GRID_MODE|PROFILE_ENVIRONMENT_DIFFERENCE|UNADMITTED_FONT_FAMILY|UNADMITTED_FONT_WEIGHT|UNAPPROVED_EVIDENCE_FIELD|UNSAFE_EVIDENCE_VALUE|FONT_OR_BROWSER_OBSERVATION|EVIDENCE_COVERAGE|GRID_STATUS_INCONSISTENT|IDENTITY_OR_SETTINGS|OTHER_PUBLIC_BOUNDARY|OTHER_EVIDENCE_BOUNDARY):[1-9][0-9]{0,6}){0,15})$' 2>>"$private_dir/diagnostics.log" || :
             fi
           fi
           exit "$qualification_rc"

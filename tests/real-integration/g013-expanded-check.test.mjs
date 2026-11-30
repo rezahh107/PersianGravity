@@ -13,7 +13,7 @@ function valid(){
   const cases=[];
   for(const name of names)for(const width of [1280,390]){
     const ids=['manage_tab','install_tab'];
-    cases.push({name,width,status:'PASS',font:{loadedFace:false,hasVazir:false,documentWidth:width},
+    cases.push({name,width,status:'PASS',firstPageError:null,font:{loadedFace:false,hasVazir:false,documentWidth:width},
       observed:[...claims[name]],
       geometry:ids.map(id=>({id,left:5,right:width-5,width:width-10,height:38,viewport:width,
         scrollWidth:width-10,clientWidth:width-10})),
@@ -42,6 +42,10 @@ test('approved eight retained Perks cases are complete without FUP or editor adm
 });
 for(const [name,mutate] of [
   ['failed retained Perks scene',d=>d.cases[1].status='FAIL'],
+  ['PASS with actual page error',d=>d.cases[0].firstPageError={name:'TypeError',owner:'GRAVITY_FORMS'}],
+  ['PASS without positive no-error evidence',d=>{delete d.cases[0].firstPageError;}],
+  ['PASS with failure stage',d=>d.cases[0].failureStage='SCREENSHOT'],
+  ['PASS with failure class',d=>d.cases[0].failure_class='UNSATISFIED_REAL_BEHAVIOR'],
   ['unexecuted retained Perks scene',d=>d.cases[1].status='NOT_PROVEN'],
   ['excluded editor substituted for retained Perks',d=>d.cases[0].name='gv-block-editor'],
   ['excluded editor added as PASS',d=>d.cases.push({...d.cases[0],name:'gv-block-editor'})],
@@ -76,6 +80,9 @@ test('safe summary accounts for both retained cases and cannot promote excluded 
     const d=valid(), file=path.join(tmp,'baseline-fa_IR.json');
     const summary=()=>{fs.writeFileSync(file,JSON.stringify(d));return safeSummary(tmp,head);};
     assert.match(summary(),/baseline-fa_IR=PASS,cases=PP,deferred=DEFERRED_BY_OWNER\/NOT_PROVEN/);
+    d.cases[0].firstPageError={name:'TypeError',owner:'GRAVITY_FORMS'};
+    assert.match(summary(),/baseline-fa_IR=NOT_PROVEN,cases=NP/);
+    d.cases[0].firstPageError=null;
     d.status='NOT_PROVEN';d.cases[0].status='NOT_PROVEN';d.cases[1].status='FAIL';
     d.cases[0].observed=['private-canary'];d.cases[0].stage='UNTRUSTED_VALUE';
     const line=summary();
@@ -90,9 +97,10 @@ test('safe summary accounts for both retained cases and cannot promote excluded 
     assert.match(summary(),/baseline-fa_IR=NOT_PROVEN,cases=UU/);
   }finally{fs.rmSync(tmp,{recursive:true,force:true});}
 });
-test('eight retained scenes reject WITH_VAZIR-only overflow',()=>{
+test('eight retained scenes require matching Core identity and reject new or worsened overflow',()=>{
   const dir=fs.mkdtempSync(path.join(os.tmpdir(),'g013-pair-overflow-'));
   try{
+    const coreDir=path.join(dir,'core');fs.mkdirSync(coreDir);
     for(const locale of ['fa_IR','en_US'])for(const withFont of [false,true]){
       const k=(withFont?'with-vazir-':'baseline-')+locale;
       const d=valid();d.profile=withFont?'WITH_VAZIR':'BASELINE';d.locale=locale;
@@ -101,12 +109,54 @@ test('eight retained scenes reject WITH_VAZIR-only overflow',()=>{
         if(withFont&&locale==='fa_IR'){c.font.hasVazir=true;c.font.loadedFace=true;}
       }
       fs.writeFileSync(path.join(dir,k+'.json'),JSON.stringify(d));
+      fs.writeFileSync(path.join(coreDir,k+'.json'),JSON.stringify({
+        schema:'g013-vazir-coexistence-v1',exact_head:head,status:'PASS',
+        profile:d.profile,locale,environment:{db_snapshot_sha256:snapshot}}));
     }
-    assert.deepEqual(validateAll(dir,head,{files:false}),{profiles:4,scenarios:8});
+    const opts={files:false,coreDir};
+    assert.deepEqual(validateAll(dir,head,opts),{profiles:4,scenarios:8});
+    assert.throws(()=>validateAll(dir,head,{files:false}),/missing validated Core evidence directory/);
+    const coreFile=path.join(coreDir,'baseline-fa_IR.json');
+    const original=fs.readFileSync(coreFile,'utf8');
+    for(const mutate of [
+      x=>{x.environment.db_snapshot_sha256='c'.repeat(64);},
+      x=>{x.exact_head='c'.repeat(40);},
+      x=>{x.locale='en_US';},
+    ]){
+      const wrong=JSON.parse(original);mutate(wrong);
+      fs.writeFileSync(coreFile,JSON.stringify(wrong));
+      assert.throws(()=>validateAll(dir,head,opts),/Core\/Expanded runtime environment drift/);
+    }
+    fs.writeFileSync(coreFile,original);
+    // Each inventory remains internally consistent but the two inventories differ.
+    const corePaths=['baseline-fa_IR','baseline-en_US','with-vazir-fa_IR','with-vazir-en_US']
+      .map(k=>path.join(coreDir,k+'.json'));
+    const originalCore=corePaths.map(file=>fs.readFileSync(file,'utf8'));
+    for(let i=0;i<corePaths.length;i++){
+      const changed=JSON.parse(originalCore[i]);changed.environment.db_snapshot_sha256='d'.repeat(64);
+      fs.writeFileSync(corePaths[i],JSON.stringify(changed));
+    }
+    assert.throws(()=>validateAll(dir,head,opts),/Core\/Expanded runtime environment drift/);
+    for(let i=0;i<corePaths.length;i++)fs.writeFileSync(corePaths[i],originalCore[i]);
+    assert.deepEqual(validateAll(dir,head,opts),{profiles:4,scenarios:8});
     const p=path.join(dir,'with-vazir-fa_IR.json'),d=JSON.parse(fs.readFileSync(p,'utf8'));
     d.cases.find(c=>c.name==='perks-admin'&&c.width===390).font.documentWidth=405;
     fs.writeFileSync(p,JSON.stringify(d));
-    assert.throws(()=>validateAll(dir,head,{files:false}),/WITH_VAZIR-only document overflow/);
+    assert.throws(()=>validateAll(dir,head,opts),/WITH_VAZIR-only document overflow/);
+    const baselinePath=path.join(dir,'baseline-fa_IR.json'),b=JSON.parse(fs.readFileSync(baselinePath,'utf8'));
+    const mobile=x=>x.cases.find(c=>c.width===390);
+    mobile(b).font.documentWidth=405;
+    fs.writeFileSync(baselinePath,JSON.stringify(b));
+    assert.deepEqual(validateAll(dir,head,opts),{profiles:4,scenarios:8});
+    mobile(d).font.documentWidth=406;fs.writeFileSync(p,JSON.stringify(d));
+    assert.throws(()=>validateAll(dir,head,opts),/worsened preexisting document overflow/);
+    mobile(d).font.documentWidth=404;
+    const before=mobile(b).geometry[0],after=mobile(d).geometry[0];
+    before.scrollWidth=before.clientWidth+2;after.scrollWidth=after.clientWidth+2;
+    fs.writeFileSync(baselinePath,JSON.stringify(b));fs.writeFileSync(p,JSON.stringify(d));
+    assert.deepEqual(validateAll(dir,head,opts),{profiles:4,scenarios:8});
+    after.scrollWidth+=1;fs.writeFileSync(p,JSON.stringify(d));
+    assert.throws(()=>validateAll(dir,head,opts),/worsened nested control clipping/);
   }finally{fs.rmSync(dir,{recursive:true,force:true});}
 });
 test('corrupt screenshot bytes fail',()=>{

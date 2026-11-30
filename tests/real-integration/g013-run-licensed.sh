@@ -182,7 +182,7 @@ phase INDEPENDENT_GATE
 # unobserved mode or a new WITH_VAZIR-only mode change, not an existing ag-ltr.
 node tests/real-integration/vazir-evidence-check.mjs "$evidence_dir" check
 phase EXPANDED_VALIDATION
-if ! node tests/real-integration/g013-expanded-check.mjs check "$WU008_ARTIFACT_DIR/g013-acceptance-private" "$WU008_PGR_SHA"; then
+if ! node tests/real-integration/g013-expanded-check.mjs check "$WU008_ARTIFACT_DIR/g013-acceptance-private" "$WU008_PGR_SHA" "$evidence_dir"; then
   expanded_failed=1
 fi
 if (( expanded_failed != 0 )); then

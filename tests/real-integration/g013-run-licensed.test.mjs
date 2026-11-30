@@ -105,9 +105,9 @@ test('PHP fixture writer fails on real write errors and encoding failure instead
 
 test('A03 aggregate gate rejects either a retained producer or independent validator failure',()=>{
   const tail=runner.slice(runner.lastIndexOf('phase EXPANDED_VALIDATION'));
-  assert.ok(tail.includes('g013-expanded-check.mjs check'));
+  assert.ok(tail.includes('g013-expanded-check.mjs check "$WU008_ARTIFACT_DIR/g013-acceptance-private" "$WU008_PGR_SHA" "$evidence_dir"'));
   for(const [producer,validator,expected] of [[0,0,0],[1,0,1],[0,1,1],[1,1,1]]){
-    const script='set -euo pipefail\nexpanded_failed="$1"; CHECK_RC="$2"; WU008_ARTIFACT_DIR=fixture; WU008_PGR_SHA=fixture\n'+
+    const script='set -euo pipefail\nexpanded_failed="$1"; CHECK_RC="$2"; WU008_ARTIFACT_DIR=fixture; WU008_PGR_SHA=fixture; evidence_dir=fixture-core\n'+
       'phase() { printf "%s\\n" "$1"; }\nnode() { printf "CHECK_EXECUTED\\n"; return "$CHECK_RC"; }\n'+tail;
     const result=bash(script,[String(producer),String(validator)]);
     assert.equal(result.status,expected,result.stderr);

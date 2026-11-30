@@ -51,7 +51,11 @@ function makeFixture() {
           selected_value:'beta-email',focus_verified:true}}:{}),
         ...(['gravity-flow','flow-frontend'].includes(name)?{grid_mode:{
           expected:locale==='fa_IR'?'rtl':'ltr',actual:locale==='fa_IR'?'rtl':'ltr',
-          status:'PASS'}}:{})});
+          status:'PASS'},rtl_diagnostic:{
+          html:{lang:locale==='fa_IR'?'fa-IR':'en-US',dir_attr:body.direction,computed:body.direction},
+          body:{dir_attr:null,computed:body.direction},visible_inbox:[],
+          grid_mode:body.direction,grid_nodes:1,loaded_stylesheets:[],
+          viewport:{width,height:900},document_width:width,body_width:width}}:{})});
       if(image)fs.writeFileSync(path.join(dir,image),jpegByWidth[width]);
     }
     write(f,key+'.json',{schema:'g013-vazir-coexistence-v1',status:'PASS',exact_head:HEAD,
@@ -201,13 +205,28 @@ expectReject('BASELINE and WITH_VAZIR are distinct controls',f=>{
 expectReject('incorrect native Grid mode disguised as valid RTL',f=>{
   const key='with-vazir-fa_IR',d=read(f,key+'.json');
   const p=d.pages.find(p=>p.name==='gravity-flow');
-  p.grid_mode.actual='ltr';p.grid_mode.status='FAIL';d.grid_acceptance='FAIL';
+  p.grid_mode.actual='ltr';p.rtl_diagnostic.grid_mode='ltr';p.grid_mode.status='FAIL';d.grid_acceptance='FAIL';
   write(f,key+'.json',d);
 });
 expectReject('missing mobile Grid mode is not an RTL PASS',f=>{
   const key='baseline-fa_IR',d=read(f,key+'.json');
   const p=d.pages.find(p=>p.name==='gravity-flow'&&p.width===390);
-  p.grid_mode.actual=null;p.grid_mode.status='NOT_PROVEN';d.grid_acceptance='NOT_PROVEN';
+  p.grid_mode.actual=null;p.rtl_diagnostic.grid_mode=null;p.grid_mode.status='NOT_PROVEN';d.grid_acceptance='NOT_PROVEN';
+  write(f,key+'.json',d);
+});
+for(const [name,mutate] of [
+  ['Grid mode disagreement',p=>{p.rtl_diagnostic.grid_mode='ltr';}],
+  ['missing Grid diagnostic',p=>{delete p.rtl_diagnostic;}],
+  ['document width disagreement',p=>{p.rtl_diagnostic.document_width+=1;}],
+  ['viewport width disagreement',p=>{p.rtl_diagnostic.viewport.width=1280;}],
+  ['HTML direction disagreement',p=>{p.rtl_diagnostic.html.computed='ltr';}],
+  ['body direction disagreement',p=>{p.rtl_diagnostic.body.computed='ltr';}],
+  ['Grid mode without nodes',p=>{p.rtl_diagnostic.grid_nodes=0;}],
+  ['inbox direction disagreement',p=>{p.rtl_diagnostic.visible_inbox=[{selector:'.ag-root-wrapper',
+    direction:'rtl',css_direction:'ltr',rect:{x:0,y:0,width:390,height:200},scroll_width:390,client_width:390}];}],
+])expectReject('reject inconsistent shared observation: '+name,f=>{
+  const key='baseline-fa_IR',d=read(f,key+'.json');
+  mutate(d.pages.find(p=>p.name==='gravity-flow'&&p.width===390));
   write(f,key+'.json',d);
 });
 expectReject('uncaught JS error cannot be PASS',f=>{
@@ -407,6 +426,7 @@ function nativeGridFailure(f){
     const doc=read(f,key+'.json');
     for(const p of doc.pages)if(p.grid_mode){
       p.grid_mode.actual='ltr';
+      p.rtl_diagnostic.grid_mode='ltr';
       p.grid_mode.status='FAIL';
     }
     doc.grid_acceptance='FAIL';
@@ -521,7 +541,7 @@ isolationScenario('G013 paired fa_IR ag-ltr is reported, never mislabeled as nat
 expectReject('same incorrect English native Grid mode cannot count as a valid LTR control',f=>{
   for(const key of ['baseline-en_US','with-vazir-en_US']){
     const d=read(f,key+'.json');
-    for(const p of d.pages)if(p.grid_mode){p.grid_mode.actual='rtl';p.grid_mode.status='FAIL';}
+    for(const p of d.pages)if(p.grid_mode){p.grid_mode.actual='rtl';p.rtl_diagnostic.grid_mode='rtl';p.grid_mode.status='FAIL';}
     d.grid_acceptance='FAIL';write(f,key+'.json',d);
   }
   const d=read(f,'comparison.json');

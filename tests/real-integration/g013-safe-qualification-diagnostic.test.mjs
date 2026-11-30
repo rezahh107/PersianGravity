@@ -176,6 +176,26 @@ test('worsened overflow gets a distinct safe code and is admitted by the actual 
     assert.equal(rejected.published.length,0);
   });
 });
+test('Core/Expanded consistency failures retain closed diagnostic categories',()=>{
+  for(const [reason,code] of [
+    ['Core/Expanded runtime environment drift baseline-fa_IR','PROFILE_ENVIRONMENT_DIFFERENCE'],
+    ['PASS contradicts browser error or failure evidence','FONT_OR_BROWSER_OBSERVATION'],
+    ['worsened preexisting document overflow','WORSENED_DOCUMENT_OVERFLOW'],
+    ['worsened nested control clipping','NESTED_CONTROL_CLIPPING'],
+    ['inconsistent Grid mode observation','GRID_STATUS_INCONSISTENT'],
+  ]){
+    const marker=code==='GRID_STATUS_INCONSISTENT'?'G013_PUBLIC_BOUNDARY_REJECTED':'G013_EXTENDED_EVIDENCE_REJECTED';
+    const summary=diagnosticSummary(marker+': '+reason+' SYNTHETIC_PRIVATE_CANARY')+'\n';
+    assert.match(summary,new RegExp('safe_diagnostic='+code+' '));
+    assert.ok(!summary.includes('SYNTHETIC_PRIVATE_CANARY'));
+    publicationFixture(run=>{
+      const result=run(summary,'');
+      assert.equal(result.status,7);
+      assert.equal(result.stdout.toString(),summary);
+      assert.deepEqual(result.published,result.stdout);
+    });
+  }
+});
 test('actual WU008 summary guard retains closed grammar and does not override qualification status',()=>{
   publicationFixture(run=>{
     for(const summary of [diagnosticSummary('x'.repeat(1000001)),diagnosticSummary(undefined)]){
@@ -234,7 +254,7 @@ test('actual Expanded safe CLI output is admitted by the WU008 publication consu
     const head='a'.repeat(40), widths=[1280,390];
     const profiles=['baseline-fa_IR','baseline-en_US','with-vazir-fa_IR','with-vazir-en_US'];
     for(const key of profiles.slice(0,3)){
-      const cases=widths.map(width=>({name:'perks-admin',width,status:'PASS'}));
+      const cases=widths.map(width=>({name:'perks-admin',width,status:'PASS',firstPageError:null}));
       if(key==='baseline-fa_IR'){cases[0].status='NOT_PROVEN';cases[1].status='FAIL';cases[0].privateError='SYNTHETIC_PRIVATE_CANARY';}
       if(key==='with-vazir-fa_IR')cases[1].status='FAIL';
       fs.writeFileSync(path.join(dir,key+'.json'),JSON.stringify({schema:'g013-extended-browser-v3',head,status:'NOT_PROVEN',cases}));

@@ -8,6 +8,7 @@ const profiles=['baseline-fa_IR','baseline-en_US','with-vazir-fa_IR','with-vazir
 const reasonCodes=[
   [/new Vazir-only document overflow/, 'NEW_DOCUMENT_OVERFLOW'],
   [/worsened preexisting document overflow/, 'WORSENED_DOCUMENT_OVERFLOW'],
+  [/Vazir-only nested control clipping|worsened nested control clipping/, 'NESTED_CONTROL_CLIPPING'],
   [/missing or WITH_VAZIR-changed native Grid mode|unobserved or WITH_VAZIR-changed native Grid mode/, 'GRID_MODE_DIFFERENCE'],
   [/English native Grid control is not LTR/, 'ENGLISH_GRID_MODE'],
   [/profile database snapshots differ|environment drift|runtime environment drift/, 'PROFILE_ENVIRONMENT_DIFFERENCE'],
@@ -17,7 +18,7 @@ const reasonCodes=[
   [/unsafe text|unsafe DOM|invalid activeElement/, 'UNSAFE_EVIDENCE_VALUE'],
   [/font_network|font evidence|font or error observation|non-200 WOFF2|browser error/, 'FONT_OR_BROWSER_OBSERVATION'],
   [/incorrect|duplicate|missing browser case|18 observations required|unpaired browser case/, 'EVIDENCE_COVERAGE'],
-  [/grid status|Grid assessment|native Grid result/, 'GRID_STATUS_INCONSISTENT'],
+  [/grid status|Grid assessment|native Grid result|inconsistent Grid mode observation|inconsistent Grid\/viewport\/document observation|inconsistent inbox direction observation|grid mode without observed nodes/, 'GRID_STATUS_INCONSISTENT'],
   [/wrong|profile identity|plugin identity|release identity|settings/, 'IDENTITY_OR_SETTINGS'],
 ];
 const MAX_LOG_BYTES=1000000;
@@ -38,7 +39,7 @@ function summarize(input,inputStatus) {
   }
   const counts=new Map();
   let category='NO_RECOGNIZED_ERROR', failureRecords=0;
-  const markers=[...input.matchAll(/(G013_EVIDENCE_REJECTED|G013_PUBLIC_BOUNDARY_REJECTED): /g)];
+  const markers=[...input.matchAll(/(G013_EVIDENCE_REJECTED|G013_PUBLIC_BOUNDARY_REJECTED|G013_EXTENDED_EVIDENCE_REJECTED): /g)];
   for(let i=0;i<markers.length;i++){
     const marker=markers[i];
     const start=marker.index+marker[0].length;

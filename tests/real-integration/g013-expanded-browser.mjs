@@ -160,7 +160,16 @@ async function runCase(name,width,body){
         'page_errors='+count(errors.length)
       ].join(' '));
     }
+    phase='TEARDOWN';
     await context.close();
+    // Include page exceptions observed through the end of this case, not
+    // just the last screenshot. Never retain PASS alongside a real exception.
+    entry.firstPageError=errors[0]||null;
+    if(entry.status==='PASS'&&errors.length){
+      entry.status='NOT_PROVEN';
+      entry.failureStage=phase;
+      entry.failure_class='UNSATISFIED_REAL_BEHAVIOR';
+    }
     if(name==='gv-block-editor'&&entry.firstPageError?.owner==='GRAVITY_FORMS'&&
         ['EDITOR_BLOCK_WAIT','EDITOR_BLOCK_FOUND'].includes(entry.firstPageError.observedAt)){
       entry.editorControl=await compareEditorInitialization(width,firstSignature);

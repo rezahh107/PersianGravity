@@ -84,6 +84,8 @@ The original 36-pair classification separated preexisting overflow from newly ob
 
 The follow-up non-regression gate retains the four comparison classifications, but independently rejects any measured increase in document width when both paired pages already overflow. Equal or improved existing overflow remains distinguishable from newly induced or worsened overflow. The closed Safe Summary reports `WORSENED_DOCUMENT_OVERFLOW` separately. This rule concerns measured document geometry only, not visual causality or nested clipping; exact-candidate CI and browser proof are required.
 
+The retained Expanded Perks cases also reject increased preexisting document overflow and increased measured nested horizontal overflow. The Expanded gate binds each profile to the corresponding validated Core Head, locale, profile and snapshot digest; this checks record consistency, not proof of complete restored effective state. Both Core validators require the native Grid report to agree with its underlying observation, and validate duplicated direction and document/viewport geometry when diagnostics are present. An Expanded PASS requires explicit absence of page exceptions and no failure markers, including through context closure. The Safe Summary emits only bounded diagnostic categories; per-profile statuses do not replace aggregate cross-profile acceptance.
+
 
 ### 2026-11-11 — Current G-013 scope (PGR-SCOPE-FUP-EXIT-2026-11-11)
 

@@ -27,6 +27,9 @@ export const claims={
 const must=(yes,message)=>{if(!yes)throw Error('G013_EXTENDED_EVIDENCE_REJECTED: '+message);};
 const isObj=x=>x&&typeof x==='object'&&!Array.isArray(x);
 const caseKey=c=>c.name+'/'+c.width;
+// A PASS is a positive observation of no page exception, not missing evidence.
+const cleanPass=c=>c?.status==='PASS'&&c.firstPageError===null&&
+  !Object.hasOwn(c,'failureStage')&&!Object.hasOwn(c,'failure_class');
 export function validateReport(doc,key,head,{files=false,dir=null}={}){
   must(isObj(doc)&&doc.schema==='g013-extended-browser-v3'&&doc.head===head&&
     doc.profile===(key.startsWith('baseline-')?'BASELINE':'WITH_VAZIR')&&
@@ -53,6 +56,7 @@ export function validateReport(doc,key,head,{files=false,dir=null}={}){
     must(!seen.has(k),'duplicate scenario '+k);
     seen.add(k);
     must(c.status==='PASS','scenario did not genuinely pass '+key+'/'+k);
+    must(cleanPass(c),'PASS contradicts browser error or failure evidence '+key+'/'+k);
     must(Array.isArray(c.observed)&&claims[c.name].every(x=>c.observed.includes(x)),
       'missing authentic interaction proof '+key+'/'+k);
     must(isObj(c.font)&&Number.isFinite(c.font.documentWidth)&&c.font.documentWidth>=1&&c.font.documentWidth<=200000&&
@@ -87,7 +91,8 @@ export function validateReport(doc,key,head,{files=false,dir=null}={}){
   }
   must(seen.size===2&&doc.status==='PASS','expanded run aggregate not PASS');
 }
-export function validateAll(dir,head,{files=true}={}){
+export function validateAll(dir,head,{files=true,coreDir}={}){
+  must(typeof coreDir==='string'&&coreDir.length>0,'missing validated Core evidence directory');
   must(/^[a-f0-9]{40}$/.test(head),'missing source Head');
   const data=new Map();
   for(const key of profiles){
@@ -95,6 +100,15 @@ export function validateAll(dir,head,{files=true}={}){
     must(fs.existsSync(file),'missing required browser profile '+key);
     const doc=JSON.parse(fs.readFileSync(file,'utf8'));
     validateReport(doc,key,head,{files,dir});
+    // Core has already passed its own complete gate in the licensed runner.
+    // Bind the corresponding private Expanded observation to that exact capture.
+    const coreFile=path.join(coreDir,key+'.json');
+    must(fs.existsSync(coreFile)&&fs.statSync(coreFile).size<=1800000,'missing bounded Core profile '+key);
+    const core=JSON.parse(fs.readFileSync(coreFile,'utf8'));
+    must(core?.schema==='g013-vazir-coexistence-v1'&&core.exact_head===head&&
+      core.status==='PASS'&&core.profile===doc.profile&&core.locale===doc.locale&&
+      core.environment?.db_snapshot_sha256===doc.environment.snapshot,
+      'Core/Expanded runtime environment drift '+key);
     data.set(key,doc);
   }
   const snapshots=new Set([...data.values()].map(x=>x.environment.snapshot));
@@ -108,6 +122,8 @@ export function validateAll(dir,head,{files=true}={}){
       must(other,'missing paired browser scene');
       must(!(other.font.documentWidth>c.width&&c.font.documentWidth<=c.width),
         'WITH_VAZIR-only document overflow '+locale+'/'+caseKey(c));
+      must(!(c.font.documentWidth>c.width&&other.font.documentWidth>c.font.documentWidth),
+        'worsened preexisting document overflow '+locale+'/'+caseKey(c));
       const o=new Map(other.geometry.map(x=>[x.id,x]));
       for(const old of c.geometry){
         const now=o.get(old.id);
@@ -117,6 +133,9 @@ export function validateAll(dir,head,{files=true}={}){
           now.scrollWidth>now.clientWidth&&old.scrollWidth<=old.clientWidth;
         must(!(previouslyReachable&&nowClipped),
           'Vazir-only nested control clipping '+locale+'/'+caseKey(c));
+        const before=Math.max(0,old.scrollWidth-old.clientWidth);
+        const after=Math.max(0,now.scrollWidth-now.clientWidth);
+        must(after<=before,'worsened nested control clipping '+locale+'/'+caseKey(c));
       }
     }
   }
@@ -203,7 +222,7 @@ export function safeSummary(dir,head){
     };
     const codes=widths.map(width=>{
       const c=at(width);
-      return c?.status==='PASS'?'P':c?.status==='FAIL'?'F':c?.status==='NOT_PROVEN'?'N':'U';
+      return cleanPass(c)?'P':c?.status==='FAIL'?'F':c?.status==='NOT_PROVEN'||c?.status==='PASS'?'N':'U';
     }).join('');
     return key+'='+kind+',cases='+codes+',deferred=DEFERRED_BY_OWNER/NOT_PROVEN';
   }).join(' ');
@@ -213,7 +232,7 @@ if(import.meta.url===new URL('file://'+process.argv[1]).href){
   if(action==='safe'){
     console.log('G013 expanded '+safeSummary(dir,head));
   }else if(action==='check'){
-    const result=validateAll(dir,head);
+    const result=validateAll(dir,head,{coreDir:process.argv[5]});
     console.log('G013_EXPANDED_INDEPENDENT_GATE_PASS exact Head '+result.scenarios+' authentic cases');
   }else process.exitCode=2;
 }
