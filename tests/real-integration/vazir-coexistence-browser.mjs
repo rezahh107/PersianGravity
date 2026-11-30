@@ -1,5 +1,5 @@
 import { observePageEvents } from './vazir-page-events.mjs';
-import {isRequiredFixturePost,matchesGravityViewRows} from './g013-interaction-oracles.mjs';
+import {classifyRequiredFixturePost,matchesGravityViewRows} from './g013-interaction-oracles.mjs';
 import fs from 'node:fs';
 import path from 'node:path';
 import { chromium } from 'playwright';
@@ -101,15 +101,34 @@ try {
         if(await page.locator(errorSelector).count()!==0)
           throw Error('GF negative control already had a validation error');
         corePhase='CORE_GF_POST_WAIT';
-        const [validation]=await Promise.all([
-          page.waitForResponse(response=>{
-            const req=response.request();
-            return isRequiredFixturePost({url:req.url(),method:req.method(),
-              mainNavigation:req.isNavigationRequest()&&req.frame()===page.mainFrame(),
-              postData:req.postData()},action.url,id);
-          },{timeout:20000}),
-          page.keyboard.press('Enter')
-        ]);
+        const isMainPost=req=>req.method()==='POST'&&req.isNavigationRequest()&&req.frame()===page.mainFrame();
+        const onPost=req=>{if(isMainPost(req))corePhase='CORE_GF_POST_RESPONSE_WAIT';};
+        let validation;
+        page.on('request',onPost);
+        try{
+          // Observe the first real main-frame POST response after Enter.
+          // Check destination and submitted values separately, fail closed,
+          // rather than disguising a mismatched request as an event timeout.
+          [validation]=await Promise.all([
+            page.waitForResponse(response=>isMainPost(response.request()),{timeout:20000}),
+            page.keyboard.press('Enter')
+          ]);
+        }finally{page.off('request',onPost);}
+        const req=validation.request();
+        const match=await classifyRequiredFixturePost({url:req.url(),method:req.method(),
+          mainNavigation:isMainPost(req),contentType:req.headers()['content-type'],
+          postData:req.postDataBuffer()},action.url,id);
+        if(match==='TARGET'){
+          corePhase='CORE_GF_POST_TARGET';throw Error('GF POST destination mismatch');
+        }
+        if(match==='ENCODING'){
+          corePhase='CORE_GF_POST_ENCODING';throw Error('GF POST encoding not understood');
+        }
+        if(match==='FIELDS'){
+          corePhase='CORE_GF_POST_FIELDS';throw Error('GF POST form identity or empty field mismatch');
+        }
+        if(!['MATCH_MULTIPART','MATCH_URLENCODED'].includes(match))
+          throw Error('GF POST unknown classification');
         corePhase='CORE_GF_RESPONSE';
         if(!validation.ok())throw Error('GF required-field POST did not return successful HTTP response');
         const html=await validation.text();

@@ -197,7 +197,7 @@ test('Core/Expanded consistency failures retain closed diagnostic categories',()
   }
 });
 test('Core browser failure phases traverse the real safe-summary consumer',()=>{
-  const phases=["CORE_LOGIN","CORE_NAVIGATION","CORE_GF_PRECONDITIONS","CORE_GF_POST_WAIT","CORE_GF_RESPONSE","CORE_GF_RENDER","CORE_GV_FIXTURE","CORE_GV_ROWS_WAIT","CORE_GV_ROWS","CORE_ADVANCED_SELECT","CORE_GRID","CORE_CAPTURE","CORE_FINALIZE"];
+  const phases=["CORE_LOGIN","CORE_NAVIGATION","CORE_GF_PRECONDITIONS","CORE_GF_POST_WAIT","CORE_GF_POST_RESPONSE_WAIT","CORE_GF_POST_TARGET","CORE_GF_POST_ENCODING","CORE_GF_POST_FIELDS","CORE_GF_RESPONSE","CORE_GF_RENDER","CORE_GV_FIXTURE","CORE_GV_ROWS_WAIT","CORE_GV_ROWS","CORE_ADVANCED_SELECT","CORE_GRID","CORE_CAPTURE","CORE_FINALIZE"];
   const producer=fs.readFileSync(new URL('./vazir-coexistence-browser.mjs',import.meta.url),'utf8');
   assert.deepEqual([...new Set([...producer.matchAll(/corePhase='(CORE_[A-Z_]+)'/g)].map(m=>m[1]))].sort(),[...phases].sort());
   assert.match(producer,/console\.error\('G013_EVIDENCE_REJECTED: '\+corePhase\)/);

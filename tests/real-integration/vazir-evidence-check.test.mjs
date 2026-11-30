@@ -8,7 +8,7 @@ import {inflateSync} from 'node:zlib';
 import {EventEmitter} from 'node:events';
 import {fileURLToPath} from 'node:url';
 import {observePageEvents} from './vazir-page-events.mjs';
-import {isRequiredFixturePost,matchesGravityViewRows} from './g013-interaction-oracles.mjs';
+import {classifyRequiredFixturePost,matchesGravityViewRows} from './g013-interaction-oracles.mjs';
 import {PROFILES,SURFACES,WIDTHS,SCREENSHOTS,VAZIR_SHA,
   validateEvidence,writeComparison} from './vazir-evidence-check.mjs';
 
@@ -116,16 +116,42 @@ test('18-per-profile is real producer contract, historical 12 guard rejected it'
 expectReject('12-case historical mismatch rejected, never silently reduces coverage',f=>{
   const d=read(f,PROFILES[0]+'.json');d.pages=d.pages.slice(0,12);write(f,PROFILES[0]+'.json',d);
 });
-test('native required-field POST predicate rejects unrelated and nonempty requests',()=>{
+test('native required-field POST predicate rejects unrelated and nonempty requests',async()=>{
   const action='http://fixture.invalid/?page_id=17#gform_3',id=3;
   const req={url:'http://fixture.invalid/?page_id=17',method:'POST',mainNavigation:true,
-    postData:'gform_submit=3&input_1='};
-  assert.equal(isRequiredFixturePost(req,action,id),true);
+    contentType:'application/x-www-form-urlencoded',postData:Buffer.from('gform_submit=3&input_1=')};
+  assert.equal(await classifyRequiredFixturePost(req,action,id),'MATCH_URLENCODED');
   for(const wrong of [{method:'GET'},{mainNavigation:false},{url:'http://other.invalid/?page_id=17'},
-    {url:'http://fixture.invalid/?page_id=18'},{postData:'gform_submit=4&input_1='},
-    {postData:'gform_submit=3&input_1=value'},{postData:'gform_submit=3'},
-    {postData:'gform_submit=3&input_1=&input_1=x'}])
-    assert.equal(isRequiredFixturePost({...req,...wrong},action,id),false);
+    {url:'http://fixture.invalid/?page_id=18'}])
+    assert.equal(await classifyRequiredFixturePost({...req,...wrong},action,id),'TARGET');
+  for(const body of ['gform_submit=4&input_1=','gform_submit=3&input_1=value','gform_submit=3',
+    'gform_submit=3&input_1=&input_1=x','gform_submit=3&gform_submit=3&input_1='])
+    assert.equal(await classifyRequiredFixturePost({...req,postData:Buffer.from(body)},action,id),'FIELDS');
+  for(const wrong of [{contentType:'text/plain'},{postData:null},{postData:Buffer.alloc(1048577)},
+    {contentType:'multipart/form-data'}])
+    assert.equal(await classifyRequiredFixturePost({...req,...wrong},action,id),'ENCODING');
+});
+test('real multipart serialization reproduces old false rejection and preserves exact field oracle',async()=>{
+  const action='http://fixture.invalid/?page_id=17#gform_3',id=3;
+  const encode=async fields=>{
+    const form=new FormData();
+    for(const [key,value] of fields)form.append(key,value);
+    const wire=new Response(form);
+    return {url:'http://fixture.invalid/?page_id=17',method:'POST',mainNavigation:true,
+      contentType:wire.headers.get('content-type'),postData:Buffer.from(await wire.arrayBuffer())};
+  };
+  const req=await encode([['gform_submit','3'],['input_1','']]);
+  assert.notEqual(new URLSearchParams(req.postData.toString()).get('gform_submit'),'3',
+    'historical parser cannot recognize actual multipart wire data');
+  assert.equal(await classifyRequiredFixturePost(req,action,id),'MATCH_MULTIPART');
+  for(const fields of [[['gform_submit','4'],['input_1','']],
+    [['gform_submit','3'],['input_1','wrong']],[['gform_submit','3']],
+    [['gform_submit','3'],['input_1',''],['input_1','']],
+    [['gform_submit','3'],['gform_submit','3'],['input_1','']],
+    [['gform_submit','3'],['input_1',new Blob([''])]]]){
+    assert.equal(await classifyRequiredFixturePost(await encode(fields),action,id),'FIELDS');
+  }
+  assert.equal(await classifyRequiredFixturePost({...req,contentType:'multipart/form-data; boundary=wrong'},action,id),'ENCODING');
 });
 test('GravityView row oracle rejects unrelated text, duplicates and mixed tables',()=>{
   const tokens=['A','B','C'],rows=[['A','date'],['B','date'],['C','date']];
