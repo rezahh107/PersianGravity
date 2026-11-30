@@ -107,6 +107,8 @@ try {
         if(![formId,selectId].every(Number.isInteger))throw Error('Missing genuine GP Advanced Select fixture');
         const selectRoot='#field_'+formId+'_'+selectId;
         await page.locator(selectRoot+' .ts-wrapper').waitFor({state:'visible',timeout:15000});
+        const nativeSelect=page.locator('#input_'+formId+'_'+selectId);
+        if(await nativeSelect.inputValue()!=='')throw Error('Advanced Select fixture must start empty');
         const search=page.locator(selectRoot+' .ts-control input').first();
         await search.focus();
         // The previous .ts-control count() checked existence, not focus.
@@ -118,8 +120,9 @@ try {
         await page.locator(selectRoot+' .ts-dropdown .option:visible').first().waitFor({timeout:10000});
         await page.keyboard.press('ArrowDown');
         await page.keyboard.press('Enter');
-        const selected=await page.locator('#input_'+formId+'_'+selectId).inputValue();
-        if(!selected)throw Error('Advanced Select interaction did not synchronize native value');
+        const selected=await nativeSelect.inputValue();
+        // Fixed synthetic fixture value from g009-setup-runtime.php, not arbitrary user data.
+        if(selected!=='beta-email')throw Error('Advanced Select did not select expected Beta fixture');
         // Pressing ArrowDown/Enter must not strand focus outside Tom Select.
         const focusedAfter=await page.evaluate(selector=>{
           const root=document.querySelector(selector);
@@ -127,8 +130,8 @@ try {
             getComputedStyle(document.activeElement).visibility!=='hidden');
         },selectRoot+' .ts-wrapper');
         if(!focusedAfter)throw Error('Advanced Select lost focus after keyboard selection');
-        interaction={type:'authentic-tom-select',
-          selected_value: selected ? 'NONEMPTY' : 'EMPTY',
+        interaction={type:'authentic-tom-select',previous_value:'EMPTY',
+          selected_value:selected,
           focus_verified:focusedBefore&&focusedAfter};
       }
       if(['gravity-flow','flow-frontend'].includes(spec.name)) {

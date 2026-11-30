@@ -47,6 +47,8 @@ function makeFixture() {
         faces:positive?[{family:'Vazirmatn',weight:'400',status:'loaded'}]:[],
         font_network:positive?[{url:'vazirmatn-400.woff2',status:200}]:[],
         page_errors:[],console_errors:[],...(image?{image}:{}),
+        ...(name==='gravityperks'?{interaction:{type:'authentic-tom-select',previous_value:'EMPTY',
+          selected_value:'beta-email',focus_verified:true}}:{}),
         ...(['gravity-flow','flow-frontend'].includes(name)?{grid_mode:{
           expected:locale==='fa_IR'?'rtl':'ltr',actual:locale==='fa_IR'?'rtl':'ltr',
           status:'PASS'}}:{})});
@@ -534,8 +536,28 @@ test('G013 keyboard focus oracle checks actual activeElement, not a surviving To
 expectReject('forged Advanced Select focus result cannot pass both evidence boundaries',f=>{
   const key='with-vazir-fa_IR',d=read(f,key+'.json');
   const p=d.pages.find(p=>p.name==='gravityperks'&&p.width===390);
-  p.interaction={type:'authentic-tom-select',
-    selected_value:'NONEMPTY',focus_verified:false};
+  p.interaction.focus_verified=false;
+  write(f,key+'.json',d);
+});
+for(const [name,mutate] of [
+  ['wrong Alpha fixture',p=>{p.interaction.selected_value='alpha-id-123';}],
+  ['wrong Persian fixture',p=>{p.interaction.selected_value='fa-option';}],
+  ['legacy nonempty only',p=>{p.interaction.selected_value='NONEMPTY';}],
+  ['empty selection',p=>{p.interaction.selected_value='EMPTY';}],
+  ['already selected before interaction',p=>{p.interaction.previous_value='beta-email';}],
+  ['missing initial observation',p=>{delete p.interaction.previous_value;}],
+  ['missing interaction',p=>{delete p.interaction;}],
+  ['null interaction',p=>{p.interaction=null;}],
+  ['wrong interaction type',p=>{p.interaction={type:'authentic-gravityview',tokens_seen:1};}],
+])expectReject('Advanced Select rejects '+name,f=>{
+  const key='with-vazir-fa_IR',d=read(f,key+'.json');
+  mutate(d.pages.find(p=>p.name==='gravityperks'&&p.width===390));
+  write(f,key+'.json',d);
+});
+expectReject('Advanced Select evidence cannot be borrowed by another surface',f=>{
+  const key='with-vazir-fa_IR',d=read(f,key+'.json');
+  d.pages.find(p=>p.name==='overview'&&p.width===390).interaction=
+    d.pages.find(p=>p.name==='gravityperks'&&p.width===390).interaction;
   write(f,key+'.json',d);
 });
 expectReject('unapproved activeElement tag',f=>{

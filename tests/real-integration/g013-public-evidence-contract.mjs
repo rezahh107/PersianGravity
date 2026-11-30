@@ -149,16 +149,19 @@ function page(v,where,locale,key) {
   if(Object.hasOwn(v,'active_control')) {
     if(v.active_control!==null)ensure(tagNames.has(v.active_control),where+'.active_control unsafe DOM tag');
   }
+  if(v.name==='gravityperks')ensure(v.interaction?.type==='authentic-tom-select',where+'.interaction missing Advanced Select evidence');
   if(Object.hasOwn(v,'interaction') && v.interaction!==null){
-    fields(v.interaction,where+'.interaction',['type','tokens_seen','selected_value','focus_verified'],['type']);
+    fields(v.interaction,where+'.interaction',['type','tokens_seen','previous_value','selected_value','focus_verified'],['type']);
     if(v.interaction.type==='authentic-gravityview'){
       fields(v.interaction,where+'.interaction',['type','tokens_seen'],['type','tokens_seen']);
       numeric(v.interaction.tokens_seen,where+'.tokens_seen',1,100);
     } else if(v.interaction.type==='authentic-tom-select'){
-      fields(v.interaction,where+'.interaction',['type','selected_value','focus_verified'],
-        ['type','selected_value','focus_verified']);
+      ensure(v.name==='gravityperks',where+'.interaction wrong Advanced Select surface');
+      fields(v.interaction,where+'.interaction',['type','previous_value','selected_value','focus_verified'],
+        ['type','previous_value','selected_value','focus_verified']);
       ensure(v.interaction.focus_verified===true,where+'.interaction flags');
-      choice(v.interaction.selected_value,['NONEMPTY','EMPTY'],where+'.selected_value');
+      choice(v.interaction.previous_value,['EMPTY'],where+'.previous_value');
+      choice(v.interaction.selected_value,['beta-email'],where+'.selected_value');
     } else fail(where+'.interaction.type');
   }
   for(const [i,face] of array(v.faces,where+'.faces',50).entries()){

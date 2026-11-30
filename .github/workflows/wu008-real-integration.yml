@@ -1415,16 +1415,19 @@ jobs:
               for(const n of ['body','headline','label','input','button','icon'])if(Object.hasOwn(p,n))pubStyle(p[n],label+'.'+n);
               if(Object.hasOwn(p,'rtl_diagnostic'))pubDiagnostic(p.rtl_diagnostic,label+'.rtl',locale,p.width);
               if(Object.hasOwn(p,'active_control')&&p.active_control!==null)ok(pubTagNames.has(p.active_control),'unapproved DOM tag');
+              if(p.name==='gravityperks')ok(p.interaction?.type==='authentic-tom-select','missing Advanced Select evidence');
               if(Object.hasOwn(p,'interaction')&&p.interaction!==null){
-                pubClosed(p.interaction,['type','tokens_seen','selected_value','focus_verified'],'interaction',['type']);
+                pubClosed(p.interaction,['type','tokens_seen','previous_value','selected_value','focus_verified'],'interaction',['type']);
                 if(p.interaction.type==='authentic-gravityview'){
                   pubClosed(p.interaction,['type','tokens_seen'],'gravityview interaction',['type','tokens_seen']);
                   pubNumber(p.interaction.tokens_seen,'gravityview tokens',1,100);
                 }else if(p.interaction.type==='authentic-tom-select'){
-                  pubClosed(p.interaction,['type','selected_value','focus_verified'],'perks interaction',
-                    ['type','selected_value','focus_verified']);
+                  ok(p.name==='gravityperks','wrong Advanced Select surface');
+                  pubClosed(p.interaction,['type','previous_value','selected_value','focus_verified'],'perks interaction',
+                    ['type','previous_value','selected_value','focus_verified']);
                   ok(p.interaction.focus_verified===true,'perks real keyboard focus');
-                  pubChoice(p.interaction.selected_value,['NONEMPTY','EMPTY'],'perks selection');
+                  pubChoice(p.interaction.previous_value,['EMPTY'],'perks initial selection');
+                  pubChoice(p.interaction.selected_value,['beta-email'],'perks selection');
                 }else fail('unapproved interaction');
               }
               for(const f of pubArray(p.faces,'font faces',50)){
