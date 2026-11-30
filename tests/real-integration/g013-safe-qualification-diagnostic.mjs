@@ -6,6 +6,19 @@ import {fileURLToPath} from 'node:url';
 // language is a closed enum; no raw browser/user/vendor text can reach Actions.
 const profiles=['baseline-fa_IR','baseline-en_US','with-vazir-fa_IR','with-vazir-en_US'];
 const reasonCodes=[
+  [/^CORE_LOGIN$/, 'CORE_LOGIN'],
+  [/^CORE_NAVIGATION$/, 'CORE_NAVIGATION'],
+  [/^CORE_GF_PRECONDITIONS$/, 'CORE_GF_PRECONDITIONS'],
+  [/^CORE_GF_POST_WAIT$/, 'CORE_GF_POST_WAIT'],
+  [/^CORE_GF_RESPONSE$/, 'CORE_GF_RESPONSE'],
+  [/^CORE_GF_RENDER$/, 'CORE_GF_RENDER'],
+  [/^CORE_GV_FIXTURE$/, 'CORE_GV_FIXTURE'],
+  [/^CORE_GV_ROWS_WAIT$/, 'CORE_GV_ROWS_WAIT'],
+  [/^CORE_GV_ROWS$/, 'CORE_GV_ROWS'],
+  [/^CORE_ADVANCED_SELECT$/, 'CORE_ADVANCED_SELECT'],
+  [/^CORE_GRID$/, 'CORE_GRID'],
+  [/^CORE_CAPTURE$/, 'CORE_CAPTURE'],
+  [/^CORE_FINALIZE$/, 'CORE_FINALIZE'],
   [/new Vazir-only document overflow/, 'NEW_DOCUMENT_OVERFLOW'],
   [/worsened preexisting document overflow/, 'WORSENED_DOCUMENT_OVERFLOW'],
   [/Vazir-only nested control clipping|worsened nested control clipping/, 'NESTED_CONTROL_CLIPPING'],

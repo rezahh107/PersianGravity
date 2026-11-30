@@ -51,8 +51,10 @@ const result = {schema:'g013-vazir-coexistence-v1',exact_head:process.env.WU008_
   status:'INCOMPLETE',grid_acceptance:'NOT_PROVEN',pages:[],known_preexisting:['PR #96 historical six System Status overflow findings'],
   limitations:['Same disposable WordPress host; profiles run sequentially with plugin activation and state restoration.',
     'Not proof of Owner deployed Vazir settings, screen-reader speech, all possible GravityView editor portals or third-party frontends.']};
+let corePhase='CORE_LOGIN';
 try {
   for (const width of [1280,390]) {
+    corePhase='CORE_LOGIN';
     const context = await browser.newContext({viewport:{width,height:width===1280?900:844},deviceScaleFactor:1});
     const page = await context.newPage();
     const response = await page.goto(manifest.login_url,{waitUntil:'domcontentloaded'});
@@ -62,6 +64,7 @@ try {
     await Promise.all([page.waitForURL(u=>!u.pathname.includes('wp-login.php')),
       page.locator('#wp-submit').click()]);
     for (const spec of pages) {
+      corePhase='CORE_NAVIGATION';
       const events=observePageEvents(page);
       const call = await page.goto(spec.url,{waitUntil:'domcontentloaded'});
       if (!call?.ok()) throw Error('Authenticated page unavailable: ' + spec.name + ' ' + call?.status());
@@ -70,6 +73,7 @@ try {
       // Exercise their actual dynamic controls rather than asserting static CSS only.
       let interaction=null;
       if(spec.name==='gravity-form'){
+        corePhase='CORE_GF_PRECONDITIONS';
         // Actual GF 3.1.1.1 server validation on the same page used for
         // BASELINE/WITH_VAZIR captures. This is not a synthetic DOM error.
         const id=Number(manifest.form_id);
@@ -96,6 +100,7 @@ try {
         const errorSelector='#gform_wrapper_'+id+' #field_'+id+'_1.gfield_error';
         if(await page.locator(errorSelector).count()!==0)
           throw Error('GF negative control already had a validation error');
+        corePhase='CORE_GF_POST_WAIT';
         const [validation]=await Promise.all([
           page.waitForResponse(response=>{
             const req=response.request();
@@ -105,6 +110,7 @@ try {
           },{timeout:20000}),
           page.keyboard.press('Enter')
         ]);
+        corePhase='CORE_GF_RESPONSE';
         if(!validation.ok())throw Error('GF required-field POST did not return successful HTTP response');
         const html=await validation.text();
         await page.waitForLoadState('domcontentloaded');
@@ -115,6 +121,7 @@ try {
           const form=doc.getElementById('gform_'+id);
           return Boolean(form?.querySelector('#field_'+id+'_1.gfield_error'));
         },{html,id});
+        corePhase='CORE_GF_RENDER';
         const error=page.locator(errorSelector);
         await error.waitFor({state:'visible',timeout:20000});
         if(!serverError||await field.inputValue()!==''||await error.count()!==1)
@@ -125,14 +132,17 @@ try {
         // captured in its authentic failed-validation state for both profiles.
       }
       if(spec.name==='gravityview'){
+        corePhase='CORE_GV_FIXTURE';
         // The exact G008 setup creates three distinct entries in one native
         // default_table View. A token in unrelated body text is not a row.
         const tokens=manifest.g008_gravityview.entries.map(x=>x.token);
         if(tokens.length!==3||new Set(tokens).size!==3||tokens.some(t=>typeof t!=='string'||!t.trim()))
           throw Error('GravityView exact three-entry fixture missing');
+        corePhase='CORE_GV_ROWS_WAIT';
         await page.waitForFunction(expected=>expected.every(token=>
           [...document.querySelectorAll('td')].some(cell=>cell.textContent.replace(/\\s+/g,' ').trim()===token)),
           tokens,{timeout:20000});
+        corePhase='CORE_GV_ROWS';
         const tables=await page.evaluate(()=>{
           const visible=el=>{const r=el.getBoundingClientRect(),s=getComputedStyle(el);
             return r.width>0&&r.height>0&&s.display!=='none'&&s.visibility!=='hidden';};
@@ -146,6 +156,7 @@ try {
         interaction={type:'authentic-gravityview',tokens_seen:3,distinct_rows:3};
       }
       if(spec.name==='gravityperks'){
+        corePhase='CORE_ADVANCED_SELECT';
         const formId=Number(manifest.gravityperks_form_id);
         const selectId=Number(manifest.gravityperks_advanced_select_field_id);
         if(![formId,selectId].every(Number.isInteger))throw Error('Missing genuine GP Advanced Select fixture');
@@ -179,6 +190,7 @@ try {
           focus_verified:focusedBefore&&focusedAfter};
       }
       if(['gravity-flow','flow-frontend'].includes(spec.name)) {
+        corePhase='CORE_GRID';
         // A visible shell does not prove AG Grid initialization completed.
         const ready=()=> {
           const host=document.querySelector('[data-js="gflow-inbox"]');
@@ -216,6 +228,7 @@ try {
           !['rows','headers','empty','loading','mode','enableRtl'].every(k=>first[k]===second[k]))
           throw Error('Authentic AG Grid was not stably ready '+spec.name+'/'+width);
       }
+      corePhase='CORE_CAPTURE';
       const data = await page.evaluate(async () => {
         await document.fonts.ready;
         const css = (sel) => {
@@ -290,6 +303,7 @@ try {
       result.pages.push(observed);
       events.stop();
     }
+    corePhase='CORE_FINALIZE';
     await context.close();
   }
   for (const width of [1280,390]) {
@@ -312,6 +326,8 @@ try {
   result.status='PASS';
   console.log('G013_PROFILE_CAPTURED '+profile+' '+locale+' GRID='+result.grid_acceptance);
 } catch(error) {
+  // Fixed source-owned phase only. The original error stays runner-private.
+  console.error('G013_EVIDENCE_REJECTED: '+corePhase);
   result.status='FAIL';
   result.error=String(error).slice(0,450);
   throw error;
