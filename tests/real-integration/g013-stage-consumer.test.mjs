@@ -1,0 +1,39 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import {spawnSync} from 'node:child_process';
+// Exercise the actual workflow consumer, not a second approximate regex.
+const workflow=fs.readFileSync(new URL('../../.github/workflows/wu008-real-integration.yml',import.meta.url),'utf8');
+const stageStart=workflow.indexOf('          # Only fixed phase identifiers may escape the runner-private log.');
+const stageEnd=workflow.indexOf('          # Validate the entire bounded byte sequence',stageStart);
+assert.ok(stageStart>=0&&stageEnd>stageStart);
+const stageSource=workflow.slice(stageStart,stageEnd).replace(/^          /gm,'');
+
+test('restore stage consumer admits only exact bounded stage bytes and retains qualification rc',()=>{
+  const root=fs.mkdtempSync(path.join(os.tmpdir(),'g013-stage-'));
+  try{
+    const packages=path.join(root,'packages'), marker=path.join(packages,'g013-stage');
+    const summary=path.join(root,'summary');
+    fs.mkdirSync(packages);
+    function run(bytes,expected,rc=7,sink=summary){
+      fs.rmSync(marker,{force:true});fs.writeFileSync(summary,'');
+      if(bytes!==null)fs.writeFileSync(marker,bytes);
+      const r=spawnSync('bash',['-c','set -euo pipefail\nprivate_dir="$1"; GITHUB_STEP_SUMMARY="$2"; qualification_rc="$3"\n'+stageSource+'\nexit "$qualification_rc"','fixture',root,sink,String(rc)],{encoding:'utf8'});
+      assert.equal(r.status,rc,r.stderr);
+      assert.equal(r.stdout,expected);
+      assert.equal(fs.readFileSync(summary,'utf8'),sink===summary?expected:'');
+    }
+    for(const stage of ['BASELINE_fa_IR','COMPLETE','PRECHECK_DB_COMPARE','BASELINE_fa_IR_DB_CAPTURE','BASELINE_en_US_UPLOADS_COMPARE','WITH_VAZIR_fa_IR_OPTIONS_READ','WITH_VAZIR_en_US_OPTIONS_COMPARE','WITH_VAZIR_en_US_ACTIVATE','CLEANUP_FAILED']){
+      run(stage+'\n','G013 stage='+stage+'\n');
+    }
+    for(const bytes of [null,'','COMPLETE','COMPLETE\n\n','COMPLETE\r\n','COMPLETE\nSYNTHETIC_PRIVATE_CANARY\n','COMPLETE\0\n','BASELINE_fa_IR_UNKNOWN\n','PRECHECK_OPTIONS_READ\n','BASELINE_fa_IR_ACTIVATE\n',' '+ 'COMPLETE\n','X'.repeat(100)+'\n'])run(bytes,'');
+    run('PRECHECK_DB_COMPARE\n','G013 stage=PRECHECK_DB_COMPARE\n',0);
+    run('COMPLETE\n','G013 stage=COMPLETE\n',7,root);
+    fs.writeFileSync(path.join(root,'target'),'COMPLETE\n');fs.rmSync(marker,{force:true});
+    fs.symlinkSync(path.join(root,'target'),marker);
+    const r=spawnSync('bash',['-c','set -euo pipefail\nprivate_dir="$1"; GITHUB_STEP_SUMMARY="$2"\n'+stageSource+'\nexit 7','fixture',root,summary],{encoding:'utf8'});
+    assert.equal(r.status,7);assert.equal(r.stdout,'');
+  }finally{fs.rmSync(root,{recursive:true,force:true});}
+});

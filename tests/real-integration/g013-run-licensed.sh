@@ -54,6 +54,9 @@ g013_capture_uploads "$uploads"
 export WU008_G013_DB_SNAPSHOT_SHA
 WU008_G013_DB_SNAPSHOT_SHA="$(sha256sum "$snapshot" | cut -d' ' -f1)"
 test "${#WU008_G013_DB_SNAPSHOT_SHA}" -eq 64
+# Distinguish an unstable native capture from drift caused by restoration.
+# This is read-only and uses the exact licensed fixture, before any restore.
+g013_verify_restored_state PRECHECK
 cleanup() {
   local old_rc=$?
   trap - EXIT
@@ -71,6 +74,8 @@ cleanup() {
   g013_verify_restored_state || cleanup_failed=1
   wp cache flush >/dev/null 2>&1 || cleanup_failed=1
   if (( cleanup_failed != 0 )); then
+    # Preserve the primary failure marker; distinguish cleanup-only failure.
+    if (( old_rc == 0 )); then phase CLEANUP_FAILED || :; fi
     echo "G013 cleanup failed; disposable state restoration not established" >&2
     exit 1
   fi
@@ -78,12 +83,16 @@ cleanup() {
 }
 trap cleanup EXIT
 restore_profile() {
-  local locale="$1"
+  local locale="$1" scope="${2}_${1}"
+  phase "${scope}_RESTORE_IMPORT"
   wp db import "$snapshot" >/dev/null
+  phase "${scope}_RESTORE_UPLOADS"
   rm -rf "$WU008_WP_PATH/wp-content/uploads"
   g013_restore_uploads
-  g013_verify_restored_state
+  g013_verify_restored_state "$scope"
+  phase "${scope}_CACHE_FLUSH"
   wp cache flush >/dev/null
+  phase "${scope}_LOCALE_STATE"
   if [ "$locale" = en_US ]; then
     # Same native English control used by existing qualified WU008 runs.
     wp option delete WPLANG >/dev/null
@@ -131,11 +140,13 @@ capture_expanded() {
 }
 for locale in fa_IR en_US; do
   phase "BASELINE_$locale"
-  restore_profile "$locale"
+  restore_profile "$locale" BASELINE
   test ! -d "$WU008_WP_PATH/wp-content/plugins/vazir-font-wp"
   g013_effective_options BASELINE "$locale" establish
+  phase "BASELINE_${locale}_CORE"
   node tests/real-integration/vazir-coexistence-browser.mjs BASELINE "$locale"
   g013_effective_options BASELINE "$locale" compare
+  phase "BASELINE_${locale}_EXPANDED"
   capture_expanded BASELINE "$locale"
 done
 phase RELEASE_DOWNLOAD
@@ -153,7 +164,8 @@ phase RELEASE_VERIFIED
 unzip -q "$WU008_PACKAGE_DIR/vazir-font-wp-1.5.0.zip" -d "$WU008_WP_PATH/wp-content/plugins"
 for locale in fa_IR en_US; do
   phase "WITH_VAZIR_$locale"
-  restore_profile "$locale"
+  restore_profile "$locale" WITH_VAZIR
+  phase "WITH_VAZIR_${locale}_ACTIVATE"
   wp plugin activate vazir-font-wp
   test "$(wp plugin get vazir-font-wp --field=version)" = 1.5.0
   settings_file="$WU008_PACKAGE_DIR/g013-current-settings.json"
@@ -178,8 +190,10 @@ for locale in fa_IR en_US; do
     cmp "$settings_file" "$evidence_dir/vazir-settings.json"
   fi
   g013_effective_options WITH_VAZIR "$locale" compare
+  phase "WITH_VAZIR_${locale}_CORE"
   node tests/real-integration/vazir-coexistence-browser.mjs WITH_VAZIR "$locale"
   g013_effective_options WITH_VAZIR "$locale" compare
+  phase "WITH_VAZIR_${locale}_EXPANDED"
   capture_expanded WITH_VAZIR "$locale"
 done
 phase PAIR_COMPARISON

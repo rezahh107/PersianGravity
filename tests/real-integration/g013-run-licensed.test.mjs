@@ -1,5 +1,6 @@
 import test from 'node:test';
 import './g013-restore-state.test.mjs';
+import './g013-stage-consumer.test.mjs';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
@@ -28,17 +29,20 @@ wp() { case "$1 $2" in 'plugin deactivate') step deactivate;; 'db import') step 
 rm() { case "$2" in */plugins/vazir-font-wp) step remove-plugin;; */uploads) step remove-uploads;; *) exit 99;; esac; }
 g013_restore_uploads() { step extract; }
 g013_verify_restored_state() { step verify; }
+phase() { printf '%s\\n' "$1" > "$TRACE.phase"; }
 ${cleanup}
 trap cleanup EXIT
 exit "$ORIGINAL_RC"`;
     const run=(failure,code,expected,expectedSteps=steps)=>{
       fs.writeFileSync(trace,'');
+      fs.writeFileSync(trace+'.phase','PRIMARY');
       const result=bash(script,[wp,trace,failure,String(code)]);
       assert.equal(result.status,expected,`failure=${failure} original=${code}: ${result.stderr}`);
       assert.deepEqual(fs.readFileSync(trace,'utf8').trim().split('\n'),expectedSteps);
+      assert.equal(fs.readFileSync(trace+'.phase','utf8').trim(),failure!=='none'&&expected===1&&code===0?'CLEANUP_FAILED':'PRIMARY');
     };
     run('none',0,0); run('none',7,7);
-    for(const step of steps)run(step,0,1);
+    for(const step of steps){run(step,0,1);run(step,7,1);}
     fs.rmdirSync(plugin);
     run('deactivate',0,0,steps.slice(1));
   }finally{fs.rmSync(dir,{recursive:true,force:true});}

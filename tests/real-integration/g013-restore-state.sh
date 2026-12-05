@@ -16,21 +16,42 @@ g013_restore_uploads() {
   # even under the mandatory private umask 077; do not broaden disclosure.
   tar -C "$WU008_WP_PATH/wp-content" -xpf "$uploads"
 }
+# Reuse the runner's fixed stage channel. Cleanup calls omit the scope so
+# recovery cannot overwrite the first failing qualification operation.
+g013_state_phase() {
+  [[ -n "$1" ]] || return 0
+  printf '%s_%s\n' "$1" "$2" > "$WU008_PACKAGE_DIR/g013-stage"
+}
 g013_verify_restored_state() {
+  local scope="${1:-}"
   local check
+  g013_state_phase "$scope" STATE_TEMP || return 1
   check=$(mktemp -d "$WU008_PACKAGE_DIR/g013-restore-check.XXXXXXXX") || return 1
   local db="$check/db.sql"
   local files="$check/uploads.tar"
   # Never read the original archive as the observation. Independently capture
   # the restored database and complete uploads tree, including extra entries.
-  if ! g013_capture_database "$db" || ! cmp -s "$snapshot" "$db"; then
+  g013_state_phase "$scope" DB_CAPTURE || return 1
+  if ! g013_capture_database "$db"; then
+    echo 'G013 restore database capture failed' >&2
+    return 1
+  fi
+  g013_state_phase "$scope" DB_COMPARE || return 1
+  if ! cmp -s "$snapshot" "$db"; then
     echo 'G013 restore database equality not established' >&2
     return 1
   fi
-  if ! g013_capture_uploads "$files" || ! cmp -s "$uploads" "$files"; then
+  g013_state_phase "$scope" UPLOADS_CAPTURE || return 1
+  if ! g013_capture_uploads "$files"; then
+    echo 'G013 restore uploads capture failed' >&2
+    return 1
+  fi
+  g013_state_phase "$scope" UPLOADS_COMPARE || return 1
+  if ! cmp -s "$uploads" "$files"; then
     echo 'G013 restore uploads equality not established' >&2
     return 1
   fi
+  g013_state_phase "$scope" STATE_TEMP_CLEANUP || return 1
   rm -f "$db" "$files" && rmdir "$check"
 }
 # Read the actual WordPress option API after cache flush / profile activation.
@@ -38,6 +59,8 @@ g013_verify_restored_state() {
 g013_effective_options() {
   local profile="$1" locale="$2" mode="$3"
   [[ "$locale" == fa_IR || "$locale" == en_US ]] || return 1
+  local scope="${profile}_${locale}"
+  g013_state_phase "$scope" OPTIONS_READ || return 1
   local expected="$WU008_PACKAGE_DIR/g013-effective-$locale.bin"
   local current
   current=$(mktemp "$WU008_PACKAGE_DIR/g013-effective-check.XXXXXXXX") || return 1
@@ -48,6 +71,7 @@ g013_effective_options() {
   fi
   # Only the first verified BASELINE observation for each locale establishes
   # the reference. Core and Expanded must both re-read, never replace it.
+  g013_state_phase "$scope" OPTIONS_COMPARE || return 1
   if [[ "$mode" == establish ]]; then
     [[ "$profile" == BASELINE && ! -e "$expected" ]] || return 1
     mv "$current" "$expected"

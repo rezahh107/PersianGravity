@@ -28,22 +28,31 @@ wp(){
   [[ "$EXPORT_MODE" != fail ]] || return 8
   if [[ "$EXPORT_MODE" == empty ]]; then : > "$3"; else cp "$live" "$3"; fi
 }
-reject(){ if g013_verify_restored_state; then echo 'FALSE GREEN' >&2; exit 1; fi; }
+reject(){
+  if g013_verify_restored_state BASELINE_fa_IR; then echo 'FALSE GREEN' >&2; exit 1; fi
+  test "$(cat "$WU008_PACKAGE_DIR/g013-stage")" = "BASELINE_fa_IR_$1"
+}
+# Recovery must not erase the first failure's stage.
+reject_cleanup(){
+  if g013_verify_restored_state; then echo 'FALSE GREEN' >&2; exit 1; fi
+  test "$(cat "$WU008_PACKAGE_DIR/g013-stage")" = "$1"
+}
 EXPORT_MODE=normal
 g013_capture_database "$snapshot"; g013_capture_uploads "$uploads"
 rm -rf "$WU008_WP_PATH/wp-content/uploads"; umask 077
 tar -C "$WU008_WP_PATH/wp-content" -xf "$uploads"
-if [[ $(id -u) != 0 ]]; then reject; fi
+if [[ $(id -u) != 0 ]]; then reject UPLOADS_COMPARE; fi
 rm -rf "$WU008_WP_PATH/wp-content/uploads"; g013_restore_uploads
-g013_verify_restored_state
+g013_verify_restored_state PRECHECK
+test "$(cat "$WU008_PACKAGE_DIR/g013-stage")" = PRECHECK_STATE_TEMP_CLEANUP
 test "$(stat -c '%a' "$WU008_WP_PATH/wp-content/uploads/f")" = 644
-printf 'CREATE TABLE extra;\n' >> "$live"; reject; cp "$snapshot" "$live"
-EXPORT_MODE=fail; reject; EXPORT_MODE=empty; reject; EXPORT_MODE=normal
-printf extra > "$WU008_WP_PATH/wp-content/uploads/extra"; reject
+printf 'CREATE TABLE extra;\n' >> "$live"; reject DB_COMPARE; reject_cleanup BASELINE_fa_IR_DB_COMPARE; cp "$snapshot" "$live"
+EXPORT_MODE=fail; reject DB_CAPTURE; EXPORT_MODE=empty; reject DB_CAPTURE; EXPORT_MODE=normal
+printf extra > "$WU008_WP_PATH/wp-content/uploads/extra"; reject UPLOADS_COMPARE
 rm -rf "$WU008_WP_PATH/wp-content/uploads"; g013_restore_uploads
-printf changed >> "$WU008_WP_PATH/wp-content/uploads/f"; reject
+printf changed >> "$WU008_WP_PATH/wp-content/uploads/f"; reject UPLOADS_COMPARE
 rm -rf "$WU008_WP_PATH/wp-content/uploads"; g013_restore_uploads
-rm "$WU008_WP_PATH/wp-content/uploads/link"; ln -s missing "$WU008_WP_PATH/wp-content/uploads/link"; reject
+rm "$WU008_WP_PATH/wp-content/uploads/link"; ln -s missing "$WU008_WP_PATH/wp-content/uploads/link"; reject UPLOADS_COMPARE
 rm -rf "$WU008_WP_PATH/wp-content/uploads"; g013_restore_uploads
 g013_verify_restored_state`;
     const r=spawnSync('bash',['-c',script,'fixture',helper,root],{encoding:'utf8'});
@@ -81,13 +90,17 @@ source "$1"; WU008_PACKAGE_DIR="$2"; export FIXTURE="$3" WITNESS="$4" CONTROL="$
 wp(){ [[ "$1 $2" == 'eval-file tests/real-integration/g013-effective-options.php' ]] || return 9; php "$FIXTURE" "$WITNESS"; }
 g013_effective_options "$6" "$7" "$8"`;
     const run=(mode,profile,locale,action)=>spawnSync('bash',['-c',script,'fixture',helper,root,shim,witness,mode,profile,locale,action],{encoding:'utf8'});
+    const stage=()=>fs.readFileSync(path.join(root,'g013-stage'),'utf8').trim();
     assert.notEqual(run('normal','WITH_VAZIR','fa_IR','compare').status,0,'no reference');
+    assert.equal(stage(),'WITH_VAZIR_fa_IR_OPTIONS_COMPARE');
     assert.equal(run('normal','BASELINE','fa_IR','establish').status,0);
     assert.equal(run('normal','BASELINE','fa_IR','compare').status,0);
     assert.equal(run('normal','WITH_VAZIR','fa_IR','compare').status,0);
     assert.notEqual(run('changed-settings','BASELINE','fa_IR','establish').status,0,'cannot overwrite reference');
-    for(const mode of ['extra-plugin','missing-vazir','g014','changed-settings','stale-cache','wrong-locale'])
+    for(const mode of ['extra-plugin','missing-vazir','g014','changed-settings','stale-cache','wrong-locale']){
       assert.notEqual(run(mode,'WITH_VAZIR','fa_IR','compare').status,0,mode);
+      assert.equal(stage(),'WITH_VAZIR_fa_IR_OPTIONS_'+(['extra-plugin','changed-settings'].includes(mode)?'COMPARE':'READ'),mode);
+    }
     assert.equal(run('normal','BASELINE','en_US','establish').status,0);
     assert.equal(run('normal','WITH_VAZIR','en_US','compare').status,0);
   }finally{fs.rmSync(root,{recursive:true,force:true});}
