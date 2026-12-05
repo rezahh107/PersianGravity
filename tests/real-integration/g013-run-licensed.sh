@@ -4,6 +4,7 @@ set -euo pipefail
 : "${WU008_WP_CLI:?}" "${WU008_WP_PATH:?}" "${WU008_PACKAGE_DIR:?}"
 : "${WU008_ARTIFACT_DIR:?}" "${WU008_PGR_SHA:?}" "${WU008_PGR_ZIP_NAME:?}"
 wp() { php "$WU008_WP_CLI" --path="$WU008_WP_PATH" "$@"; }
+source "$(dirname "${BASH_SOURCE[0]}")/g013-restore-state.sh"
 evidence_dir="$WU008_ARTIFACT_DIR/vazir-coexistence-evidence"
 mkdir -p "$evidence_dir" "$WU008_PACKAGE_DIR"
 # Fail closed, but disclose only a fixed phase enum in the Actions summary.
@@ -48,8 +49,8 @@ fi
 # rather than relying only on Chromium context isolation. File uploads are
 # separately restored. The DB snapshot and upload archive are never published.
 mkdir -p "$WU008_WP_PATH/wp-content/uploads"
-wp db export "$snapshot" --add-drop-table
-tar -C "$WU008_WP_PATH/wp-content" -cf "$uploads" uploads
+g013_capture_database "$snapshot"
+g013_capture_uploads "$uploads"
 export WU008_G013_DB_SNAPSHOT_SHA
 WU008_G013_DB_SNAPSHOT_SHA="$(sha256sum "$snapshot" | cut -d' ' -f1)"
 test "${#WU008_G013_DB_SNAPSHOT_SHA}" -eq 64
@@ -66,7 +67,8 @@ cleanup() {
   wp db import "$snapshot" >/dev/null || cleanup_failed=1
   rm -rf "$WU008_WP_PATH/wp-content/plugins/vazir-font-wp" || cleanup_failed=1
   rm -rf "$WU008_WP_PATH/wp-content/uploads" || cleanup_failed=1
-  tar -C "$WU008_WP_PATH/wp-content" -xf "$uploads" || cleanup_failed=1
+  g013_restore_uploads || cleanup_failed=1
+  g013_verify_restored_state || cleanup_failed=1
   wp cache flush >/dev/null 2>&1 || cleanup_failed=1
   if (( cleanup_failed != 0 )); then
     echo "G013 cleanup failed; disposable state restoration not established" >&2
@@ -79,7 +81,8 @@ restore_profile() {
   local locale="$1"
   wp db import "$snapshot" >/dev/null
   rm -rf "$WU008_WP_PATH/wp-content/uploads"
-  tar -C "$WU008_WP_PATH/wp-content" -xf "$uploads"
+  g013_restore_uploads
+  g013_verify_restored_state
   wp cache flush >/dev/null
   if [ "$locale" = en_US ]; then
     # Same native English control used by existing qualified WU008 runs.
@@ -130,7 +133,9 @@ for locale in fa_IR en_US; do
   phase "BASELINE_$locale"
   restore_profile "$locale"
   test ! -d "$WU008_WP_PATH/wp-content/plugins/vazir-font-wp"
+  g013_effective_options BASELINE "$locale" establish
   node tests/real-integration/vazir-coexistence-browser.mjs BASELINE "$locale"
+  g013_effective_options BASELINE "$locale" compare
   capture_expanded BASELINE "$locale"
 done
 phase RELEASE_DOWNLOAD
@@ -172,7 +177,9 @@ for locale in fa_IR en_US; do
   else
     cmp "$settings_file" "$evidence_dir/vazir-settings.json"
   fi
+  g013_effective_options WITH_VAZIR "$locale" compare
   node tests/real-integration/vazir-coexistence-browser.mjs WITH_VAZIR "$locale"
+  g013_effective_options WITH_VAZIR "$locale" compare
   capture_expanded WITH_VAZIR "$locale"
 done
 phase PAIR_COMPARISON

@@ -1,4 +1,5 @@
 import test from 'node:test';
+import './g013-restore-state.test.mjs';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
@@ -16,7 +17,7 @@ test('cleanup reports failure of each operation and still attempts later recover
     const plugin=path.join(wp,'wp-content/plugins/vazir-font-wp');
     fs.mkdirSync(plugin,{recursive:true});
     const trace=path.join(dir,'trace');
-    const steps=['deactivate','import','remove-plugin','remove-uploads','extract','flush'];
+    const steps=['deactivate','import','remove-plugin','remove-uploads','extract','verify','flush'];
     const cleanup=fn('cleanup');
     assert.ok(cleanup);
     const script=`set -euo pipefail
@@ -25,7 +26,8 @@ snapshot=fixture.sql; uploads=fixture.tar
 step() { printf '%s\\n' "$1" >> "$TRACE"; [[ "$FAIL" != "$1" ]]; }
 wp() { case "$1 $2" in 'plugin deactivate') step deactivate;; 'db import') step import;; 'cache flush') step flush;; *) exit 99;; esac; }
 rm() { case "$2" in */plugins/vazir-font-wp) step remove-plugin;; */uploads) step remove-uploads;; *) exit 99;; esac; }
-tar() { step extract; }
+g013_restore_uploads() { step extract; }
+g013_verify_restored_state() { step verify; }
 ${cleanup}
 trap cleanup EXIT
 exit "$ORIGINAL_RC"`;
