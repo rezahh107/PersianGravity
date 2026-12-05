@@ -275,10 +275,22 @@ test('actual Expanded safe CLI output is admitted by the WU008 publication consu
     const head='a'.repeat(40), widths=[1280,390];
     const profiles=['baseline-fa_IR','baseline-en_US','with-vazir-fa_IR','with-vazir-en_US'];
     for(const key of profiles.slice(0,3)){
-      const cases=widths.map(width=>({name:'perks-admin',width,status:'PASS',firstPageError:null}));
+      // Synthetic records must satisfy the real producer's identity and PASS contract.
+      const profile=key.startsWith('baseline-')?'BASELINE':'WITH_VAZIR';
+      const locale=key.endsWith('fa_IR')?'fa_IR':'en_US';
+      const font=profile==='WITH_VAZIR'&&locale==='fa_IR';
+      const cases=widths.map(width=>({name:'perks-admin',width,status:'PASS',firstPageError:null,
+        observed:['REAL_PERKS_STANDALONE_SETTINGS','KEYBOARD_TAB_TOGGLE','MANAGE_RESTORED','FORMER_PANEL_HIDDEN'],
+        font:{loadedFace:font,hasVazir:font,documentWidth:width},
+        geometry:['manage_tab','install_tab'].map(id=>({id,left:5,right:width-5,width:width-10,
+          height:38,viewport:width,scrollWidth:width-10,clientWidth:width-10})),
+        screenshot:key+'-perks-admin-'+width+'.jpg'}));
       if(key==='baseline-fa_IR'){cases[0].status='NOT_PROVEN';cases[1].status='FAIL';cases[0].privateError='SYNTHETIC_PRIVATE_CANARY';}
       if(key==='with-vazir-fa_IR')cases[1].status='FAIL';
-      fs.writeFileSync(path.join(dir,key+'.json'),JSON.stringify({schema:'g013-extended-browser-v3',head,status:'NOT_PROVEN',cases}));
+      fs.writeFileSync(path.join(dir,key+'.json'),JSON.stringify({schema:'g013-extended-browser-v3',head,profile,locale,
+        environment:{wordpress:'6.8.3',php:'8.2.36',chromium:'140.0.7339.16',playwright:'1.55.0',snapshot:'b'.repeat(64),
+          gravity:{persiangravity:'4.10.0',gravityforms:'3.1.1.1',gravityflow:'3.1.0',gravityview:'3.3.4',
+            gravityperks:'2.3.16',gpadvancedselect:'1.1.21'}},status:'NOT_PROVEN',cases}));
     }
     const producer=spawnSync(process.execPath,[exe,'safe',dir,head],{encoding:'utf8'});
     assert.equal(producer.status,0,producer.stderr);
