@@ -120,9 +120,11 @@ restore_profile() {
       throw new RuntimeException("G013 fresh-request locale restore/isolation mismatch");
   '
   # G-014's independently owned native Grid RTL switch must remain OFF.
+  # Use the product's public status contract before any Vazir activation.
+  phase "${scope}_OPTIONS_G014"
   wp eval '
-    $s=get_option("pgr_settings",array());
-    if (!is_array($s) || !empty($s["gravity_flow_inbox_rtl"]))
+    if (!function_exists("pgr_gravity_flow_inbox_rtl_status") ||
+        (pgr_gravity_flow_inbox_rtl_status()["requested"] ?? null) !== "off")
       throw new RuntimeException("G013 requires G014 native RTL OFF");
   '
   if wp plugin is-active vazir-font-wp >/dev/null 2>&1; then

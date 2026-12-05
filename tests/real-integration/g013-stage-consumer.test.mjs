@@ -25,10 +25,10 @@ test('restore stage consumer admits only exact bounded stage bytes and retains q
       assert.equal(r.stdout,expected);
       assert.equal(fs.readFileSync(summary,'utf8'),sink===summary?expected:'');
     }
-    for(const stage of ['BASELINE_fa_IR','COMPLETE','PRECHECK_DB_COMPARE','BASELINE_fa_IR_DB_CAPTURE','BASELINE_en_US_UPLOADS_COMPARE','WITH_VAZIR_fa_IR_OPTIONS_READ','WITH_VAZIR_en_US_OPTIONS_COMPARE','WITH_VAZIR_en_US_ACTIVATE','CLEANUP_FAILED']){
+    for(const stage of ['BASELINE_fa_IR','COMPLETE','PRECHECK_DB_COMPARE','BASELINE_fa_IR_DB_CAPTURE','BASELINE_en_US_UPLOADS_COMPARE','WITH_VAZIR_fa_IR_OPTIONS_READ','WITH_VAZIR_en_US_OPTIONS_COMPARE','BASELINE_fa_IR_OPTIONS_SETTINGS_DB','BASELINE_en_US_OPTIONS_MODULES_API','WITH_VAZIR_fa_IR_OPTIONS_PLUGINS_DB','WITH_VAZIR_en_US_OPTIONS_G014','BASELINE_fa_IR_OPTIONS_MODULE_STATES','BASELINE_fa_IR_OPTIONS_LOCALE','BASELINE_fa_IR_OPTIONS_ACTIVE','BASELINE_fa_IR_OPTIONS_WRITE','WITH_VAZIR_en_US_ACTIVATE','CLEANUP_FAILED']){
       run(stage+'\n','G013 stage='+stage+'\n');
     }
-    for(const bytes of [null,'','COMPLETE','COMPLETE\n\n','COMPLETE\r\n','COMPLETE\nSYNTHETIC_PRIVATE_CANARY\n','COMPLETE\0\n','BASELINE_fa_IR_UNKNOWN\n','PRECHECK_OPTIONS_READ\n','BASELINE_fa_IR_ACTIVATE\n',' '+ 'COMPLETE\n','X'.repeat(100)+'\n'])run(bytes,'');
+    for(const bytes of [null,'','COMPLETE','COMPLETE\n\n','COMPLETE\r\n','COMPLETE\nSYNTHETIC_PRIVATE_CANARY\n','COMPLETE\0\n','BASELINE_fa_IR_UNKNOWN\n','PRECHECK_OPTIONS_READ\n','BASELINE_fa_IR_OPTIONS_SETTINGS_SECRET\n','BASELINE_fa_IR_OPTIONS_PLUGINS_DB_CANARY\n','PRECHECK_OPTIONS_MODULES_DB\n','BASELINE_fa_IR_ACTIVATE\n',' '+ 'COMPLETE\n','X'.repeat(100)+'\n'])run(bytes,'');
     run('PRECHECK_DB_COMPARE\n','G013 stage=PRECHECK_DB_COMPARE\n',0);
     run('COMPLETE\n','G013 stage=COMPLETE\n',7,root);
     fs.writeFileSync(path.join(root,'target'),'COMPLETE\n');fs.rmSync(marker,{force:true});

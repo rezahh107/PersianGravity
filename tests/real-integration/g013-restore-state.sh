@@ -65,6 +65,7 @@ g013_effective_options() {
   local current
   current=$(mktemp "$WU008_PACKAGE_DIR/g013-effective-check.XXXXXXXX") || return 1
   if ! G013_EFFECTIVE_FILE="$current" G013_EFFECTIVE_PROFILE="$profile" G013_EFFECTIVE_LOCALE="$locale" \
+    G013_EFFECTIVE_STAGE_FILE="$WU008_PACKAGE_DIR/g013-stage" \
     wp eval-file tests/real-integration/g013-effective-options.php || ! test -s "$current"; then
     echo 'G013 effective common options not established' >&2
     return 1
