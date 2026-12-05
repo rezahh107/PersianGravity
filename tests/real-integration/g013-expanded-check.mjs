@@ -70,29 +70,34 @@ function validateCase(c,key,{files=false,dir=null}={}){
   if(key.startsWith('with-vazir-')&&key.endsWith('fa_IR'))
     must(c.font.loadedFace&&c.font.hasVazir,
       'missing authentic WITH_VAZIR Persian font '+key+'/'+k);
-  must(Array.isArray(c.geometry)&&c.geometry.length===2&&
-    ['manage_tab','install_tab'].every(id=>c.geometry.filter(g=>g?.id===id).length===1),
-    'missing nested geometry '+key+'/'+k);
-  for(const g of c.geometry){
-    must(isObj(g)&&typeof g.id==='string'&&
-      ['manage_tab','install_tab']
-        .includes(g.id),'unexpected geometry id');
-    for(const num of ['left','right','width','height','viewport','scrollWidth','clientWidth',
-      'top','bottom','viewportHeight','scrollHeight','clientHeight'])
-      must(Number.isFinite(g[num]),'missing numeric geometry');
-    must(g.viewport===c.width&&g.width>0&&g.height>0,
-      'wrong real owning viewport geometry');
-    must(g.left>=-1&&g.right<=c.width+1,'inaccessible actual control');
-    // left, right and width are independently rounded by the real producer.
-    must(g.right>=g.left&&Math.abs((g.right-g.left)-g.width)<=1,
-      'inconsistent horizontal geometry '+key+'/'+k);
-    must(g.viewportHeight===(c.width===1280?900:844)&&g.top>=-1&&g.bottom<=g.viewportHeight+1,
-      'inaccessible vertical control '+key+'/'+k);
-    must(g.bottom>=g.top&&Math.abs((g.bottom-g.top)-g.height)<=1,
-      'inconsistent vertical geometry '+key+'/'+k);
-    must(g.scrollWidth>=0&&g.clientWidth>=0&&g.scrollHeight>=0&&g.clientHeight>=0,
-      'broken nested dimensions');
+  function validateGeometry(list,focused){
+    must(Array.isArray(list)&&list.length===2&&
+      ['manage_tab','install_tab'].every(id=>list.filter(g=>g?.id===id).length===1),
+      'missing nested geometry '+key+'/'+k);
+    for(const g of list){
+      must(isObj(g)&&typeof g.id==='string'&&
+        ['manage_tab','install_tab']
+          .includes(g.id),'unexpected geometry id');
+      for(const num of ['left','right','width','height','viewport','scrollWidth','clientWidth',
+        'top','bottom','viewportHeight','scrollHeight','clientHeight'])
+        must(Number.isFinite(g[num]),'missing numeric geometry');
+      must(g.viewport===c.width&&g.width>0&&g.height>0,
+        'wrong real owning viewport geometry');
+      must(g.left>=-1&&g.right<=c.width+1,'inaccessible actual control');
+      // left, right and width are independently rounded by the real producer.
+      must(g.right>=g.left&&Math.abs((g.right-g.left)-g.width)<=1,
+        'inconsistent horizontal geometry '+key+'/'+k);
+      must(g.viewportHeight===(c.width===1280?900:844)&&
+        (!focused||(g.top>=-1&&g.bottom<=g.viewportHeight+1)),
+        'inaccessible vertical control '+key+'/'+k);
+      must(g.bottom>=g.top&&Math.abs((g.bottom-g.top)-g.height)<=1,
+        'inconsistent vertical geometry '+key+'/'+k);
+      must(g.scrollWidth>=0&&g.clientWidth>=0&&g.scrollHeight>=0&&g.clientHeight>=0,
+        'broken nested dimensions');
+    }
   }
+  validateGeometry(c.initialGeometry,false);
+  validateGeometry(c.geometry,true);
   const file=key+'-'+c.name+'-'+c.width+'.jpg';
   must(c.screenshot===file,'untrusted image path '+k);
   if(files){
@@ -158,21 +163,23 @@ export function validateAll(dir,head,{files=true,coreDir}={}){
         'WITH_VAZIR-only document overflow '+locale+'/'+caseKey(c));
       must(!(c.font.documentWidth>c.width&&other.font.documentWidth>c.font.documentWidth),
         'worsened preexisting document overflow '+locale+'/'+caseKey(c));
-      const o=new Map(other.geometry.map(x=>[x.id,x]));
-      for(const old of c.geometry){
-        const now=o.get(old.id);
-        must(now,'missing paired nested control');
-        const previouslyReachable=old.left>=-1&&old.right<=c.width+1;
-        const nowClipped=now.left < -1||now.right > c.width+1 ||
-          now.scrollWidth>now.clientWidth&&old.scrollWidth<=old.clientWidth;
-        must(!(previouslyReachable&&nowClipped),
-          'Vazir-only nested control clipping '+locale+'/'+caseKey(c));
-        const before=Math.max(0,old.scrollWidth-old.clientWidth);
-        const after=Math.max(0,now.scrollWidth-now.clientWidth);
-        must(after<=before,'worsened nested control clipping '+locale+'/'+caseKey(c));
-        const beforeVertical=Math.max(0,old.scrollHeight-old.clientHeight);
-        const afterVertical=Math.max(0,now.scrollHeight-now.clientHeight);
-        must(afterVertical<=beforeVertical,'worsened vertical nested control clipping '+locale+'/'+caseKey(c));
+      for(const lane of ['initialGeometry','geometry']){
+        const o=new Map(other[lane].map(x=>[x.id,x]));
+        for(const old of c[lane]){
+          const now=o.get(old.id);
+          must(now,'missing paired nested control');
+          const previouslyReachable=old.left>=-1&&old.right<=c.width+1;
+          const nowClipped=now.left < -1||now.right > c.width+1 ||
+            now.scrollWidth>now.clientWidth&&old.scrollWidth<=old.clientWidth;
+          must(!(previouslyReachable&&nowClipped),
+            'Vazir-only nested control clipping '+locale+'/'+caseKey(c));
+          const before=Math.max(0,old.scrollWidth-old.clientWidth);
+          const after=Math.max(0,now.scrollWidth-now.clientWidth);
+          must(after<=before,'worsened nested control clipping '+locale+'/'+caseKey(c));
+          const beforeVertical=Math.max(0,old.scrollHeight-old.clientHeight);
+          const afterVertical=Math.max(0,now.scrollHeight-now.clientHeight);
+          must(afterVertical<=beforeVertical,'worsened vertical nested control clipping '+locale+'/'+caseKey(c));
+        }
       }
     }
   }

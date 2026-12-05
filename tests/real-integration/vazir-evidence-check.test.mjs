@@ -324,13 +324,14 @@ expectReject('different restored WordPress DB snapshot is rejected',f=>{
 });
 test('browser events belong to originating page and viewport',()=>{
   const page=new EventEmitter();
-  const first=observePageEvents(page);
-  page.emit('response',{url:()=>'/wp-content/plugins/vazir-font-wp/assets/fonts/vazirmatn-400.woff2',
+  const origin='http://127.0.0.1:8080';
+  const first=observePageEvents(page,origin);
+  page.emit('response',{url:()=>origin+'/wp-content/plugins/vazir-font-wp/assets/fonts/vazirmatn-400.woff2',
     status:()=>200});
   page.emit('pageerror',Error('first-page-error'));
   assert.equal(first.snapshot().font_network.length,1);
   first.stop();
-  const second=observePageEvents(page);
+  const second=observePageEvents(page,origin);
   page.emit('pageerror',Error('second-page-error'));
   assert.deepEqual(second.snapshot().font_network,[]);
   assert.deepEqual(second.snapshot().page_errors,['Error: second-page-error']);
@@ -342,6 +343,26 @@ test('browser events belong to originating page and viewport',()=>{
   assert.equal(page.listenerCount('console'),0);
 });
 
+
+test('Vazir font evidence admits only the pinned filename and owning site/plugin source',()=>{
+  const origin='http://127.0.0.1:8080',path='/wp-content/plugins/vazir-font-wp/assets/fonts/vazirmatn-400.woff2';
+  function observed(url,status=200,failed=false){
+    const page=new EventEmitter(),e=observePageEvents(page,origin);
+    page.emit(failed?'requestfailed':'response',{url:()=>url,status:()=>status});
+    const result=e.snapshot();e.stop();return result;
+  }
+  assert.deepEqual(observed(origin+path+'?ver=1').font_network,[{status:200,url:'vazirmatn-400.woff2'}]);
+  for(const url of [
+    'https://foreign.invalid'+path,'http://127.0.0.1:8081'+path,
+    origin+'/unrelated/vazirmatn-400.woff2',origin+path.replace('400','600'),path,
+    'https://foreign.invalid'+path+'?token=SYNTHETIC_CANARY',origin+path.replace('vazirmatn-400','other')
+  ]){
+    const o=observed(url);assert.deepEqual(o.font_network,[]);
+    assert.ok(o.console_errors.length>0);assert.ok(!JSON.stringify(o).includes('SYNTHETIC_CANARY'));
+  }
+  assert.deepEqual(observed(origin+path,0,true).font_network,[{status:'FAILED',url:'vazirmatn-400.woff2'}]);
+  assert.deepEqual(observed(origin+'/unrelated/font.woff2'),{font_network:[],page_errors:[],console_errors:[]});
+});
 
 // Durable CI tests of the FULL independently inlined Publisher gate, not a
 // separate approximation of its validation logic. The original positive fixture

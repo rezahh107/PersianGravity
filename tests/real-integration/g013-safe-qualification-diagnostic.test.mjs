@@ -286,6 +286,7 @@ test('actual Expanded safe CLI output is admitted by the WU008 publication consu
           height:38,viewport:width,scrollWidth:width-10,clientWidth:width-10,
           top:50,bottom:88,viewportHeight:width===1280?900:844,scrollHeight:38,clientHeight:38})),
         screenshot:key+'-perks-admin-'+width+'.jpg'}));
+      for(const c of cases)c.initialGeometry=structuredClone(c.geometry);
       if(key==='baseline-fa_IR'){cases[0].status='NOT_PROVEN';cases[1].status='FAIL';cases[0].privateError='SYNTHETIC_PRIVATE_CANARY';}
       if(key==='with-vazir-fa_IR')cases[1].status='FAIL';
       fs.writeFileSync(path.join(dir,key+'.json'),JSON.stringify({schema:'g013-extended-browser-v3',head,profile,locale,

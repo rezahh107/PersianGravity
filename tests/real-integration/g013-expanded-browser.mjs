@@ -218,6 +218,7 @@ async function perks(page,entry){
   guard(await manage.evaluate(el=>el.classList.contains('nav-tab-active')),'Perks manage tab did not restore');
   const mg=await measure(page,'h2.nav-tab-wrapper a[href="#manage"]');
   guard(isPerksOnscreen(mg),'Real restored Perks Manage tab is vertically clipped');
+  entry.initialGeometry=[{id:'manage_tab',...initialManage},{id:'install_tab',...initialInstall}];
   entry.geometry.push({id:'manage_tab',...mg},{id:'install_tab',...ig});
   entry.observed.push('REAL_PERKS_STANDALONE_SETTINGS','KEYBOARD_TAB_TOGGLE','MANAGE_RESTORED','FORMER_PANEL_HIDDEN');
 }

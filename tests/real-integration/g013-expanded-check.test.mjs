@@ -20,6 +20,7 @@ function valid(){
         viewportHeight:width===1280?900:844,scrollHeight:38,clientHeight:38})),
       screenshot:key+'-'+name+'-'+width+'.jpg'});
   }
+  for(const c of cases)c.initialGeometry=structuredClone(c.geometry);
   return {schema:'g013-extended-browser-v3',head,profile:'BASELINE',locale:'fa_IR',
     environment:{wordpress:'6.8.3',php:'8.2.36',chromium:'140.0.7339.16',playwright:'1.55.0',snapshot,
       gravity:{persiangravity:'4.10.0',gravityforms:'3.1.1.1',gravityflow:'3.1.0',gravityview:'3.3.4',
@@ -353,4 +354,20 @@ test('vertical recovery safe summary cannot promote an offscreen scene',()=>{
     fs.writeFileSync(path.join(dir,key+'.json'),JSON.stringify(d));
     assert.match(safeSummary(dir,head),/^baseline-fa_IR=NOT_PROVEN,cases=NP,/);
   }finally{fs.rmSync(dir,{recursive:true,force:true});}
+});
+
+test('initial horizontal evidence cannot disappear when focus repairs clipping',()=>withPairFixture(({dir,change,check})=>{
+  assert.deepEqual(check(),{profiles:4,scenarios:8});
+  change(dir,'with-vazir-fa_IR',d=>{d.cases[0].initialGeometry[0].scrollWidth+=5;});
+  assert.throws(check,/nested control clipping/);
+}));
+test('initial controls may be naturally offscreen vertically before focus, but cannot be missing',()=>{
+  const d=valid(),g=d.cases[0].initialGeometry[0];g.top=1500;g.bottom=1538;
+  assert.doesNotThrow(()=>validateReport(d,key,head));
+  delete d.cases[0].initialGeometry;
+  assert.throws(()=>validateReport(d,key,head),/missing nested geometry/);
+});
+test('initial horizontal rect consistency still independently checked',()=>{
+  const d=valid();d.cases[0].initialGeometry[0].width=2;
+  assert.throws(()=>validateReport(d,key,head),/inconsistent horizontal geometry/);
 });

@@ -1,4 +1,4 @@
-import { observePageEvents } from './vazir-page-events.mjs';
+import { observePageEvents,finishPageObservation } from './vazir-page-events.mjs';
 import {classifyRequiredFixturePost,matchesGravityViewRows,readOwnedInboxGrid} from './g013-interaction-oracles.mjs';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -56,16 +56,18 @@ try {
   for (const width of [1280,390]) {
     corePhase='CORE_LOGIN';
     const context = await browser.newContext({viewport:{width,height:width===1280?900:844},deviceScaleFactor:1});
-    const page = await context.newPage();
-    const response = await page.goto(manifest.login_url,{waitUntil:'domcontentloaded'});
+    const loginPage = await context.newPage();
+    const response = await loginPage.goto(manifest.login_url,{waitUntil:'domcontentloaded'});
     if (!response?.ok()) throw Error('Real WordPress login page inaccessible');
-    await page.locator('#user_login').fill('runtime_admin');
-    await page.locator('#user_pass').fill(process.env.WU008_ADMIN_PASSWORD);
-    await Promise.all([page.waitForURL(u=>!u.pathname.includes('wp-login.php')),
-      page.locator('#wp-submit').click()]);
+    await loginPage.locator('#user_login').fill('runtime_admin');
+    await loginPage.locator('#user_pass').fill(process.env.WU008_ADMIN_PASSWORD);
+    await Promise.all([loginPage.waitForURL(u=>!u.pathname.includes('wp-login.php')),
+      loginPage.locator('#wp-submit').click()]);
+    await loginPage.close();
     for (const spec of pages) {
       corePhase='CORE_NAVIGATION';
-      const events=observePageEvents(page);
+      const page=await context.newPage();
+      const events=observePageEvents(page,origin);
       const call = await page.goto(spec.url,{waitUntil:'domcontentloaded'});
       if (!call?.ok()) throw Error('Authenticated page unavailable: ' + spec.name + ' ' + call?.status());
       await page.locator(spec.selector).first().waitFor({state:'attached',timeout:12000});
@@ -286,12 +288,7 @@ try {
         data.rtl_diagnostic.grid_nodes=atCapture.grid_nodes;
         corePhase='CORE_CAPTURE';
       }
-      const observed = {name:spec.name,width, ...data,interaction,
-        ...events.snapshot()};
-      if(observed.font_network.some(x=>x.status!==200))
-        throw Error('WOFF2 response not HTTP 200 '+spec.name+' '+width);
-      if(observed.page_errors.length||observed.console_errors.length)
-        throw Error('Real browser JS/console error '+spec.name+' '+width);
+      const observed = {name:spec.name,width, ...data,interaction};
       // Do not infer UI behavior from the HTML root: genuine Gravity Forms
       // admin CSS may set html computed LTR despite a visible RTL Inbox.
       // A wrong native AG Grid mode is an explicit failure, not a successful RTL.
@@ -311,8 +308,12 @@ try {
         await page.screenshot({path:path.join(root,image),type:'jpeg',quality:76,fullPage:true});
         observed.image=image;
       }
+      Object.assign(observed,await finishPageObservation(page,events));
+      if(observed.font_network.some(x=>x.status!==200))
+        throw Error('WOFF2 response not HTTP 200 '+spec.name+' '+width);
+      if(observed.page_errors.length||observed.console_errors.length)
+        throw Error('Real browser JS/console error '+spec.name+' '+width);
       result.pages.push(observed);
-      events.stop();
     }
     corePhase='CORE_FINALIZE';
     await context.close();

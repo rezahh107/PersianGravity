@@ -441,6 +441,7 @@ jobs:
         run: |
           set -euo pipefail
           node --test tests/real-integration/g013-inbox-grid.test.mjs
+          node --test tests/real-integration/g013-page-events-browser.test.mjs
 
       - name: Start disposable WordPress HTTP server
         shell: bash
