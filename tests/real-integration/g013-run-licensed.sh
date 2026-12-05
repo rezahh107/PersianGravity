@@ -150,6 +150,7 @@ for locale in fa_IR en_US; do
   g013_effective_options BASELINE "$locale" compare
   phase "BASELINE_${locale}_EXPANDED"
   capture_expanded BASELINE "$locale"
+  g013_effective_options BASELINE "$locale" compare
 done
 phase RELEASE_DOWNLOAD
 release=https://github.com/rezahh107/Vazir/releases/download/v1.5.0
@@ -197,6 +198,7 @@ for locale in fa_IR en_US; do
   g013_effective_options WITH_VAZIR "$locale" compare
   phase "WITH_VAZIR_${locale}_EXPANDED"
   capture_expanded WITH_VAZIR "$locale"
+  g013_effective_options WITH_VAZIR "$locale" compare
 done
 phase PAIR_COMPARISON
 node tests/real-integration/vazir-evidence-check.mjs "$evidence_dir" compare

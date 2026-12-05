@@ -100,6 +100,13 @@ function withEffectiveFixture(fn){
     function get_user_by($k,$v){return (object)array('ID'=>1);}
     function get_locale(){return getenv('CONTROL')==='wrong-locale'?'fr_FR':getenv('G013_EFFECTIVE_LOCALE');}
     function get_user_locale($u){return getenv('CONTROL')==='wrong-user-locale'?'fr_FR':getenv('G013_EFFECTIVE_LOCALE');}
+    // Host API stub returns real DateTimeZone instances (not a product claim).
+    function wp_timezone(){
+      $mode=getenv('CONTROL');
+      if($mode==='timezone-unavailable')return null;
+      if($mode==='timezone-invalid')return new DateTimeZone('G013/Invalid');
+      return new DateTimeZone($mode==='timezone-utc'?'UTC':($mode==='timezone-offset'?'+03:30':'Asia/Tehran'));
+    }
     function get_option($k,$default=false){global $effective;return array_key_exists($k,$effective)?$effective[$k]:$default;}
     function maybe_unserialize($v){return unserialize($v);}
     class FixtureDb {
@@ -124,7 +131,23 @@ g013_effective_options "$6" "$7" "$8"`;
       const r=spawnSync('php',['-r','echo json_encode(unserialize(file_get_contents($argv[1])));',reference(locale)],{encoding:'utf8'});
       assert.equal(r.status,0,r.stderr);return JSON.parse(r.stdout);
     };
-    fn({run,stage,reference,readReference});
+    // Execute the actual profile tail and producer failure handler from the
+    // runner. Only the browser action and the WP/DB boundary are synthetic.
+    const runExpanded=(profile,locale,mode,rc)=>{
+      const runner=fs.readFileSync(new URL('./g013-run-licensed.sh',import.meta.url),'utf8');
+      const capture=runner.match(/^capture_expanded\(\) \{\n[\s\S]*?^\}/m)?.[0];
+      const marker='  phase "'+profile+'_${locale}_EXPANDED"\n';
+      const start=runner.indexOf(marker),end=runner.indexOf('\ndone',start);
+      assert.ok(capture&&start>=0&&end>start,'actual profile boundary');
+      const entry=script.slice(0,script.lastIndexOf('g013_effective_options "$6"'));
+      const code=entry+`locale="$7"; expanded_failed=0
+phase(){ :; }
+EXPANDED_CONTROL="${'${11}'}"; EXPANDED_RC="${'${12}'}"
+node(){ export CONTROL="$EXPANDED_CONTROL"; return "$EXPANDED_RC"; }
+`+capture+'\n'+runner.slice(start,end)+'\nprintf "expanded_failed=%s\\n" "$expanded_failed"';
+      return spawnSync('bash',['-c',code,'fixture',helper,root,shim,witness,'normal',profile,locale,'compare',rtlSource,modulesSource,mode,String(rc)],{encoding:'utf8'});
+    };
+    fn({run,stage,reference,readReference,runExpanded});
   }finally{fs.rmSync(root,{recursive:true,force:true});}
 }
 test('effective options witness compares actual PGR APIs and raw DB values; only Vazir may differ',()=>withEffectiveFixture(({run,stage,readReference})=>{
@@ -167,4 +190,38 @@ for(const [mode,reason] of [
   const r=run(mode,profile);
   assert.notEqual(r.status,0,mode);assert.equal(fs.existsSync(reference('fa_IR')),false,mode);
   assert.equal(stage(),profile+'_fa_IR_OPTIONS_'+reason,mode);
+}));
+
+test('effective timezone drift rejects UTC and same-current-offset but different rule identity',()=>withEffectiveFixture(({run,stage,readReference})=>{
+  assert.equal(run('normal').status,0);
+  assert.equal(readReference('fa_IR').timezone,'Asia/Tehran');
+  for(const mode of ['timezone-utc','timezone-offset']){
+    const result=run(mode,'WITH_VAZIR','fa_IR','compare');
+    assert.notEqual(result.status,0,mode);
+    assert.equal(stage(),'WITH_VAZIR_fa_IR_OPTIONS_COMPARE',mode);
+  }
+  assert.equal(run('normal','WITH_VAZIR','fa_IR','compare').status,0);
+  assert.equal(run('timezone-offset','BASELINE','en_US','establish').status,0);
+  assert.equal(readReference('en_US').timezone,'+03:30');
+  assert.equal(run('timezone-offset','WITH_VAZIR','en_US','compare').status,0);
+}));
+for(const mode of ['timezone-unavailable','timezone-invalid'])test('effective timezone rejects '+mode,()=>withEffectiveFixture(({run,stage,reference})=>{
+  assert.notEqual(run(mode).status,0);
+  assert.equal(stage(),'BASELINE_fa_IR_OPTIONS_TIMEZONE');
+  assert.equal(fs.existsSync(reference('fa_IR')),false);
+}));
+
+for(const profile of ['BASELINE','WITH_VAZIR'])for(const locale of ['fa_IR','en_US'])test('post Expanded '+profile+' '+locale+' observes drift before restoration even on producer failure',()=>withEffectiveFixture(({run,stage,runExpanded})=>{
+  assert.equal(run('normal','BASELINE',locale,'establish').status,0);
+  for(const producerRc of [0,7]){
+    const healthy=runExpanded(profile,locale,'normal',producerRc);
+    assert.equal(healthy.status,0,healthy.stderr);
+    assert.match(healthy.stdout,new RegExp('expanded_failed='+(producerRc?1:0)));
+    for(const mode of ['changed-modules','timezone-utc']){
+      const bad=runExpanded(profile,locale,mode,producerRc);
+      assert.notEqual(bad.status,0,mode);
+      assert.equal(stage(),profile+'_'+locale+'_OPTIONS_COMPARE');
+      assert.doesNotMatch(bad.stdout,/expanded_failed=/);
+    }
+  }
 }));

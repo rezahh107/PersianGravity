@@ -88,6 +88,15 @@ if ( ( 'WITH_VAZIR' === $profile ) !== in_array( $plugin, $plugins, true ) ||
 // Preserve ordering of all other active plugins, excluding only the intended
 // independent font treatment.
 $common['active_plugins'] = array_values( array_filter( $plugins, static function ( $name ) use ( $plugin ) { return $name !== $plugin; } ) );
+// Use the same effective timezone API as the production Jalali facade.
+// A named timezone and a fixed offset need not have the same transition rules.
+// Keep this stable identity private; do not compare a time-varying UTC offset.
+$phase( 'TIMEZONE' );
+$timezone = wp_timezone();
+if ( ! $timezone instanceof DateTimeZone ) {
+	throw new RuntimeException( 'G013 effective timezone unavailable' );
+}
+$common['timezone'] = $timezone->getName();
 // Retain raw PHP types and exact settings, not a stringified loose comparison.
 $phase( 'WRITE' );
 $bytes = serialize( $common );
