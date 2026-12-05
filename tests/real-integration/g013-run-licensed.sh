@@ -183,9 +183,12 @@ for locale in fa_IR en_US; do
     foreach(array("300","400","500","700","900") as $w)
       if(!in_array($w,$o["font_weights"],true))
         throw new RuntimeException("G013 missing enabled WOFF2 weight: ".$w);
-    file_put_contents(getenv("G013_SETTINGS_FILE"),wp_json_encode(array(
+    $bytes=wp_json_encode(array(
       "version"=>VAZIR_FONT_VERSION,"active"=>true,"options"=>$o
-    ),JSON_PRETTY_PRINT));
+    ),JSON_PRETTY_PRINT);
+    if (!is_string($bytes) || $bytes==="" ||
+      file_put_contents(getenv("G013_SETTINGS_FILE"),$bytes)!==strlen($bytes))
+      throw new RuntimeException("G013 treatment reference write failed");
   '
   if [ "$locale" = fa_IR ]; then
     cp "$settings_file" "$evidence_dir/vazir-settings.json"

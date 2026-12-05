@@ -97,6 +97,55 @@ if ( ! $timezone instanceof DateTimeZone ) {
 	throw new RuntimeException( 'G013 effective timezone unavailable' );
 }
 $common['timezone'] = $timezone->getName();
+// WordPress deliberately overrides gmt_offset for a named timezone. Check
+// the stored inputs independently, not equality to that filtered offset.
+$read_scalar = static function ( $key ) use ( $wpdb ) {
+	$row = $wpdb->get_row( $wpdb->prepare( "SELECT option_value FROM {$wpdb->options} WHERE option_name = %s", $key ), ARRAY_A );
+	if ( '' !== $wpdb->last_error || ( null !== $row && ( ! is_array( $row ) || ! isset( $row['option_value'] ) || ! is_string( $row['option_value'] ) ) ) ) {
+		throw new RuntimeException( 'G013 stored timezone input unavailable' );
+	}
+	return array( 'present' => null !== $row, 'stored' => $row['option_value'] ?? null );
+};
+$named = $read_scalar( 'timezone_string' );
+$offset = $read_scalar( 'gmt_offset' );
+$expected_name = $named['present'] ? $named['stored'] : false;
+if ( get_option( 'timezone_string' ) !== $expected_name ) {
+	throw new RuntimeException( 'G013 timezone name differs from stored state' );
+}
+if ( $expected_name ) {
+	$expected_timezone = new DateTimeZone( $expected_name );
+} else {
+	$raw_offset = $offset['present'] ? $offset['stored'] : '0';
+	$effective_offset = get_option( 'gmt_offset' );
+	if ( ! is_numeric( $raw_offset ) || ! is_finite( (float) $raw_offset ) ||
+		( $effective_offset !== false && ! is_numeric( $effective_offset ) ) ||
+		(float) $effective_offset !== (float) $raw_offset ||
+		( $offset['present'] && $effective_offset === false ) ) {
+		throw new RuntimeException( 'G013 fixed timezone offset differs from stored state' );
+	}
+	// Use the pinned host's signed hours/minutes semantics, with independent
+	// stored input. No current DST offset is used for a named timezone.
+	$hours = (int) (float) $raw_offset;
+	$minutes = abs( ( (float) $raw_offset - $hours ) * 60 );
+	$expected_timezone = new DateTimeZone( sprintf( '%s%02d:%02d', (float) $raw_offset < 0 ? '-' : '+', abs( $hours ), $minutes ) );
+}
+if ( $common['timezone'] !== $expected_timezone->getName() ) {
+	throw new RuntimeException( 'G013 effective timezone differs from stored inputs' );
+}
+$common['timezone_inputs'] = array( 'name' => $named, 'offset' => $offset );
+// The font treatment is intentionally excluded from common equality, but
+// must stay equal to its own initially verified settings during each profile.
+if ( 'WITH_VAZIR' === $profile ) {
+	$font = $read_option( 'vazir_font_options', null, true, 'VAZIR' )['effective'];
+	$phase( 'VAZIR_REFERENCE' );
+	$reference = file_get_contents( dirname( $stage ) . '/g013-current-settings.json' );
+	$expected = is_string( $reference ) ? json_decode( $reference, true ) : null;
+	if ( ! defined( 'VAZIR_FONT_VERSION' ) || VAZIR_FONT_VERSION !== '1.5.0' ||
+		! is_array( $expected ) || ( $expected['version'] ?? null ) !== VAZIR_FONT_VERSION ||
+		( $expected['active'] ?? null ) !== true || ( $expected['options'] ?? null ) !== $font ) {
+		throw new RuntimeException( 'G013 Vazir treatment settings drift or missing reference' );
+	}
+}
 // Retain raw PHP types and exact settings, not a stringified loose comparison.
 $phase( 'WRITE' );
 $bytes = serialize( $common );

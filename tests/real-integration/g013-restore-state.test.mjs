@@ -69,6 +69,8 @@ function withEffectiveFixture(fn){
     // Only the WordPress/DB boundary is synthetic. The two PGR APIs and the
     // witness itself are actual repository code. No runtime/cache proof implied.
     const shim=path.join(root,'shim.php');
+    const font={enable_frontend:true,enable_admin:true,enable_gravity_forms:true,font_weights:['300','400','500','700','900']};
+    fs.writeFileSync(path.join(root,'g013-current-settings.json'),JSON.stringify({version:'1.5.0',active:true,options:font}));
     fs.writeFileSync(shim,`<?php
     define('ABSPATH',__DIR__); define('ARRAY_A','ARRAY_A');
     $settings=array('gravity_flow_inbox_rtl'=>0,'stable'=>true);
@@ -91,7 +93,21 @@ function withEffectiveFixture(fn){
     if(in_array($mode,array('missing-settings','stale-absent-settings','db-error-settings'),true))unset($raw['pgr_settings']);
     if(in_array($mode,array('missing-modules','stale-absent-modules','db-error-modules'),true))unset($raw['pgr_modules']);
     if($mode==='missing-plugins')unset($raw['active_plugins']);
+    $raw['timezone_string']=in_array($mode,array('timezone-offset','offset-stale','offset-negative'),true)?'':($mode==='timezone-utc'?'UTC':'Asia/Tehran');
+    $raw['gmt_offset']=in_array($mode,array('timezone-offset','offset-stale','offset-negative'),true)?($mode==='offset-negative'?'-3.5':'3.5'):'0';
+    if($mode==='named-offset-drift')$raw['gmt_offset']='1';
+    if($mode==='named-missing')unset($raw['timezone_string']);
+    if($mode==='offset-missing')unset($raw['gmt_offset']);
+    if(getenv('G013_EFFECTIVE_PROFILE')==='WITH_VAZIR'){
+      define('VAZIR_FONT_VERSION','1.5.0');
+      $raw['vazir_font_options']=array('enable_frontend'=>true,'enable_admin'=>true,'enable_gravity_forms'=>true,'font_weights'=>array('300','400','500','700','900'));
+      if($mode==='font-drift')$raw['vazir_font_options']['enable_admin']=false;
+      if($mode==='font-missing')unset($raw['vazir_font_options']);
+    }
     $effective=$raw;
+    if($mode==='name-stale')$raw['timezone_string']='UTC';
+    if($mode==='offset-stale')$raw['gmt_offset']='0';
+    if($mode==='font-stale')$raw['vazir_font_options']['enable_admin']=false;
     if($mode==='stale-cache')$effective['pgr_settings']['stable']=false;
     if($mode==='stale-absent-settings')$effective['pgr_settings']=array();
     if($mode==='stale-absent-modules')$effective['pgr_modules']=array();
@@ -105,18 +121,22 @@ function withEffectiveFixture(fn){
       $mode=getenv('CONTROL');
       if($mode==='timezone-unavailable')return null;
       if($mode==='timezone-invalid')return new DateTimeZone('G013/Invalid');
-      return new DateTimeZone($mode==='timezone-utc'?'UTC':($mode==='timezone-offset'?'+03:30':'Asia/Tehran'));
+      // Same signed offset rules as the pinned WordPress API; the DB boundary
+      // is synthetic. A named zone bypasses the stored gmt_offset.
+      $name=get_option('timezone_string');if($name)return new DateTimeZone($name);
+      $offset=(float)get_option('gmt_offset');$hours=(int)$offset;
+      return new DateTimeZone(sprintf('%s%02d:%02d',$offset<0?'-':'+',abs($hours),abs(($offset-$hours)*60)));
     }
-    function get_option($k,$default=false){global $effective;return array_key_exists($k,$effective)?$effective[$k]:$default;}
+    function get_option($k,$default=false){global $effective; if($k==='gmt_offset'&&!empty($effective['timezone_string']))return 3.5;return array_key_exists($k,$effective)?$effective[$k]:$default;}
     function maybe_unserialize($v){return unserialize($v);}
     class FixtureDb {
       public $options='wp_options';public $last_error='';
       function prepare($s,$k){return $k;}
       function get_row($k,$t){
         global $raw,$mode;
-        $errors=array('db-error-settings'=>'pgr_settings','db-error-modules'=>'pgr_modules','db-error-plugins'=>'active_plugins');
+        $errors=array('db-error-settings'=>'pgr_settings','db-error-modules'=>'pgr_modules','db-error-plugins'=>'active_plugins','db-error-timezone'=>'timezone_string','db-error-offset'=>'gmt_offset');
         $this->last_error=isset($errors[$mode])&&$errors[$mode]===$k?'SYNTHETIC_DB_ERROR':'';
-        return $this->last_error!==''||!array_key_exists($k,$raw)?null:array('option_value'=>serialize($raw[$k]));
+        return $this->last_error!==''||!array_key_exists($k,$raw)?null:array('option_value'=>is_array($raw[$k])?serialize($raw[$k]):$raw[$k]);
       }
     }
     $wpdb=new FixtureDb();require $argv[2];require $argv[3];require $argv[1];`);
@@ -225,3 +245,47 @@ for(const profile of ['BASELINE','WITH_VAZIR'])for(const locale of ['fa_IR','en_
     }
   }
 }));
+
+test('named timezone does not confuse intentional filtered gmt_offset with DB drift',()=>withEffectiveFixture(({run,stage,readReference})=>{
+  assert.equal(run('normal').status,0);
+  assert.deepEqual(readReference('fa_IR').timezone_inputs,{name:{present:true,stored:'Asia/Tehran'},offset:{present:true,stored:'0'}});
+  assert.equal(run('normal','WITH_VAZIR','fa_IR','compare').status,0);
+  assert.notEqual(run('named-offset-drift','WITH_VAZIR','fa_IR','compare').status,0);
+  assert.equal(stage(),'WITH_VAZIR_fa_IR_OPTIONS_COMPARE');
+}));
+for(const mode of ['name-stale','offset-stale','db-error-timezone','db-error-offset'])test('timezone inputs reject '+mode+' even when the effective API hides drift',()=>withEffectiveFixture(({run,stage,reference})=>{
+  assert.notEqual(run(mode).status,0);assert.equal(stage(),'BASELINE_fa_IR_OPTIONS_TIMEZONE');assert.equal(fs.existsSync(reference('fa_IR')),false);
+}));
+for(const mode of ['offset-negative','named-missing','offset-missing'])test('timezone admits native '+mode,()=>withEffectiveFixture(({run})=>{
+  assert.equal(run(mode).status,0);assert.equal(run(mode,'WITH_VAZIR','fa_IR','compare').status,0);
+}));
+for(const [mode,reason] of [['font-drift','VAZIR_REFERENCE'],['font-stale','VAZIR_API'],['font-missing','VAZIR_DB']])test('treatment settings reject '+mode+' after Expanded, before restore',()=>withEffectiveFixture(({run,stage,runExpanded})=>{
+  assert.equal(run('normal').status,0);assert.equal(run('normal','WITH_VAZIR','fa_IR','compare').status,0);
+  for(const rc of [0,7]){const r=runExpanded('WITH_VAZIR','fa_IR',mode,rc);assert.notEqual(r.status,0);assert.equal(stage(),'WITH_VAZIR_fa_IR_OPTIONS_'+reason);}
+}));
+
+// Execute the actual runner's initial treatment reference producer with PHP.
+test('initial treatment reference writer rejects real write and encoding errors',()=>{
+  const root=fs.mkdtempSync(path.join(os.tmpdir(),'g013-vazir-reference-'));
+  try{
+    const runner=fs.readFileSync(new URL('./g013-run-licensed.sh',import.meta.url),'utf8');
+    const begin='  G013_SETTINGS_FILE="$settings_file" wp eval \'\n';
+    const start=runner.indexOf(begin),end=runner.indexOf("\n  '",start+begin.length);
+    assert.ok(start>=0&&end>start,'actual reference producer');
+    const script=path.join(root,'writer.php');
+    fs.writeFileSync(script,`<?php
+    define('VAZIR_FONT_VERSION','1.5.0');
+    function get_option($k){
+      if($k==='active_plugins')return array('vazir-font-wp/vazir-font-wp.php');
+      return array('enable_frontend'=>true,'enable_admin'=>true,'enable_gravity_forms'=>true,'font_weights'=>array('300','400','500','700','900'));
+    }
+    function wp_json_encode($v,$flags){return getenv('ENCODE_FAIL')==='1'?false:json_encode($v,$flags);}
+    `+runner.slice(start+begin.length,end));
+    const run=(target,fail)=>spawnSync('php',[script],{encoding:'utf8',env:{...process.env,G013_SETTINGS_FILE:target,ENCODE_FAIL:fail?'1':'0'}});
+    const target=path.join(root,'reference.json');
+    const good=run(target,false);assert.equal(good.status,0,good.stderr);
+    assert.equal(JSON.parse(fs.readFileSync(target,'utf8')).version,'1.5.0');
+    assert.notEqual(run(path.join(root,'absent','reference.json'),false).status,0);
+    assert.notEqual(run(target,true).status,0);
+  }finally{fs.rmSync(root,{recursive:true,force:true});}
+});
