@@ -283,7 +283,8 @@ test('actual Expanded safe CLI output is admitted by the WU008 publication consu
         observed:['REAL_PERKS_STANDALONE_SETTINGS','KEYBOARD_TAB_TOGGLE','MANAGE_RESTORED','FORMER_PANEL_HIDDEN'],
         font:{loadedFace:font,hasVazir:font,documentWidth:width},
         geometry:['manage_tab','install_tab'].map(id=>({id,left:5,right:width-5,width:width-10,
-          height:38,viewport:width,scrollWidth:width-10,clientWidth:width-10})),
+          height:38,viewport:width,scrollWidth:width-10,clientWidth:width-10,
+          top:50,bottom:88,viewportHeight:width===1280?900:844,scrollHeight:38,clientHeight:38})),
         screenshot:key+'-perks-admin-'+width+'.jpg'}));
       if(key==='baseline-fa_IR'){cases[0].status='NOT_PROVEN';cases[1].status='FAIL';cases[0].privateError='SYNTHETIC_PRIVATE_CANARY';}
       if(key==='with-vazir-fa_IR')cases[1].status='FAIL';

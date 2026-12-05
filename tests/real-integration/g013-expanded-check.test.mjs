@@ -16,7 +16,8 @@ function valid(){
     cases.push({name,width,status:'PASS',firstPageError:null,font:{loadedFace:false,hasVazir:false,documentWidth:width},
       observed:[...claims[name]],
       geometry:ids.map(id=>({id,left:5,right:width-5,width:width-10,height:38,viewport:width,
-        scrollWidth:width-10,clientWidth:width-10})),
+        scrollWidth:width-10,clientWidth:width-10,top:50,bottom:88,
+        viewportHeight:width===1280?900:844,scrollHeight:38,clientHeight:38})),
       screenshot:key+'-'+name+'-'+width+'.jpg'});
   }
   return {schema:'g013-extended-browser-v3',head,profile:'BASELINE',locale:'fa_IR',
@@ -316,3 +317,40 @@ test('recovery preserves FUP exclusion and ignores optional baseline metadata',(
   change(coreDir,key,d=>{d.environment.gravity.gpfileuploadpro='1.5.13';});
   assert.deepEqual(check(),{profiles:4,scenarios:8});
 }));
+
+// Vertical geometry controls use the real retained-case validator and summary.
+for(const [name,mutate] of [
+  ['missing top',g=>{delete g.top;}],
+  ['wrong viewport height',g=>{g.viewportHeight=844;}],
+  ['above viewport',g=>{g.top=-2;g.bottom=36;}],
+  ['below viewport',g=>{g.top=901;g.bottom=939;}],
+  ['reversed vertical edges',g=>{g.top=88;g.bottom=50;}],
+  ['contradictory height',g=>{g.height=2;}],
+  ['negative nested height',g=>{g.scrollHeight=-1;}],
+])test('vertical recovery rejects '+name,()=>{
+  const d=valid();mutate(d.cases[0].geometry[0]);
+  assert.throws(()=>validateReport(d,key,head),/G013_EXTENDED_EVIDENCE_REJECTED/);
+});
+test('vertical recovery admits independent rounding and real viewport edges',()=>{
+  const d=valid(),g=d.cases[0].geometry[0];g.top=-1;g.bottom=37;g.height=37;
+  assert.doesNotThrow(()=>validateReport(d,key,head));
+  g.top=863;g.bottom=901;g.height=39;
+  assert.doesNotThrow(()=>validateReport(d,key,head));
+});
+test('vertical recovery rejects new and worsened nested overflow while preserving equal preexisting overflow',()=>withPairFixture(({dir,change,check})=>{
+  assert.deepEqual(check(),{profiles:4,scenarios:8});
+  change(dir,'with-vazir-fa_IR',d=>{d.cases[0].geometry[0].scrollHeight=40;});
+  assert.throws(check,/worsened vertical nested control clipping/);
+  change(dir,'baseline-fa_IR',d=>{d.cases[0].geometry[0].scrollHeight=40;});
+  assert.deepEqual(check(),{profiles:4,scenarios:8});
+  change(dir,'with-vazir-fa_IR',d=>{d.cases[0].geometry[0].scrollHeight=41;});
+  assert.throws(check,/worsened vertical nested control clipping/);
+}));
+test('vertical recovery safe summary cannot promote an offscreen scene',()=>{
+  const dir=fs.mkdtempSync(path.join(os.tmpdir(),'g013-vertical-safe-'));
+  try{
+    const d=valid(),g=d.cases[0].geometry[0];g.top=901;g.bottom=939;
+    fs.writeFileSync(path.join(dir,key+'.json'),JSON.stringify(d));
+    assert.match(safeSummary(dir,head),/^baseline-fa_IR=NOT_PROVEN,cases=NP,/);
+  }finally{fs.rmSync(dir,{recursive:true,force:true});}
+});

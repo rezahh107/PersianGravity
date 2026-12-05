@@ -77,7 +77,8 @@ function validateCase(c,key,{files=false,dir=null}={}){
     must(isObj(g)&&typeof g.id==='string'&&
       ['manage_tab','install_tab']
         .includes(g.id),'unexpected geometry id');
-    for(const num of ['left','right','width','height','viewport','scrollWidth','clientWidth'])
+    for(const num of ['left','right','width','height','viewport','scrollWidth','clientWidth',
+      'top','bottom','viewportHeight','scrollHeight','clientHeight'])
       must(Number.isFinite(g[num]),'missing numeric geometry');
     must(g.viewport===c.width&&g.width>0&&g.height>0,
       'wrong real owning viewport geometry');
@@ -85,7 +86,12 @@ function validateCase(c,key,{files=false,dir=null}={}){
     // left, right and width are independently rounded by the real producer.
     must(g.right>=g.left&&Math.abs((g.right-g.left)-g.width)<=1,
       'inconsistent horizontal geometry '+key+'/'+k);
-    must(g.scrollWidth>=0&&g.clientWidth>=0,'broken nested dimensions');
+    must(g.viewportHeight===(c.width===1280?900:844)&&g.top>=-1&&g.bottom<=g.viewportHeight+1,
+      'inaccessible vertical control '+key+'/'+k);
+    must(g.bottom>=g.top&&Math.abs((g.bottom-g.top)-g.height)<=1,
+      'inconsistent vertical geometry '+key+'/'+k);
+    must(g.scrollWidth>=0&&g.clientWidth>=0&&g.scrollHeight>=0&&g.clientHeight>=0,
+      'broken nested dimensions');
   }
   const file=key+'-'+c.name+'-'+c.width+'.jpg';
   must(c.screenshot===file,'untrusted image path '+k);
@@ -164,6 +170,9 @@ export function validateAll(dir,head,{files=true,coreDir}={}){
         const before=Math.max(0,old.scrollWidth-old.clientWidth);
         const after=Math.max(0,now.scrollWidth-now.clientWidth);
         must(after<=before,'worsened nested control clipping '+locale+'/'+caseKey(c));
+        const beforeVertical=Math.max(0,old.scrollHeight-old.clientHeight);
+        const afterVertical=Math.max(0,now.scrollHeight-now.clientHeight);
+        must(afterVertical<=beforeVertical,'worsened vertical nested control clipping '+locale+'/'+caseKey(c));
       }
     }
   }

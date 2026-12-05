@@ -46,7 +46,9 @@ async function measure(page,selector){
     return {left:Math.round(r.left),right:Math.round(r.right),
       width:Math.round(r.width),height:Math.round(r.height),
       viewport:innerWidth,overflowX:s.overflowX,
-      scrollWidth:el.scrollWidth,clientWidth:el.clientWidth};
+      scrollWidth:el.scrollWidth,clientWidth:el.clientWidth,
+      top:Math.round(r.top),bottom:Math.round(r.bottom),viewportHeight:innerHeight,
+      scrollHeight:el.scrollHeight,clientHeight:el.clientHeight};
   });
 }
 async function verifyFont(page){
@@ -180,6 +182,11 @@ async function runCase(name,width,body){
 function isOnscreen(g){
   return g.width>0&&g.height>0&&g.left>=-1&&g.right<=g.viewport+1;
 }
+// Check the actual keyboard target after native focus (which can scroll it
+// into view), not an arbitrary pre-interaction document position.
+function isPerksOnscreen(g){
+  return isOnscreen(g)&&g.top>=-1&&g.bottom<=g.viewportHeight+1;
+}
 async function perks(page,entry){
   await goto(page,fixture.perks_admin_url);
   const manage=page.locator('h2.nav-tab-wrapper a[href="#manage"]').first();
@@ -192,11 +199,13 @@ async function perks(page,entry){
   guard(await managePanel.count()===1&&await installPanel.count()===1,'Perks panels lack unique ownership');
   guard(await managePanel.isVisible()&&!(await installPanel.isVisible())&&
     await manage.evaluate(el=>el.classList.contains('nav-tab-active')),'Perks initial Manage state not established');
-  const mg=await measure(page,'h2.nav-tab-wrapper a[href="#manage"]');
-  const ig=await measure(page,'h2.nav-tab-wrapper a[href="#install"]');
-  guard(isOnscreen(mg)&&isOnscreen(ig),'Real Perks admin nav is clipped');
+  const initialManage=await measure(page,'h2.nav-tab-wrapper a[href="#manage"]');
+  const initialInstall=await measure(page,'h2.nav-tab-wrapper a[href="#install"]');
+  guard(isOnscreen(initialManage)&&isOnscreen(initialInstall),'Real Perks admin nav is clipped');
   await install.focus();
   guard(await install.evaluate(el=>el===document.activeElement),'Perks tab not keyboard focusable');
+  const ig=await measure(page,'h2.nav-tab-wrapper a[href="#install"]');
+  guard(isPerksOnscreen(ig),'Real focused Perks Install tab is vertically clipped');
   await page.keyboard.press('Enter');
   await installPanel.waitFor({state:'visible',timeout:12000});
   await managePanel.waitFor({state:'hidden',timeout:12000});
@@ -207,6 +216,8 @@ async function perks(page,entry){
   await managePanel.waitFor({state:'visible',timeout:12000});
   await installPanel.waitFor({state:'hidden',timeout:12000});
   guard(await manage.evaluate(el=>el.classList.contains('nav-tab-active')),'Perks manage tab did not restore');
+  const mg=await measure(page,'h2.nav-tab-wrapper a[href="#manage"]');
+  guard(isPerksOnscreen(mg),'Real restored Perks Manage tab is vertically clipped');
   entry.geometry.push({id:'manage_tab',...mg},{id:'install_tab',...ig});
   entry.observed.push('REAL_PERKS_STANDALONE_SETTINGS','KEYBOARD_TAB_TOGGLE','MANAGE_RESTORED','FORMER_PANEL_HIDDEN');
 }
