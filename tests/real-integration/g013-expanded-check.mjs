@@ -30,20 +30,75 @@ const caseKey=c=>c.name+'/'+c.width;
 // A PASS is a positive observation of no page exception, not missing evidence.
 const cleanPass=c=>c?.status==='PASS'&&c.firstPageError===null&&
   !Object.hasOwn(c,'failureStage')&&!Object.hasOwn(c,'failure_class');
-export function validateReport(doc,key,head,{files=false,dir=null}={}){
-  must(isObj(doc)&&doc.schema==='g013-extended-browser-v3'&&doc.head===head&&
-    doc.profile===(key.startsWith('baseline-')?'BASELINE':'WITH_VAZIR')&&
-    doc.locale===(key.endsWith('fa_IR')?'fa_IR':'en_US'),'profile identity '+key);
-  must(isObj(doc.environment)&&doc.environment.wordpress==='6.8.3'&&
-    doc.environment.playwright==='1.55.0'&&
-    /^[a-f0-9]{64}$/.test(doc.environment.snapshot||''),'runtime snapshot identity');
-  must(isObj(doc.environment.gravity)&&
-    doc.environment.gravity.gravityforms==='3.1.1.1'&&
-    doc.environment.gravity.gravityflow==='3.1.0'&&
-    doc.environment.gravity.gravityview==='3.3.4'&&
-    doc.environment.gravity.gravityperks==='2.3.16'&&
-    doc.environment.gravity.gpadvancedselect==='1.1.21',
+const profileIdentity=(doc,key,head)=>isObj(doc)&&doc.schema==='g013-extended-browser-v3'&&
+  doc.head===head&&doc.profile===(key.startsWith('baseline-')?'BASELINE':'WITH_VAZIR')&&
+  doc.locale===(key.endsWith('fa_IR')?'fa_IR':'en_US');
+// WU008 pins PHP 8.2, Playwright 1.55.0 and its Chromium 140.0.7339.16.
+// Compare the actual PHP patch version across lanes, without freezing that patch.
+const runtimeKeys=['wordpress','php','chromium','playwright'];
+const gravityKeys=['persiangravity','gravityforms','gravityflow','gravityview','gravityperks','gpadvancedselect'];
+function validateEnvironment(doc){
+  const env=doc.environment;
+  must(isObj(env)&&env.wordpress==='6.8.3'&&
+    typeof env.php==='string'&&/^8\.2\.[0-9]+$/.test(env.php)&&
+    env.chromium==='140.0.7339.16'&&env.playwright==='1.55.0'&&
+    /^[a-f0-9]{64}$/.test(env.snapshot||''),'runtime snapshot identity');
+  must(isObj(env.gravity)&&typeof env.gravity.persiangravity==='string'&&
+    env.gravity.persiangravity.length>0&&
+    env.gravity.gravityforms==='3.1.1.1'&&
+    env.gravity.gravityflow==='3.1.0'&&
+    env.gravity.gravityview==='3.3.4'&&
+    env.gravity.gravityperks==='2.3.16'&&
+    env.gravity.gpadvancedselect==='1.1.21',
     'required exact licensed version identities');
+}
+const sameRuntime=(a,b)=>isObj(a)&&isObj(b)&&
+  runtimeKeys.every(k=>a[k]===b[k])&&isObj(a.gravity)&&isObj(b.gravity)&&
+  gravityKeys.every(k=>a.gravity[k]===b.gravity[k]);
+function validateCase(c,key,{files=false,dir=null}={}){
+  must(isObj(c)&&names.includes(c.name)&&widths.includes(c.width),'unknown scenario');
+  const k=caseKey(c);
+  must(c.status==='PASS','scenario did not genuinely pass '+key+'/'+k);
+  must(cleanPass(c),'PASS contradicts browser error or failure evidence '+key+'/'+k);
+  must(Array.isArray(c.observed)&&claims[c.name].every(x=>c.observed.includes(x)),
+    'missing authentic interaction proof '+key+'/'+k);
+  must(isObj(c.font)&&Number.isFinite(c.font.documentWidth)&&c.font.documentWidth>=1&&c.font.documentWidth<=200000&&
+    typeof c.font.loadedFace==='boolean'&&typeof c.font.hasVazir==='boolean',
+    'missing measured font '+key+'/'+k);
+  if(key.startsWith('baseline-'))must(!c.font.loadedFace&&!c.font.hasVazir,
+    'contaminated baseline font '+key+'/'+k);
+  if(key.startsWith('with-vazir-')&&key.endsWith('fa_IR'))
+    must(c.font.loadedFace&&c.font.hasVazir,
+      'missing authentic WITH_VAZIR Persian font '+key+'/'+k);
+  must(Array.isArray(c.geometry)&&c.geometry.length===2&&
+    ['manage_tab','install_tab'].every(id=>c.geometry.filter(g=>g?.id===id).length===1),
+    'missing nested geometry '+key+'/'+k);
+  for(const g of c.geometry){
+    must(isObj(g)&&typeof g.id==='string'&&
+      ['manage_tab','install_tab']
+        .includes(g.id),'unexpected geometry id');
+    for(const num of ['left','right','width','height','viewport','scrollWidth','clientWidth'])
+      must(Number.isFinite(g[num]),'missing numeric geometry');
+    must(g.viewport===c.width&&g.width>0&&g.height>0,
+      'wrong real owning viewport geometry');
+    must(g.left>=-1&&g.right<=c.width+1,'inaccessible actual control');
+    // left, right and width are independently rounded by the real producer.
+    must(g.right>=g.left&&Math.abs((g.right-g.left)-g.width)<=1,
+      'inconsistent horizontal geometry '+key+'/'+k);
+    must(g.scrollWidth>=0&&g.clientWidth>=0,'broken nested dimensions');
+  }
+  const file=key+'-'+c.name+'-'+c.width+'.jpg';
+  must(c.screenshot===file,'untrusted image path '+k);
+  if(files){
+    const bytes=fs.readFileSync(path.join(dir,file));
+    must(bytes.length>100&&bytes[0]===0xff&&bytes[1]===0xd8&&
+      bytes.at(-2)===0xff&&bytes.at(-1)===0xd9,'corrupt genuine screenshot');
+  }
+
+}
+export function validateReport(doc,key,head,{files=false,dir=null}={}){
+  must(profileIdentity(doc,key,head),'profile identity '+key);
+  validateEnvironment(doc);
   must(Array.isArray(doc.deferred)&&doc.deferred.length===2&&widths.every(width=>
     doc.deferred.filter(x=>isObj(x)&&x.name==='gv-block-editor'&&x.width===width&&
       x.status==='DEFERRED_BY_OWNER'&&x.qualification==='NOT_PROVEN'&&Object.keys(x).length===4).length===1),
@@ -55,39 +110,7 @@ export function validateReport(doc,key,head,{files=false,dir=null}={}){
     const k=caseKey(c);
     must(!seen.has(k),'duplicate scenario '+k);
     seen.add(k);
-    must(c.status==='PASS','scenario did not genuinely pass '+key+'/'+k);
-    must(cleanPass(c),'PASS contradicts browser error or failure evidence '+key+'/'+k);
-    must(Array.isArray(c.observed)&&claims[c.name].every(x=>c.observed.includes(x)),
-      'missing authentic interaction proof '+key+'/'+k);
-    must(isObj(c.font)&&Number.isFinite(c.font.documentWidth)&&c.font.documentWidth>=1&&c.font.documentWidth<=200000&&
-      typeof c.font.loadedFace==='boolean'&&typeof c.font.hasVazir==='boolean',
-      'missing measured font '+key+'/'+k);
-    if(key.startsWith('baseline-'))must(!c.font.loadedFace&&!c.font.hasVazir,
-      'contaminated baseline font '+key+'/'+k);
-    if(key.startsWith('with-vazir-')&&key.endsWith('fa_IR'))
-      must(c.font.loadedFace&&c.font.hasVazir,
-        'missing authentic WITH_VAZIR Persian font '+key+'/'+k);
-    must(Array.isArray(c.geometry)&&c.geometry.length===2&&
-      ['manage_tab','install_tab'].every(id=>c.geometry.filter(g=>g?.id===id).length===1),
-      'missing nested geometry '+key+'/'+k);
-    for(const g of c.geometry){
-      must(isObj(g)&&typeof g.id==='string'&&
-        ['manage_tab','install_tab']
-          .includes(g.id),'unexpected geometry id');
-      for(const num of ['left','right','width','height','viewport','scrollWidth','clientWidth'])
-        must(Number.isFinite(g[num]),'missing numeric geometry');
-      must(g.viewport===c.width&&g.width>0&&g.height>0,
-        'wrong real owning viewport geometry');
-      must(g.left>=-1&&g.right<=c.width+1,'inaccessible actual control');
-      must(g.scrollWidth>=0&&g.clientWidth>=0,'broken nested dimensions');
-    }
-    const file=key+'-'+c.name+'-'+c.width+'.jpg';
-    must(c.screenshot===file,'untrusted image path '+k);
-    if(files){
-      const bytes=fs.readFileSync(path.join(dir,file));
-      must(bytes.length>100&&bytes[0]===0xff&&bytes[1]===0xd8&&
-        bytes.at(-2)===0xff&&bytes.at(-1)===0xd9,'corrupt genuine screenshot');
-    }
+    validateCase(c,key,{files,dir});
   }
   must(seen.size===2&&doc.status==='PASS','expanded run aggregate not PASS');
 }
@@ -107,12 +130,17 @@ export function validateAll(dir,head,{files=true,coreDir}={}){
     const core=JSON.parse(fs.readFileSync(coreFile,'utf8'));
     must(core?.schema==='g013-vazir-coexistence-v1'&&core.exact_head===head&&
       core.status==='PASS'&&core.profile===doc.profile&&core.locale===doc.locale&&
-      core.environment?.db_snapshot_sha256===doc.environment.snapshot,
+      core.environment?.db_snapshot_sha256===doc.environment.snapshot&&
+      sameRuntime(core.environment,doc.environment)&&
+      core.persiangravity_version===doc.environment.gravity.persiangravity,
       'Core/Expanded runtime environment drift '+key);
     data.set(key,doc);
   }
   const snapshots=new Set([...data.values()].map(x=>x.environment.snapshot));
   must(snapshots.size===1,'different BASELINE/WITH_VAZIR DB identity');
+  const first=data.get(profiles[0]).environment;
+  must([...data.values()].every(d=>sameRuntime(first,d.environment)),
+    'different BASELINE/WITH_VAZIR runtime environment');
   // Independently recompute every actual nested position, never accept a
   // producer's own descriptive PASS without checking the paired metrics.
   for(const locale of ['fa_IR','en_US']){
@@ -210,19 +238,22 @@ export function safeSummary(dir,head){
       if(fs.existsSync(file)){
         kind='NOT_PROVEN';
         if(fs.statSync(file).size<=2000000)d=JSON.parse(fs.readFileSync(file,'utf8'));
-        if(d?.schema==='g013-extended-browser-v3'&&d.head===head&&Array.isArray(d.cases)){
+        if(profileIdentity(d,key,head)&&Array.isArray(d.cases)){
           if(d.cases.some(c=>c?.name==='perks-admin'&&widths.includes(c.width)&&c.status==='FAIL'))kind='FAIL';
           try{validateReport(d,key,head);kind='PASS';}catch{}
         }else d=null;
       }
     }catch{kind='NOT_PROVEN';d=null;}
-    const at=width=>{
-      const rows=Array.isArray(d?.cases)?d.cases.filter(c=>c?.name==='perks-admin'&&c.width===width):[];
-      return rows.length===1?rows[0]:null;
-    };
+    // P denotes an admitted record, not decoded-image or paired-runtime proof.
+    // Reuse the complete individual-case check, without requiring the other
+    // case to pass. Ambiguous duplicate observations are not missing records.
     const codes=widths.map(width=>{
-      const c=at(width);
-      return cleanPass(c)?'P':c?.status==='FAIL'?'F':c?.status==='NOT_PROVEN'||c?.status==='PASS'?'N':'U';
+      const rows=Array.isArray(d?.cases)?d.cases.filter(c=>c?.name==='perks-admin'&&c.width===width):[];
+      if(rows.length===0)return 'U';
+      if(rows.length!==1)return 'N';
+      const c=rows[0];
+      if(c.status==='FAIL')return 'F';
+      try{validateEnvironment(d);validateCase(c,key);return 'P';}catch{return 'N';}
     }).join('');
     return key+'='+kind+',cases='+codes+',deferred=DEFERRED_BY_OWNER/NOT_PROVEN';
   }).join(' ');

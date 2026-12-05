@@ -20,8 +20,8 @@ function valid(){
       screenshot:key+'-'+name+'-'+width+'.jpg'});
   }
   return {schema:'g013-extended-browser-v3',head,profile:'BASELINE',locale:'fa_IR',
-    environment:{wordpress:'6.8.3',playwright:'1.55.0',snapshot,
-      gravity:{gravityforms:'3.1.1.1',gravityflow:'3.1.0',gravityview:'3.3.4',
+    environment:{wordpress:'6.8.3',php:'8.2.36',chromium:'140.0.7339.16',playwright:'1.55.0',snapshot,
+      gravity:{persiangravity:'4.10.0',gravityforms:'3.1.1.1',gravityflow:'3.1.0',gravityview:'3.3.4',
         gravityperks:'2.3.16',gpadvancedselect:'1.1.21'}},
     cases,deferred:[1280,390].map(width=>({name:'gv-block-editor',width,status:'DEFERRED_BY_OWNER',qualification:'NOT_PROVEN'})),status:'PASS'};
 }
@@ -89,6 +89,8 @@ test('safe summary accounts for both retained cases and cannot promote excluded 
     assert.match(line,/baseline-fa_IR=FAIL,cases=NF/);
     assert.ok(!line.includes('private-canary')&&!line.includes('UNTRUSTED_VALUE'));
     d.status='PASS';d.cases[0].status='PASS';d.cases[1].status='PASS';
+    // Restore the valid retained record before testing the unrelated extra case.
+    d.cases[0]=valid().cases[0];
     d.cases.push({...d.cases[0],name:'gv-block-editor'});
     assert.match(summary(),/baseline-fa_IR=NOT_PROVEN,cases=PP/);
     d.cases.pop();d.cases[0].name='gv-block-editor';
@@ -111,7 +113,8 @@ test('eight retained scenes require matching Core identity and reject new or wor
       fs.writeFileSync(path.join(dir,k+'.json'),JSON.stringify(d));
       fs.writeFileSync(path.join(coreDir,k+'.json'),JSON.stringify({
         schema:'g013-vazir-coexistence-v1',exact_head:head,status:'PASS',
-        profile:d.profile,locale,environment:{db_snapshot_sha256:snapshot}}));
+        profile:d.profile,locale,persiangravity_version:d.environment.gravity.persiangravity,
+        environment:{...d.environment,db_snapshot_sha256:snapshot}}));
     }
     const opts={files:false,coreDir};
     assert.deepEqual(validateAll(dir,head,opts),{profiles:4,scenarios:8});
@@ -223,3 +226,93 @@ test('native editor control recognises only the exact paragraph page with the pi
   assert.equal(nativeEditorControlReady(17,stores(17,'page',['gk-gravityview-blocks/view'])),false);
   assert.equal(nativeEditorControlReady(17,stores(17,'page',[])),false);
 });
+
+// Counterexamples exercise the complete production verifier, not a copied predicate.
+for(const [name,mutate] of [
+  ['contradictory horizontal width',d=>{d.cases[0].geometry[0].width=2;}],
+  ['reversed horizontal edges',d=>{d.cases[0].geometry[0].left=110;d.cases[0].geometry[0].right=10;}],
+  ['missing observed PHP identity',d=>{delete d.environment.php;}],
+  ['wrong PHP series',d=>{d.environment.php='8.3.1';}],
+  ['missing observed Chromium identity',d=>{delete d.environment.chromium;}],
+  ['wrong pinned Chromium',d=>{d.environment.chromium='141.0.0.0';}],
+  ['missing PGR identity',d=>{delete d.environment.gravity.persiangravity;}],
+])test('recovery rejects '+name,()=>{
+  const d=valid();mutate(d);
+  assert.throws(()=>validateReport(d,key,head),/G013_EXTENDED_EVIDENCE_REJECTED/);
+});
+test('measured horizontal rounding remains admissible',()=>{
+  const d=valid();d.cases[0].geometry[0].width+=1;
+  assert.doesNotThrow(()=>validateReport(d,key,head));
+  d.cases[0].geometry[0].width-=2;
+  assert.doesNotThrow(()=>validateReport(d,key,head));
+});
+for(const [name,mutate,status,codes] of [
+  ['valid',()=>{},'PASS','PP'],
+  ['geometry contradiction',d=>{d.cases[0].geometry[0].width=2;},'NOT_PROVEN','NP'],
+  ['missing actual interaction claim',d=>{d.cases[0].observed.pop();},'NOT_PROVEN','NP'],
+  ['unsafe image name',d=>{d.cases[0].screenshot='private-canary';},'NOT_PROVEN','NP'],
+  ['duplicate case',d=>{d.cases.push(structuredClone(d.cases[0]));},'NOT_PROVEN','NP'],
+  ['conflicting duplicate failure',d=>{d.cases.push({...d.cases[0],status:'FAIL'});},'FAIL','NP'],
+  ['wrong locale',d=>{d.locale='en_US';},'NOT_PROVEN','UU'],
+  ['wrong profile',d=>{d.profile='WITH_VAZIR';},'NOT_PROVEN','UU'],
+  ['unqualified environment',d=>{d.environment.chromium='141.0.0.0';},'NOT_PROVEN','NN'],
+  ['one case absent',d=>{d.cases.pop();},'NOT_PROVEN','PU'],
+  ['one genuine failure',d=>{d.cases[1].status='FAIL';},'FAIL','PF'],
+  ['one unproven case',d=>{d.cases[1].status='NOT_PROVEN';},'NOT_PROVEN','PN'],
+  ['unrelated extra case',d=>{d.cases.push({...d.cases[0],name:'gv-block-editor'});},'NOT_PROVEN','PP'],
+])test('safe summary recovery: '+name,()=>{
+  const tmp=fs.mkdtempSync(path.join(os.tmpdir(),'g013-safe-case-'));
+  try{
+    const d=valid();mutate(d);fs.writeFileSync(path.join(tmp,key+'.json'),JSON.stringify(d));
+    const summary=safeSummary(tmp,head);
+    assert.equal(summary.split(' ')[0],`${key}=${status},cases=${codes},deferred=DEFERRED_BY_OWNER/NOT_PROVEN`);
+    assert.ok(!summary.includes('private-canary'));
+  }finally{fs.rmSync(tmp,{recursive:true,force:true});}
+});
+test('safe summary recovery: oversize and absent files remain distinct',()=>{
+  const tmp=fs.mkdtempSync(path.join(os.tmpdir(),'g013-safe-case-'));
+  try{
+    const file=path.join(tmp,key+'.json');fs.writeFileSync(file,' '.repeat(2000001));
+    assert.match(safeSummary(tmp,head),/^baseline-fa_IR=NOT_PROVEN,cases=UU,/);
+    fs.rmSync(file);assert.match(safeSummary(tmp,head),/^baseline-fa_IR=NOT_CAPTURED,cases=UU,/);
+  }finally{fs.rmSync(tmp,{recursive:true,force:true});}
+});
+function withPairFixture(run){
+  const dir=fs.mkdtempSync(path.join(os.tmpdir(),'g013-env-binding-'));
+  try{
+    const coreDir=path.join(dir,'core');fs.mkdirSync(coreDir);
+    for(const k of ['baseline-fa_IR','baseline-en_US','with-vazir-fa_IR','with-vazir-en_US']){
+      const d=valid();d.profile=k.startsWith('baseline')?'BASELINE':'WITH_VAZIR';d.locale=k.endsWith('fa_IR')?'fa_IR':'en_US';
+      for(const c of d.cases){c.screenshot=k+'-'+c.name+'-'+c.width+'.jpg';
+        if(d.profile==='WITH_VAZIR'&&d.locale==='fa_IR'){c.font.hasVazir=true;c.font.loadedFace=true;}}
+      fs.writeFileSync(path.join(dir,k+'.json'),JSON.stringify(d));
+      const {snapshot:db_snapshot_sha256,...env}=d.environment;
+      fs.writeFileSync(path.join(coreDir,k+'.json'),JSON.stringify({schema:'g013-vazir-coexistence-v1',
+        exact_head:head,status:'PASS',profile:d.profile,locale:d.locale,
+        persiangravity_version:'4.10.0',environment:{...env,db_snapshot_sha256}}));
+    }
+    const change=(folder,k,mutate)=>{const file=path.join(folder,k+'.json');
+      const d=JSON.parse(fs.readFileSync(file,'utf8'));mutate(d);fs.writeFileSync(file,JSON.stringify(d));};
+    run({dir,coreDir,change,check:()=>validateAll(dir,head,{files:false,coreDir})});
+  }finally{fs.rmSync(dir,{recursive:true,force:true});}
+}
+for(const [name,mutate] of [
+  ['PHP mismatch',d=>{d.environment.php='8.2.35';}],
+  ['Chromium mismatch',d=>{d.environment.chromium='141.0.0.0';}],
+  ['WordPress mismatch',d=>{d.environment.wordpress='6.8.4';}],
+  ['Playwright mismatch',d=>{d.environment.playwright='1.56.0';}],
+  ['missing Core PHP',d=>{delete d.environment.php;}],
+  ['Gravity Forms mismatch',d=>{d.environment.gravity.gravityforms='3.1.1.2';}],
+  ['PGR mismatch',d=>{d.persiangravity_version='4.10.1';}],
+])test('recovery rejects Core/Expanded '+name,()=>withPairFixture(({coreDir,change,check})=>{
+  assert.deepEqual(check(),{profiles:4,scenarios:8});
+  change(coreDir,key,mutate);assert.throws(check,/Core\/Expanded runtime environment drift/);
+}));
+test('recovery rejects cross-profile drift even when paired records agree',()=>withPairFixture(({dir,coreDir,change,check})=>{
+  for(const folder of [dir,coreDir])change(folder,'with-vazir-fa_IR',d=>{d.environment.php='8.2.35';});
+  assert.throws(check,/different BASELINE\/WITH_VAZIR runtime environment/);
+}));
+test('recovery preserves FUP exclusion and ignores optional baseline metadata',()=>withPairFixture(({coreDir,change,check})=>{
+  change(coreDir,key,d=>{d.environment.gravity.gpfileuploadpro='1.5.13';});
+  assert.deepEqual(check(),{profiles:4,scenarios:8});
+}));
