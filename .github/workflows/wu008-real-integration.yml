@@ -213,6 +213,27 @@ jobs:
             exit 1
           fi
 
+      - name: Set up exact browser runtime
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: '22.19.0'
+
+      - name: G013 independent release and publisher falsification tests
+        shell: bash
+        run: |
+          set -euo pipefail
+          node --check tests/real-integration/vazir-coexistence-browser.mjs
+          node --check tests/real-integration/g013-expanded-browser.mjs
+          node --check tests/real-integration/g013-expanded-check.mjs
+          node --test tests/real-integration/g013-expanded-check.test.mjs
+          php -l tests/real-integration/g013-extended-fixture.php
+          node --check tests/real-integration/vazir-evidence-check.mjs
+          node --check tests/real-integration/vazir-release-verify.mjs
+          node --test tests/real-integration/vazir-release-verify.test.mjs
+          node --test tests/real-integration/vazir-evidence-check.test.mjs
+          node --test tests/real-integration/g013-safe-qualification-diagnostic.test.mjs
+          node --test tests/real-integration/g013-run-licensed.test.mjs
+
       - name: Build and bind installable PersianGravity package from exact current Head
         id: pgr_package
         shell: bash
@@ -406,11 +427,6 @@ jobs:
           WU008_G011_STORAGE_PHASE=baseline php "$WU008_WP_CLI" --path="$WU008_WP_PATH" eval-file tests/real-integration/g011-destination-storage.php
           test -s "$WU008_ARTIFACT_DIR/g011-destination-stored-baseline.json"
 
-      - name: Set up exact browser runtime
-        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
-        with:
-          node-version: '22.19.0'
-
       - name: Install exact Playwright and Chromium
         shell: bash
         run: |
@@ -419,6 +435,12 @@ jobs:
           npm install --no-save --package-lock=false playwright@1.55.0
           npx playwright install --with-deps chromium
           node -e "const p=require('playwright/package.json'); if(p.version!=='1.55.0') process.exit(1);"
+
+      - name: G013 owner-scoped Grid oracle falsification in isolated Chromium
+        shell: bash
+        run: |
+          set -euo pipefail
+          node --test tests/real-integration/g013-inbox-grid.test.mjs
 
       - name: Start disposable WordPress HTTP server
         shell: bash
@@ -1181,22 +1203,6 @@ jobs:
           restore_decision_fixture
           trap - EXIT
           node tests/real-integration/module-disable-decision-summary.mjs
-
-      - name: G013 independent release and publisher falsification tests
-        shell: bash
-        run: |
-          set -euo pipefail
-          node --check tests/real-integration/vazir-coexistence-browser.mjs
-          node --check tests/real-integration/g013-expanded-browser.mjs
-          node --check tests/real-integration/g013-expanded-check.mjs
-          node --test tests/real-integration/g013-expanded-check.test.mjs
-          php -l tests/real-integration/g013-extended-fixture.php
-          node --check tests/real-integration/vazir-evidence-check.mjs
-          node --check tests/real-integration/vazir-release-verify.mjs
-          node --test tests/real-integration/vazir-release-verify.test.mjs
-          node --test tests/real-integration/vazir-evidence-check.test.mjs
-          node --test tests/real-integration/g013-safe-qualification-diagnostic.test.mjs
-          node --test tests/real-integration/g013-run-licensed.test.mjs
 
       - name: Stage privacy-checked bounded evidence for upload
         if: always()

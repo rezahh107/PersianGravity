@@ -1,5 +1,5 @@
 import { observePageEvents } from './vazir-page-events.mjs';
-import {classifyRequiredFixturePost,matchesGravityViewRows} from './g013-interaction-oracles.mjs';
+import {classifyRequiredFixturePost,matchesGravityViewRows,readOwnedInboxGrid} from './g013-interaction-oracles.mjs';
 import fs from 'node:fs';
 import path from 'node:path';
 import { chromium } from 'playwright';
@@ -208,47 +208,22 @@ try {
           selected_value:selected,
           focus_verified:focusedBefore&&focusedAfter};
       }
-      if(['gravity-flow','flow-frontend'].includes(spec.name)) {
+      const flowGrid=['gravity-flow','flow-frontend'].includes(spec.name);
+      const sameGrid=(a,b)=>Boolean(a&&b&&
+        ['rows','headers','empty','loading','mode','enableRtl','grid_nodes'].every(k=>a[k]===b[k]));
+      let gridSnapshot=null;
+      if(flowGrid) {
         corePhase='CORE_GRID';
-        // A visible shell does not prove AG Grid initialization completed.
-        const ready=()=> {
-          const host=document.querySelector('[data-js="gflow-inbox"]');
-          const root=host?.querySelector('.ag-root-wrapper,.ag-root');
-          const visible=e=>{if(!e)return false;const r=e.getBoundingClientRect(),s=getComputedStyle(e);
-            return r.width>0&&r.height>0&&s.display!=='none'&&s.visibility!=='hidden';};
-          const headers=[...document.querySelectorAll('[data-js="gflow-inbox"] .ag-header-cell')].filter(visible);
-          const rows=[...document.querySelectorAll('[data-js="gflow-inbox"] .ag-center-cols-container .ag-row')].filter(visible);
-          const empty=[...document.querySelectorAll('[data-js="gflow-inbox"] .ag-overlay-no-rows-center,[data-js="gflow-inbox"] .ag-overlay-no-rows-wrapper')].filter(visible);
-          const loading=[...document.querySelectorAll('[data-js="gflow-inbox"] .ag-overlay-loading-center,[data-js="gflow-inbox"] .ag-overlay-loading-wrapper,[data-js="gflow-inbox"] [aria-busy="true"]')].filter(visible);
-          const id=host?.dataset?.gridId||'inbox_default';
-          const cfg=window.gflow_config?.grids?.[id]?.grid_options;
-          return {ready:Boolean(root&&visible(root)&&headers.length&&!loading.length&&
-            (rows.length||(empty.length&&Array.isArray(cfg?.rowData)&&cfg.rowData.length===0))),
-            rows:rows.length,headers:headers.length,empty:empty.length,loading:loading.length,
-            mode:root?.className||null,enableRtl:cfg?.enableRtl??null};
-        };
-        await page.waitForFunction(()=> {
-          const host=document.querySelector('[data-js="gflow-inbox"]');
-          const root=host?.querySelector('.ag-root-wrapper,.ag-root');
-          const visible=e=>{if(!e)return false;const b=e.getBoundingClientRect(),s=getComputedStyle(e);
-            return b.width>0&&b.height>0&&s.display!=='none'&&s.visibility!=='hidden';};
-          const header=[...document.querySelectorAll('[data-js="gflow-inbox"] .ag-header-cell')].some(visible);
-          const row=[...document.querySelectorAll('[data-js="gflow-inbox"] .ag-center-cols-container .ag-row')].some(visible);
-          const empty=[...document.querySelectorAll('[data-js="gflow-inbox"] .ag-overlay-no-rows-center,[data-js="gflow-inbox"] .ag-overlay-no-rows-wrapper')].some(visible);
-          const loading=[...document.querySelectorAll('[data-js="gflow-inbox"] .ag-overlay-loading-center,[data-js="gflow-inbox"] .ag-overlay-loading-wrapper,[data-js="gflow-inbox"] [aria-busy="true"]')].some(visible);
-          const id=host?.dataset?.gridId||'inbox_default';
-          const data=window.gflow_config?.grids?.[id]?.grid_options?.rowData;
-          return Boolean(root&&visible(root)&&header&&!loading&&(row||(empty&&Array.isArray(data)&&data.length===0)));
-        },null,{timeout:30000,polling:250});
-        const first=await page.evaluate(ready);
+        // Poll and sample the same owner-scoped predicate used at capture.
+        await page.waitForFunction(readOwnedInboxGrid,null,{timeout:30000,polling:250});
+        const first=await page.evaluate(readOwnedInboxGrid);
         await page.waitForTimeout(350);
-        const second=await page.evaluate(ready);
-        if(!first.ready||!second.ready||
-          !['rows','headers','empty','loading','mode','enableRtl'].every(k=>first[k]===second[k]))
+        gridSnapshot=await page.evaluate(readOwnedInboxGrid);
+        if(!sameGrid(first,gridSnapshot))
           throw Error('Authentic AG Grid was not stably ready '+spec.name+'/'+width);
       }
       corePhase='CORE_CAPTURE';
-      const data = await page.evaluate(async () => {
+      const data = await page.evaluate(async flowGrid => {
         await document.fonts.ready;
         const css = (sel) => {
           const el=document.querySelector(sel);
@@ -261,9 +236,17 @@ try {
         const faces=Array.from(document.fonts).filter(x=>/vazirmatn/i.test(x.family))
           .map(x=>({family:x.family,weight:x.weight,status:x.status}));
         const el=document.documentElement;
+        const gridHost=flowGrid?document.querySelector('[data-js="gflow-inbox"]'):null;
         const visibleInbox=['[data-js="gflow-inbox"]','.gravityflow-inbox','.ag-root-wrapper',
           '.wrap','#wpbody-content'].map(selector=>{
-          const node=document.querySelector(selector);
+          const node=flowGrid&&selector==='.ag-root-wrapper'
+            ? [...(gridHost?.querySelectorAll(selector)||[])].find(el=>{
+              const r=el.getBoundingClientRect(),s=getComputedStyle(el);
+              return r.width>0&&r.height>0&&s.display!=='none'&&s.visibility!=='hidden';
+            })
+            : flowGrid&&selector==='.gravityflow-inbox'
+              ? (gridHost?.closest(selector)||gridHost?.querySelector(selector))
+              : document.querySelector(selector);
           if(!node)return null;
           const rect=node.getBoundingClientRect();
           if(!rect.width||!rect.height)return null;
@@ -273,7 +256,7 @@ try {
               width:Math.round(rect.width),height:Math.round(rect.height)},
             scroll_width:node.scrollWidth,client_width:node.clientWidth};
         }).filter(Boolean);
-        const nodes=[...document.querySelectorAll('.ag-root-wrapper,.ag-root,.ag-theme-alpine')];
+        const nodes=flowGrid?[]:[...document.querySelectorAll('.ag-root-wrapper,.ag-root,.ag-theme-alpine')];
         const gridNode=nodes.find(n=>n.getBoundingClientRect().width>0 &&
           (n.classList.contains('ag-rtl')||n.classList.contains('ag-ltr')));
         const gridMode=gridNode?(gridNode.classList.contains('ag-rtl')?'rtl':'ltr'):null;
@@ -293,7 +276,16 @@ try {
           input:css('input:not([type=hidden]), textarea, select'),
           button:css('button, input[type=submit]'),icon:css('.dashicons, .dashicons-before'),
           faces,active_control:document.activeElement?.tagName||null};
-      });
+      },flowGrid);
+      if(flowGrid){
+        corePhase='CORE_GRID';
+        const atCapture=await page.evaluate(readOwnedInboxGrid);
+        if(!sameGrid(gridSnapshot,atCapture))
+          throw Error('Authentic AG Grid changed between readiness and capture '+spec.name+'/'+width);
+        data.rtl_diagnostic.grid_mode=atCapture.mode;
+        data.rtl_diagnostic.grid_nodes=atCapture.grid_nodes;
+        corePhase='CORE_CAPTURE';
+      }
       const observed = {name:spec.name,width, ...data,interaction,
         ...events.snapshot()};
       if(observed.font_network.some(x=>x.status!==200))
