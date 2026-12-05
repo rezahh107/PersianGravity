@@ -1,6 +1,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import {auditG013PublicDirectory} from './g013-public-evidence-contract.mjs';
+import {decodeJpeg} from './g013-jpeg-decode.mjs';
 
 export const HEAD_RE = /^[0-9a-f]{40}$/;
 export const VAZIR_SHA = '95fdc3774d6079c34c04331bb8acf980a699e02a215e322742dccbc4109802f5';
@@ -173,8 +174,11 @@ function validateFiles(dir,sheet,head) {
     if(entry.name.endsWith('.jpg')) {
       expect(linked.includes(entry.name),'unlinked JPEG '+entry.name);
       const dims=jpegDimensions(bytes,entry.name);
+      let decoded;
+      try{decoded=decodeJpeg(bytes);}catch{fail('corrupt JPEG decode '+entry.name);}
+      expect(decoded.width===dims.width&&decoded.height===dims.height,'JPEG decoded dimensions '+entry.name);
       const width=Number(entry.name.match(/-(1280|390)\.jpg$/)?.[1]);
-      expect(dims.width>=width && dims.height>0,'JPEG geometry '+entry.name);
+      expect(dims.width>=width && dims.height>=(width===1280?900:844),'JPEG geometry '+entry.name);
     }
   }
 }

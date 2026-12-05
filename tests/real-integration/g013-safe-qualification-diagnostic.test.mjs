@@ -4,6 +4,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import {spawnSync} from 'node:child_process';
+import {inflateSync} from 'node:zlib';
 import {fileURLToPath} from 'node:url';
 import {diagnosticSummary} from './g013-safe-qualification-diagnostic.mjs';
 
@@ -273,6 +274,10 @@ test('actual Expanded safe CLI output is admitted by the WU008 publication consu
   try{
     const exe=fileURLToPath(new URL('./g013-expanded-check.mjs',import.meta.url));
     const head='a'.repeat(40), widths=[1280,390];
+    const images={
+      1280:inflateSync(Buffer.from('eNrtzL0JgEAYg+EcIhxYqKDzWAgHOpdDOI6FQ/jTuMnnaaetjcX7pAshttihog9dkHOSi5HtamVfTcp8MqTxtpTNqu//hyTWVfFuZZv8tW00CgAAAAAAAH+Q23oCLaZRng==','base64')),
+      390:inflateSync(Buffer.from('eNr7f+P/AwYBLzdPNwZGRgYGRiBk+H+bwZnhP6XgAAM3B7MPYxsjoyDD/yMMomDzUQAzUFhEAF2U4f8tBg6QWnuGGQyjYBSMglEwCmCF400AMn9R2Q==','base64')),
+    };
     const profiles=['baseline-fa_IR','baseline-en_US','with-vazir-fa_IR','with-vazir-en_US'];
     for(const key of profiles.slice(0,3)){
       // Synthetic records must satisfy the real producer's identity and PASS contract.
@@ -286,7 +291,10 @@ test('actual Expanded safe CLI output is admitted by the WU008 publication consu
           height:38,viewport:width,scrollWidth:width-10,clientWidth:width-10,
           top:50,bottom:88,viewportHeight:width===1280?900:844,scrollHeight:38,clientHeight:38})),
         screenshot:key+'-perks-admin-'+width+'.jpg'}));
-      for(const c of cases)c.initialGeometry=structuredClone(c.geometry);
+      for(const c of cases){
+        c.initialGeometry=structuredClone(c.geometry);
+        fs.writeFileSync(path.join(dir,c.screenshot),images[c.width]);
+      }
       if(key==='baseline-fa_IR'){cases[0].status='NOT_PROVEN';cases[1].status='FAIL';cases[0].privateError='SYNTHETIC_PRIVATE_CANARY';}
       if(key==='with-vazir-fa_IR')cases[1].status='FAIL';
       fs.writeFileSync(path.join(dir,key+'.json'),JSON.stringify({schema:'g013-extended-browser-v3',head,profile,locale,

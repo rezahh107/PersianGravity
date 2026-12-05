@@ -25,8 +25,11 @@ jobs:
           composer validate --strict
           composer install --no-interaction --no-progress --prefer-dist
 
-      - name: Install GNU gettext
-        run: sudo apt-get update && sudo apt-get install --yes gettext
+      - name: Install GNU gettext and native JPEG decoder
+        run: |
+          sudo apt-get update
+          sudo apt-get install --yes gettext imagemagick
+          if command -v magick >/dev/null; then magick -version; else convert -version; fi
 
       - name: Install pinned WP-CLI for catalog validation
         shell: bash
@@ -81,6 +84,7 @@ jobs:
           node --check tests/real-integration/g013-expanded-browser.mjs
           node --check tests/real-integration/g013-expanded-check.mjs
           php -l tests/real-integration/g013-extended-fixture.php
+          node --test tests/real-integration/g013-jpeg-decode.test.mjs
           node --test tests/real-integration/g013-expanded-check.test.mjs
           node --test tests/real-integration/g013-run-licensed.test.mjs
 

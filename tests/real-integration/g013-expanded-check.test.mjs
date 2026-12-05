@@ -7,8 +7,16 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import {spawnSync} from 'node:child_process';
+import {inflateSync} from 'node:zlib';
 
 const head='a'.repeat(40),snapshot='b'.repeat(64),key='baseline-fa_IR';
+const images={
+      1280:inflateSync(Buffer.from('eNrtzL0JgEAYg+EcIhxYqKDzWAgHOpdDOI6FQ/jTuMnnaaetjcX7pAshttihog9dkHOSi5HtamVfTcp8MqTxtpTNqu//hyTWVfFuZZv8tW00CgAAAAAAAH+Q23oCLaZRng==','base64')),
+      390:inflateSync(Buffer.from('eNr7f+P/AwYBLzdPNwZGRgYGRiBk+H+bwZnhP6XgAAM3B7MPYxsjoyDD/yMMomDzUQAzUFhEAF2U4f8tBg6QWnuGGQyjYBSMglEwCmCF400AMn9R2Q==','base64')),
+    };
+function writeCaseScreenshots(dir,d){
+  for(const c of d.cases)fs.writeFileSync(path.join(dir,c.screenshot),images[c.width]);
+}
 function valid(){
   const cases=[];
   for(const name of names)for(const width of [1280,390]){
@@ -80,6 +88,7 @@ test('safe summary accounts for both retained cases and cannot promote excluded 
   const tmp=fs.mkdtempSync(path.join(os.tmpdir(),'g013-safe-'));
   try{
     const d=valid(), file=path.join(tmp,'baseline-fa_IR.json');
+    writeCaseScreenshots(tmp,d);
     const summary=()=>{fs.writeFileSync(file,JSON.stringify(d));return safeSummary(tmp,head);};
     assert.match(summary(),/baseline-fa_IR=PASS,cases=PP,deferred=DEFERRED_BY_OWNER\/NOT_PROVEN/);
     d.cases[0].firstPageError={name:'TypeError',owner:'GRAVITY_FORMS'};
@@ -265,7 +274,7 @@ for(const [name,mutate,status,codes] of [
 ])test('safe summary recovery: '+name,()=>{
   const tmp=fs.mkdtempSync(path.join(os.tmpdir(),'g013-safe-case-'));
   try{
-    const d=valid();mutate(d);fs.writeFileSync(path.join(tmp,key+'.json'),JSON.stringify(d));
+    const d=valid();writeCaseScreenshots(tmp,d);mutate(d);fs.writeFileSync(path.join(tmp,key+'.json'),JSON.stringify(d));
     const summary=safeSummary(tmp,head);
     assert.equal(summary.split(' ')[0],`${key}=${status},cases=${codes},deferred=DEFERRED_BY_OWNER/NOT_PROVEN`);
     assert.ok(!summary.includes('private-canary'));
@@ -351,6 +360,7 @@ test('vertical recovery safe summary cannot promote an offscreen scene',()=>{
   const dir=fs.mkdtempSync(path.join(os.tmpdir(),'g013-vertical-safe-'));
   try{
     const d=valid(),g=d.cases[0].geometry[0];g.top=901;g.bottom=939;
+    writeCaseScreenshots(dir,d);
     fs.writeFileSync(path.join(dir,key+'.json'),JSON.stringify(d));
     assert.match(safeSummary(dir,head),/^baseline-fa_IR=NOT_PROVEN,cases=NP,/);
   }finally{fs.rmSync(dir,{recursive:true,force:true});}
@@ -370,4 +380,36 @@ test('initial controls may be naturally offscreen vertically before focus, but c
 test('initial horizontal rect consistency still independently checked',()=>{
   const d=valid();d.cases[0].initialGeometry[0].width=2;
   assert.throws(()=>validateReport(d,key,head),/inconsistent horizontal geometry/);
+});
+
+test('expanded screenshot gate decodes actual bytes and checks the declared viewport',()=>{
+  const dir=fs.mkdtempSync(path.join(os.tmpdir(),'g013-decoded-'));
+  try{
+    const d=valid();writeCaseScreenshots(dir,d);
+    const check=()=>validateReport(d,key,head,{files:true,dir});
+    assert.doesNotThrow(check);
+    const file=path.join(dir,d.cases[0].screenshot),b=images[1280];
+    const scan=b.indexOf(Buffer.from([255,218]));const start=scan+2+b.readUInt16BE(scan+2);
+    fs.writeFileSync(file,Buffer.concat([b.subarray(0,start+4),Buffer.from([255,217])]));
+    assert.throws(check,/corrupt genuine screenshot/);
+    fs.writeFileSync(file,images[390]);assert.throws(check,/wrong screenshot viewport geometry/);
+  }finally{fs.rmSync(dir,{recursive:true,force:true});}
+});
+
+test('safe CLI cannot report a missing or corrupted screenshot as a passing case',()=>{
+  const dir=fs.mkdtempSync(path.join(os.tmpdir(),'g013-safe-image-'));
+  try{
+    const d=valid();writeCaseScreenshots(dir,d);fs.writeFileSync(path.join(dir,key+'.json'),JSON.stringify(d));
+    const exe=new URL('./g013-expanded-check.mjs',import.meta.url);
+    const summary=()=>{const r=spawnSync(process.execPath,[exe.pathname,'safe',dir,head],{encoding:'utf8'});
+      assert.equal(r.status,0);assert.equal(r.stderr,'');return r.stdout;};
+    assert.match(summary(),/baseline-fa_IR=PASS,cases=PP/);
+    const file=path.join(dir,d.cases[0].screenshot);fs.rmSync(file);
+    assert.match(summary(),/baseline-fa_IR=NOT_PROVEN,cases=NP/);
+    const b=images[1280],scan=b.indexOf(Buffer.from([255,218])),start=scan+2+b.readUInt16BE(scan+2);
+    fs.writeFileSync(file,Buffer.concat([b.subarray(0,start+4),Buffer.from([255,217])]));
+    assert.match(summary(),/baseline-fa_IR=NOT_PROVEN,cases=NP/);
+    d.cases[1].status='FAIL';fs.writeFileSync(path.join(dir,key+'.json'),JSON.stringify(d));
+    assert.match(summary(),/baseline-fa_IR=FAIL,cases=NF/);
+  }finally{fs.rmSync(dir,{recursive:true,force:true});}
 });

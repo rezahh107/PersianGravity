@@ -1,6 +1,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import {pageErrorOwners} from './vazir-page-events.mjs';
+import {decodeJpeg} from './g013-jpeg-decode.mjs';
 
 export const profiles=['baseline-fa_IR','baseline-en_US','with-vazir-fa_IR','with-vazir-en_US'];
 export const names=['perks-admin'];
@@ -101,9 +102,12 @@ function validateCase(c,key,{files=false,dir=null}={}){
   const file=key+'-'+c.name+'-'+c.width+'.jpg';
   must(c.screenshot===file,'untrusted image path '+k);
   if(files){
-    const bytes=fs.readFileSync(path.join(dir,file));
-    must(bytes.length>100&&bytes[0]===0xff&&bytes[1]===0xd8&&
-      bytes.at(-2)===0xff&&bytes.at(-1)===0xd9,'corrupt genuine screenshot');
+    const image=path.join(dir,file);
+    const stat=fs.lstatSync(image);
+    must(stat.isFile()&&!stat.isSymbolicLink()&&stat.size<=4000000,'corrupt genuine screenshot');
+    let decoded;
+    try{decoded=decodeJpeg(fs.readFileSync(image));}catch{must(false,'corrupt genuine screenshot');}
+    must(decoded.width>=c.width&&decoded.height>=(c.width===1280?900:844),'wrong screenshot viewport geometry');
   }
 
 }
@@ -256,11 +260,11 @@ export function safeSummary(dir,head){
         if(fs.statSync(file).size<=2000000)d=JSON.parse(fs.readFileSync(file,'utf8'));
         if(profileIdentity(d,key,head)&&Array.isArray(d.cases)){
           if(d.cases.some(c=>c?.name==='perks-admin'&&widths.includes(c.width)&&c.status==='FAIL'))kind='FAIL';
-          try{validateReport(d,key,head);kind='PASS';}catch{}
+          try{validateReport(d,key,head,{files:true,dir});kind='PASS';}catch{}
         }else d=null;
       }
     }catch{kind='NOT_PROVEN';d=null;}
-    // P denotes an admitted record, not decoded-image or paired-runtime proof.
+    // P requires an admitted record and clean image; paired-runtime proof stays separate.
     // Reuse the complete individual-case check, without requiring the other
     // case to pass. Ambiguous duplicate observations are not missing records.
     const codes=widths.map(width=>{
@@ -269,7 +273,7 @@ export function safeSummary(dir,head){
       if(rows.length!==1)return 'N';
       const c=rows[0];
       if(c.status==='FAIL')return 'F';
-      try{validateEnvironment(d);validateCase(c,key);return 'P';}catch{return 'N';}
+      try{validateEnvironment(d);validateCase(c,key,{files:true,dir});return 'P';}catch{return 'N';}
     }).join('');
     return key+'='+kind+',cases='+codes+',deferred=DEFERRED_BY_OWNER/NOT_PROVEN';
   }).join(' ');

@@ -218,6 +218,14 @@ jobs:
         with:
           node-version: '22.19.0'
 
+      - name: Install native JPEG decoder for G013 evidence checks
+        shell: bash
+        run: |
+          set -euo pipefail
+          sudo apt-get update
+          sudo apt-get install --yes imagemagick
+          if command -v magick >/dev/null; then magick -version; else convert -version; fi
+
       - name: G013 independent release and publisher falsification tests
         shell: bash
         run: |
@@ -225,6 +233,7 @@ jobs:
           node --check tests/real-integration/vazir-coexistence-browser.mjs
           node --check tests/real-integration/g013-expanded-browser.mjs
           node --check tests/real-integration/g013-expanded-check.mjs
+          node --test tests/real-integration/g013-jpeg-decode.test.mjs
           node --test tests/real-integration/g013-expanded-check.test.mjs
           php -l tests/real-integration/g013-extended-fixture.php
           node --check tests/real-integration/vazir-evidence-check.mjs
@@ -1246,6 +1255,7 @@ jobs:
           // G013_EVIDENCE_GATE_BEGIN
           import fs from 'node:fs';
           import path from 'node:path';
+          import {decodeJpeg} from './tests/real-integration/g013-jpeg-decode.mjs';
           const dir=process.env.WU008_VAZIR_EVIDENCE,head=process.env.WU008_VAZIR_HEAD;
           const fail=m=>{throw Error('G013_PUBLISH_REJECTED: '+m);};
           const ok=(yes,m)=>{if(!yes)fail(m);};
@@ -1765,8 +1775,11 @@ jobs:
             if(entry.name.endsWith('.jpg')){
               ok(links.includes(entry.name),'unlinked JPEG '+entry.name);
               const dimensions=jpegDimensions(data,entry.name);
+              let decoded;
+              try{decoded=decodeJpeg(data);}catch{fail('corrupt JPEG decode '+entry.name);}
+              ok(decoded.width===dimensions.width&&decoded.height===dimensions.height,'JPEG decoded dimensions '+entry.name);
               const viewport=Number(entry.name.match(/-(1280|390)\.jpg$/)?.[1]);
-              ok(dimensions.width>=viewport&&dimensions.height>0,'JPEG geometry '+entry.name);
+              ok(dimensions.width>=viewport&&dimensions.height>=(viewport===1280?900:844),'JPEG geometry '+entry.name);
             }
           }
 

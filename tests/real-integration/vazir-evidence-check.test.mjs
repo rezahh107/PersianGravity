@@ -249,6 +249,14 @@ expectReject('bad Vazir settings',f=>{
   const d=read(f,'vazir-settings.json');d.options.enable_admin=false;
   write(f,'vazir-settings.json',d);
 });
+expectReject('both Core gates reject truncated entropy with intact JPEG header and EOI',f=>{
+  const filename=PROFILES[0]+'-overview-1280.jpg',b=fs.readFileSync(path.join(f.dir,filename));
+  const scan=b.indexOf(Buffer.from([255,218]));const start=scan+2+b.readUInt16BE(scan+2);
+  fs.writeFileSync(path.join(f.dir,filename),Buffer.concat([b.subarray(0,start+4),Buffer.from([255,217])]));
+});
+expectReject('both Core gates reject a genuine JPEG from the wrong viewport',f=>{
+  fs.writeFileSync(path.join(f.dir,PROFILES[0]+'-overview-1280.jpg'),jpegByWidth[390]);
+});
 expectReject('corrupt JPEG missing EOI boundary',f=>{
   const filename=PROFILES[0]+'-overview-1280.jpg';
   const b=fs.readFileSync(path.join(f.dir,filename));
@@ -542,6 +550,7 @@ function isolationScenario(name,mutate,{outcome,rtl='NOT_PROVEN',runtimeExit=0,m
       fs.writeFileSync(stepOutput,'');
       const original=name=>fileURLToPath(new URL(name,import.meta.url));
       fs.copyFileSync(original('./g013-public-evidence-contract.mjs'),path.join(harness,'g013-public-evidence-contract.mjs'));
+      fs.copyFileSync(original('./g013-jpeg-decode.mjs'),path.join(harness,'g013-jpeg-decode.mjs'));
       fs.writeFileSync(path.join(harness,'g013-run-licensed.sh'),`set -euo pipefail
 for key in GITHUB_ENV GITHUB_OUTPUT GITHUB_PATH GITHUB_STEP_SUMMARY GITHUB_STATE; do
   test -z "${'$'}{!key+x}"
