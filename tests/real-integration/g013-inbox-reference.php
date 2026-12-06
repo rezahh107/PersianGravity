@@ -57,20 +57,48 @@ $actual_ids = array_map( 'intval', wp_list_pluck( $rows, 'id' ) );
 $expected_ids = array_column( $expected, 'id' );
 sort( $actual_ids ); sort( $expected_ids );
 if ( count( array_unique( $expected_ids ) ) !== 3 || count( array_unique( $actual_ids ) ) !== count( $actual_ids ) || $expected['alpha']['due'] === $expected['beta']['due'] ) { $reject(); }
-// Preserve the original exact-three assertion. Diagnose a larger valid-looking
-// result without admitting it, so a future repair can use actual evidence.
-if ( $actual_ids !== $expected_ids ) {
-    if ( array_diff( $expected_ids, $actual_ids ) ) {
-        $phase( 'QUERY_MISSING' );
-    } else {
-        $other = array_map( 'intval', array_column( $manifest['g008_flow_entry_detail_candidate_entries'] ?? array(), 'id' ) );
-        $extra = array_diff( $actual_ids, $expected_ids );
-        $phase( array_diff( $extra, $other ) ? 'QUERY_EXTRA_UNKNOWN' : 'QUERY_EXTRA_KNOWN' );
+// The original three fixtures are required. The later Entry Detail lane also
+// creates two entries on this form; the exact actor query may return them.
+// Admit only independently identified, current, compatible fixture records.
+if ( array_diff( $expected_ids, $actual_ids ) ) {
+    $phase( 'QUERY_MISSING' ); $reject();
+}
+$extra = array_values( array_diff( $actual_ids, $expected_ids ) );
+$additional = array();
+if ( $extra ) {
+    $phase( 'QUERY_EXTRA_UNKNOWN' );
+    $candidates = $manifest['g008_flow_entry_detail_candidate_entries'] ?? null;
+    $candidate_id = $manifest['g008_flow_entry_detail_candidate_entry_id'] ?? null;
+    $range_id = $manifest['g008_flow_entry_detail_range_entry_id'] ?? null;
+    $step_id = $manifest['g008_flow_entry_detail_candidate_step_id'] ?? null;
+    if ( ! is_array( $candidates ) || count( $candidates ) !== 2 || ! is_int( $candidate_id ) || ! is_int( $range_id ) || ! is_int( $step_id ) || min( $candidate_id, $range_id, $step_id ) < 1 || $candidate_id === $range_id || array_intersect( array( $candidate_id, $range_id ), $expected_ids ) ) { $reject(); }
+    $markers = array( $candidate_id => 'entry-detail-candidate', $range_id => 'entry-detail-range-fallback' );
+    $by_id = array();
+    foreach ( $candidates as $candidate ) {
+        $id = $candidate['id'] ?? null;
+        if ( ! is_int( $id ) || ! isset( $markers[$id] ) || isset( $by_id[$id] ) ) { $reject(); }
+        $by_id[$id] = $candidate;
     }
-    $reject();
+    if ( array_diff( $extra, array_keys( $by_id ) ) ) { $reject(); }
+    $phase( 'QUERY_EXTRA_KNOWN' );
+    foreach ( $extra as $id ) {
+        $candidate = $by_id[$id];
+        $entry = GFAPI::get_entry( $id );
+        if ( is_wp_error( $entry ) || ! is_array( $entry ) || (int) ( $entry['id'] ?? 0 ) !== $id || (int) ( $entry['form_id'] ?? 0 ) !== $form_id || ( $entry['1'] ?? null ) !== $markers[$id] || ( $entry['date_created'] ?? null ) !== ( $candidate['date_created'] ?? null ) || ! is_string( $candidate['date_created'] ?? null ) ) { $reject(); }
+        // Unlike alpha/beta/gamma, the residual fixture sets the final status
+        // and current step directly, not the per-user pending meta. Do not
+        // invent an assignee-meta requirement the actual fixture never sets.
+        if ( 'pending' !== ( $candidate['workflow_final_status'] ?? null ) || 'pending' !== gform_get_meta( $id, 'workflow_final_status' ) || $step_id !== ( $candidate['workflow_step'] ?? null ) || $step_id !== (int) gform_get_meta( $id, 'workflow_step' ) || ! is_int( $candidate['workflow_timestamp'] ?? null ) || $candidate['workflow_timestamp'] !== (int) gform_get_meta( $id, 'workflow_timestamp' ) ) { $reject(); }
+        $step = $api->get_current_step( $entry );
+        if ( ! $step || empty( $step->due_date ) ) { $reject(); }
+        $assignees = array_map( static function ( $assignee ) { return $assignee->get_key(); }, $step->get_assignees() );
+        $due = (int) $step->get_due_date_timestamp();
+        if ( ! in_array( 'user_id|1', $assignees, true ) || $due <= 0 || $due !== ( $candidate['due_timestamp'] ?? null ) || in_array( $due, array( $expected['alpha']['due'], $expected['beta']['due'] ), true ) ) { $reject(); }
+        $additional[] = array( 'id' => $id, 'due' => $due );
+    }
 }
 $phase( 'WRITE' );
 $key = strtolower( str_replace( '_', '-', $profile ) ) . '-' . $locale;
-$record = array( 'schema' => 'g013-inbox-reference-v1', 'head' => $head, 'snapshot' => $snapshot, 'profile' => $profile, 'locale' => $locale, 'actor' => 1, 'form' => $form_id, 'fixtures' => $expected );
+$record = array( 'schema' => 'g013-inbox-reference-v2', 'head' => $head, 'snapshot' => $snapshot, 'profile' => $profile, 'locale' => $locale, 'actor' => 1, 'form' => $form_id, 'fixtures' => $expected, 'additional' => $additional, 'query_ids' => $actual_ids );
 $payload = wp_json_encode( $record, JSON_UNESCAPED_SLASHES );
 if ( ! is_string( $payload ) || file_put_contents( $dir . '/g013-inbox-reference-' . $key . '.json', $payload ) !== strlen( $payload ) ) { $reject(); }

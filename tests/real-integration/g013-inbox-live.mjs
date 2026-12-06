@@ -14,9 +14,12 @@ const read=file=>JSON.parse(fs.readFileSync(file,'utf8'));
 export function loadInboxReference(dir,head,snapshot,profile,locale){
   const ref=read(path.join(dir,'g013-inbox-reference-'+key(profile,locale)+'.json'));
   need(profiles.includes(profile)&&locales.includes(locale)&&/^[a-f0-9]{40}$/.test(head)&&/^[a-f0-9]{64}$/.test(snapshot));
-  need(ref.schema==='g013-inbox-reference-v1'&&ref.head===head&&ref.snapshot===snapshot&&ref.profile===profile&&ref.locale===locale&&ref.actor===1&&pos(ref.form));
+  need(ref.schema==='g013-inbox-reference-v2'&&ref.head===head&&ref.snapshot===snapshot&&ref.profile===profile&&ref.locale===locale&&ref.actor===1&&pos(ref.form));
   const f=ref.fixtures;
   need(f&&Object.keys(f).length===3&&['alpha','beta','gamma'].every(k=>f[k]&&pos(f[k].id))&&ids(Object.values(f).map(x=>x.id))&&pos(f.alpha.due)&&pos(f.beta.due)&&f.gamma.due===0&&f.alpha.due!==f.beta.due);
+  const additional=ref.additional;
+  need(Array.isArray(additional)&&additional.length<=2&&additional.every(x=>x&&pos(x.id)&&pos(x.due)&&![f.alpha.due,f.beta.due].includes(x.due)));
+  need(same(ref.query_ids,[...Object.values(f),...additional].map(x=>x.id)));
   return ref;
 }
 // Read from the actual owned rendered center-row DOM, not initial rowData.
@@ -76,7 +79,7 @@ export function checkMatrix(dir,head,snapshot){
   let count=0,baseline=null;
   for(const profile of profiles)for(const locale of locales){
     const ref=loadInboxReference(dir,head,snapshot,profile,locale);
-    if(baseline)need(ref.form===baseline.form&&['alpha','beta','gamma'].every(k=>ref.fixtures[k].id===baseline.fixtures[k].id&&ref.fixtures[k].due===baseline.fixtures[k].due));
+    if(baseline)need(ref.form===baseline.form&&['alpha','beta','gamma'].every(k=>ref.fixtures[k].id===baseline.fixtures[k].id&&ref.fixtures[k].due===baseline.fixtures[k].due)&&same(ref.query_ids,baseline.query_ids)&&ref.additional.length===baseline.additional.length&&ref.additional.every(x=>baseline.additional.some(y=>y.id===x.id&&y.due===x.due)));
     else baseline=ref;
     validateInboxWitness(read(path.join(dir,'g013-inbox-live-'+key(profile,locale)+'.json')),ref);
     count+=4;
