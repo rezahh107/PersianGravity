@@ -113,10 +113,10 @@ test('PHP fixture writer fails on real write errors and encoding failure instead
 test('A03 aggregate gate rejects either a retained producer or independent validator failure',()=>{
   const tail=runner.slice(runner.lastIndexOf('phase EXPANDED_VALIDATION'));
   assert.ok(tail.includes('g013-expanded-check.mjs check "$WU008_ARTIFACT_DIR/g013-acceptance-private" "$WU008_PGR_SHA" "$evidence_dir"'));
-  for(const [producer,validator,grid,expected] of [[0,0,0,0],[1,0,0,1],[0,1,0,1],[1,1,0,1],[0,0,1,1],[1,1,1,1]]){
-    const script='set -euo pipefail\nexpanded_failed="$1"; CHECK_RC="$2"; grid_failed="$3"; WU008_ARTIFACT_DIR=fixture; WU008_PGR_SHA=fixture; evidence_dir=fixture-core\n'+
+  for(const [producer,validator,grid,glyph,expected] of [[0,0,0,0,0],[1,0,0,0,1],[0,1,0,0,1],[1,1,0,0,1],[0,0,1,0,1],[1,1,1,0,1],[0,0,0,1,1],[1,1,1,1,1]]){
+    const script='set -euo pipefail\nexpanded_failed="$1"; CHECK_RC="$2"; grid_failed="$3"; glyph_failed="$4"; WU008_ARTIFACT_DIR=fixture; WU008_PGR_SHA=fixture; evidence_dir=fixture-core\n'+
       'phase() { printf "%s\\n" "$1"; }\nnode() { printf "CHECK_EXECUTED\\n"; return "$CHECK_RC"; }\n'+tail;
-    const result=bash(script,[String(producer),String(validator),String(grid)]);
+    const result=bash(script,[String(producer),String(validator),String(grid),String(glyph)]);
     assert.equal(result.status,expected,result.stderr);
     assert.match(result.stdout,/CHECK_EXECUTED/);
     assert.equal(result.stdout.includes('COMPLETE'),expected===0);

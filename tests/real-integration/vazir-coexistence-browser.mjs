@@ -1,3 +1,5 @@
+import {officialVazirFaces} from './g013-official-glyph-adapter.mjs';
+import {captureOwnedGlyph,targetSelector,writeOwnedGlyphWitness} from './g013-owned-glyph-witness.mjs';
 import {loadInboxReference,observeInboxInteraction,writeInboxWitness} from './g013-inbox-live.mjs';
 import {verifiedVazirFontDigests,observeVazirFontSources} from './g013-font-origin.mjs';
 import { observePageEvents,finishPageObservation } from './vazir-page-events.mjs';
@@ -45,6 +47,11 @@ const pages = [
 const expectedVazirFonts=verifiedVazirFontDigests(process.env.WU008_PACKAGE_DIR,profile);
 const inboxReference=loadInboxReference(process.env.WU008_PACKAGE_DIR,process.env.WU008_PGR_SHA,process.env.WU008_G013_DB_SNAPSHOT_SHA,profile,locale);
 const inboxCases=[];
+// Initial bounded owned-target proof, not all G013 scene coverage.
+const glyphRequired=profile==='WITH_VAZIR'&&locale==='fa_IR';
+let glyphFaces=[];
+if(glyphRequired){try{glyphFaces=officialVazirFaces(process.env.WU008_PACKAGE_DIR,process.env.WU008_WP_PATH,origin);}catch{ /* Capture all scenes; private glyph gate rejects unproved install identity. */ }}
+const glyphCases=[];
 const browser = await chromium.launch({headless:true});
 const result = {schema:'g013-vazir-coexistence-v1',exact_head:process.env.WU008_PGR_SHA,
   persiangravity_version:process.env.WU008_PGR_VERSION,
@@ -314,7 +321,12 @@ try {
         observed.rtl_diagnostic.html_root_ltr_anomaly=true;
       if (['overview','gravity-form','gravityview','gravityperks'].includes(spec.name)) {
         const image=prefix + '-' + spec.name + '-' + width + '.jpg';
-        await page.screenshot({path:path.join(root,image),type:'jpeg',quality:76,fullPage:true});
+        if(glyphRequired&&targetSelector(spec.name,Number(manifest.form_id))){
+          glyphCases.push(await captureOwnedGlyph(page,{surface:spec.name,width,formId:Number(manifest.form_id),
+            imageDir:root,image,expected:glyphFaces,fontSources}));
+          writeOwnedGlyphWitness(process.env.WU008_PACKAGE_DIR,{head:process.env.WU008_PGR_SHA,
+            snapshot:process.env.WU008_G013_DB_SNAPSHOT_SHA,formId:Number(manifest.form_id),observations:glyphCases});
+        }else await page.screenshot({path:path.join(root,image),type:'jpeg',quality:76,fullPage:true});
         observed.image=image;
       }
       await fontSources.settle();

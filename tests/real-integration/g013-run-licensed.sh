@@ -218,6 +218,10 @@ grid_failed=0
 if ! node tests/real-integration/g013-inbox-live.mjs check "$WU008_PACKAGE_DIR" "$WU008_PGR_SHA" "$WU008_G013_DB_SNAPSHOT_SHA" > "$WU008_PACKAGE_DIR/g013-grid-safe.txt"; then
   grid_failed=1
 fi
+glyph_failed=0
+if ! node tests/real-integration/g013-owned-glyph-witness.mjs check "$WU008_PACKAGE_DIR" "$WU008_PGR_SHA" "$WU008_G013_DB_SNAPSHOT_SHA" "$WU008_MANIFEST_PATH" "$evidence_dir" > "$WU008_PACKAGE_DIR/g013-glyph-safe.txt"; then
+  glyph_failed=1
+fi
 phase EXPANDED_VALIDATION
 if ! node tests/real-integration/g013-expanded-check.mjs check "$WU008_ARTIFACT_DIR/g013-acceptance-private" "$WU008_PGR_SHA" "$evidence_dir"; then
   expanded_failed=1
@@ -229,6 +233,11 @@ fi
 if (( grid_failed != 0 )); then
   phase GRID_LIVE_VALIDATION
   echo 'G013_INBOX_LIVE_NOT_PROVEN: retained Grid interaction evidence incomplete' >&2
+  exit 1
+fi
+if (( glyph_failed != 0 )); then
+  phase INDEPENDENT_GATE
+  echo 'G013_SCOPED_GLYPH_WITNESS_NOT_PROVEN' >&2
   exit 1
 fi
 phase COMPLETE

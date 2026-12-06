@@ -242,6 +242,9 @@ jobs:
           node --test tests/real-integration/vazir-evidence-check.test.mjs
           node --test tests/real-integration/g013-safe-qualification-diagnostic.test.mjs
           node --test tests/real-integration/g013-run-licensed.test.mjs
+          command -v fc-scan >/dev/null
+          node --check tests/real-integration/g013-owned-glyph-witness.mjs
+          node --test tests/real-integration/g013-owned-glyph-witness-record.test.mjs
 
       - name: Build and bind installable PersianGravity package from exact current Head
         id: pgr_package
@@ -1829,6 +1832,12 @@ jobs:
             grid_code='(PASS|EMPTY|ROW_ID|INITIAL_STATE|SEARCH_MISSING|SEARCH_MULTIPLE|SEARCH_HIDDEN|SEARCH_NONEMPTY|FOCUS|ALPHA_INPUT|ALPHA_ROWS|BETA_INPUT|BETA_ROWS|ALPHA_CONFIG_ABSENT|BETA_CONFIG_ABSENT|DUE_COLUMN_ABSENT|REF_MISSING|REF_INVALID|REF_DRIFT|WITNESS_MISSING|WITNESS_INVALID)'
             grid_cases="${grid_code}(,${grid_code}){3}"
             publish_g013_safe_summary "$safe_grid" "^G013 grid baseline-fa_IR=${grid_cases} baseline-en_US=${grid_cases} with-vazir-fa_IR=${grid_cases} with-vazir-en_US=${grid_cases}$" 2>>"$private_dir/diagnostics.log" || :
+          fi
+          # Scoped glyph diagnostics contain exactly four fixed status enums, not raw scenes.
+          safe_glyph="$private_dir/packages/g013-glyph-safe.txt"
+          if [[ -f "$safe_glyph" && ! -L "$safe_glyph" ]]; then
+            glyph_code='(PASS|INVALID|FAIL_WRONG_FONT|INPUT|EXPECTED_IDENTITY|EVENT_IDENTITY|AMBIGUOUS_EVENT|UNACCOUNTED_LOADED_FACE|UNACCOUNTED_EVENT|RIVAL_OR_UNVERIFIED_SOURCE|NO_OFFICIAL_FACE|EVENT_OVERFLOW|FONT_INVENTORY_CHANGED|OWNER_NOT_UNIQUE|OWNER_UNAVAILABLE|OWNER_SCAN_UNAVAILABLE|NO_VISIBLE_PERSIAN_TEXT_OR_DIGITS|MIXED_OR_MISSING_FONT_RUN|OBSERVATION_ERROR|INSTALL_IDENTITY)'
+            publish_g013_safe_summary "$safe_glyph" "^G013 scoped_glyph ${glyph_code}(,${glyph_code}){3}$" 2>>"$private_dir/diagnostics.log" || :
           fi
           # Private G013 scenes never enter public artifacts. Disclose only
           # fixed case identities and enum status after validating the entire line.

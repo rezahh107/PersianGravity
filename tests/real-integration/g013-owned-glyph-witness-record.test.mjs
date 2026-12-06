@@ -1,0 +1,58 @@
+// Fast CI controls for the new private reader; no synthetic browser runtime or vendor substitute.
+import {test} from 'node:test';
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import path from 'node:path';
+import crypto from 'node:crypto';
+import {tmpdir} from 'node:os';
+import {spawnSync} from 'node:child_process';
+import {writeOwnedGlyphWitness,checkOwnedGlyphFiles,inspectOwnedGlyphWitness} from './g013-owned-glyph-witness.mjs';
+const head='a'.repeat(40),snapshot='b'.repeat(64),formId=15;
+test('exact scoped inventory, actual file hashes and counts are mandatory; no raw payload in CLI summary',()=>{
+ const dir=fs.mkdtempSync(path.join(tmpdir(),'g013-glyph-reader-'));
+ try{
+  const observations=['overview','gravity-form'].flatMap(surface=>[1280,390].map(width=>{
+   const image='with-vazir-fa_IR-'+surface+'-'+width+'.jpg';
+   // File-identity-only fixtures; separate existing decoder tests enforce JPEG.
+   const bytes=Buffer.from(image);fs.writeFileSync(path.join(dir,image),bytes);
+   return {surface,width,image,formId:surface==='gravity-form'?formId:null,imageSha256:crypto.createHash('sha256').update(bytes).digest('hex'),status:'SOURCE_AND_TEXT_RUN_PASS',reason:'ALL_TARGET_TEXT_RUNS',counts:{eligible:1,proven:1,ambiguous:0,wrong:0}};
+  }));
+  const manifest=path.join(dir,'manifest.json');fs.writeFileSync(manifest,JSON.stringify({persiangravity_source_commit:head,form_id:formId}));
+  writeOwnedGlyphWitness(dir,{head,snapshot,formId,observations});
+  assert.deepEqual(checkOwnedGlyphFiles(dir,head,snapshot,manifest,dir),{codes:Array(4).fill('PASS'),complete:true});
+  const doc=JSON.parse(fs.readFileSync(path.join(dir,'g013-owned-glyph-witness.json'),'utf8'));
+  const check=x=>inspectOwnedGlyphWitness(x,{head,snapshot,formId,imageDir:dir});
+  for(const mutate of [d=>d.head='c'.repeat(40),d=>d.snapshot='c'.repeat(64),d=>d.locale='en_US',d=>d.observations.pop(),d=>d.observations[1]=d.observations[0]]){const d=structuredClone(doc);mutate(d);assert.throws(()=>check(d));}
+  for(const mutate of [d=>d.observations[0].counts.eligible=0,d=>d.observations[0].counts.ambiguous=1,d=>d.observations[0].counts.wrong=1,d=>d.observations[0].image='../private.jpg',d=>d.observations[2].formId=99,d=>d.observations[0].reason='PRIVATE_CANARY',d=>d.observations[0].status='PASS']){const d=structuredClone(doc);mutate(d);assert.equal(check(d).complete,false);}
+  const partial=structuredClone(doc);partial.observations[0].status='NOT_PROVEN';partial.observations[0].reason='NO_VISIBLE_PERSIAN_TEXT_OR_DIGITS';assert.deepEqual(check(partial).codes,['NO_VISIBLE_PERSIAN_TEXT_OR_DIGITS','PASS','PASS','PASS']);
+  fs.appendFileSync(path.join(dir,observations[0].image),'stale');assert.equal(check(doc).codes[0],'INVALID');
+ }finally{fs.rmSync(dir,{recursive:true,force:true});}
+});
+
+// Exercise the actual shared publication consumer and exact new closed grammar.
+test('actual workflow scoped glyph consumer preserves the qualification verdict and rejects unvalidated bytes',()=>{
+ const workflow=fs.readFileSync(new URL('../../.github/workflows/wu008-real-integration.yml',import.meta.url),'utf8');
+ const start=workflow.indexOf('          # Validate the entire bounded byte sequence');
+ const end=workflow.indexOf('          # Private G013 scenes never enter public artifacts.',start);
+ assert.ok(start>=0&&end>start);
+ const block=workflow.slice(start,end).replace(/^          /gm,'');
+ const dir=fs.mkdtempSync(path.join(tmpdir(),'g013-glyph-publication-'));
+ try{
+  const packages=path.join(dir,'packages'),file=path.join(packages,'g013-glyph-safe.txt'),summary=path.join(dir,'summary');
+  fs.mkdirSync(packages);
+  const good='G013 scoped_glyph PASS,OWNER_NOT_UNIQUE,FAIL_WRONG_FONT,INVALID\n';
+  const run=(bytes,want,rc,sink=summary)=>{
+   fs.rmSync(file,{force:true});fs.writeFileSync(summary,'');if(bytes!==null)fs.writeFileSync(file,bytes);
+   const r=spawnSync('bash',['-c','set -euo pipefail\nprivate_dir="$1"; GITHUB_STEP_SUMMARY="$2"; qualification_rc="$3"\n'+block+'\nexit "$qualification_rc"','fixture',dir,sink,String(rc)],{encoding:'utf8'});
+   assert.equal(r.status,rc);assert.equal(r.stdout,want);assert.equal(r.stderr,'');
+   assert.equal(fs.readFileSync(summary,'utf8'),sink===summary?want:'');
+  };
+  for(const rc of [0,7]){
+   run(good,good,rc);run(good,good,rc,dir);
+   for(const bad of [null,'',good.trimEnd(),good+'PRIVATE_CANARY\n',good+'\n',good.replace('\n','\r\n'),good.replace('\n','\0\n'),good.replace('INVALID','PRIVATE_CANARY'),good.replace(',INVALID',''),good.replace('INVALID','INVALID,PASS'),good+'x'.repeat(16386)])run(bad,'',rc);
+  }
+  fs.rmSync(file,{force:true});fs.writeFileSync(path.join(dir,'target'),good);fs.symlinkSync(path.join(dir,'target'),file);
+  const symlink=spawnSync('bash',['-c','set -euo pipefail\nprivate_dir="$1"; GITHUB_STEP_SUMMARY="$2"\n'+block+'\nexit 7','fixture',dir,summary],{encoding:'utf8'});
+  assert.equal(symlink.status,7);assert.equal(symlink.stdout,'');
+ }finally{fs.rmSync(dir,{recursive:true,force:true});}
+});

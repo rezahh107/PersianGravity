@@ -51,6 +51,7 @@ async function boundedBody(response){
 export function observeVazirFontSources(page,origin,expected){
   if(!(expected instanceof Map)||new URL(origin).origin!==origin)throw rejected();
   const pending=new Set();
+  const verifiedUrls=new Set();
   let failed=false,seen=0,verified=0;
   const onResponse=response=>{
     const raw=response.url();
@@ -60,7 +61,7 @@ export function observeVazirFontSources(page,origin,expected){
     if(seen>100||!digest||response.status()!==200){failed=true;return;}
     const job=boundedBody(response).then(bytes=>{
       if(!Buffer.isBuffer(bytes)||bytes.length<48||sha(bytes)!==digest)failed=true;
-      else verified++;
+      else {verified++;verifiedUrls.add(raw);}
     }).catch(()=>{failed=true;});
     pending.add(job);
     job.then(()=>pending.delete(job));
@@ -73,7 +74,7 @@ export function observeVazirFontSources(page,origin,expected){
     while(pending.size)await Promise.all([...pending]);
     if(failed||seen!==verified)throw rejected();
   };
-  return {settle,stop,async finish({requireFont=false}={}){
+  return {settle,stop,async verifiedSources(){await settle();return new Set(verifiedUrls);},async finish({requireFont=false}={}){
     try{
       if(!page.isClosed())throw rejected();
       await settle();
