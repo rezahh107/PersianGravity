@@ -1833,10 +1833,10 @@ jobs:
             grid_cases="${grid_code}(,${grid_code}){3}"
             publish_g013_safe_summary "$safe_grid" "^G013 grid baseline-fa_IR=${grid_cases} baseline-en_US=${grid_cases} with-vazir-fa_IR=${grid_cases} with-vazir-en_US=${grid_cases}$" 2>>"$private_dir/diagnostics.log" || :
           fi
-          # Scoped glyph diagnostics contain exactly four fixed status enums, not raw scenes.
+          # Scoped glyph diagnostics contain exactly fourteen fixed status enums, not raw scenes.
           safe_glyph="$private_dir/packages/g013-glyph-safe.txt"
           if [[ -f "$safe_glyph" && ! -L "$safe_glyph" ]]; then
-            glyph_code='(PASS|INVALID|FAIL_WRONG_FONT|INPUT|EXPECTED_IDENTITY|EVENT_IDENTITY|AMBIGUOUS_EVENT|UNACCOUNTED_LOADED_FACE|UNACCOUNTED_EVENT|SOURCE_UNKNOWN|SOURCE_UNVERIFIED|DESCRIPTOR_MISMATCH|PLATFORM_NAME_MISMATCH|FACE_COUNT_MISMATCH|RIVAL_OR_UNVERIFIED_SOURCE|NO_OFFICIAL_FACE|EVENT_OVERFLOW|FONT_INVENTORY_CHANGED|OWNER_NOT_UNIQUE|OWNER_UNAVAILABLE|OWNER_SCAN_UNAVAILABLE|NO_VISIBLE_PERSIAN_TEXT_OR_DIGITS|MIXED_OR_MISSING_FONT_RUN|OBSERVATION_ERROR|INSTALL_IDENTITY|REFERENCE_SETUP|REFERENCE_LOAD|REFERENCE_EVENT|REFERENCE_GLYPH)'
+            glyph_code='(PASS|INVALID|FAIL_WRONG_FONT|FAIL_NATIVE_RTL_HEADING_RULE|INPUT|EXPECTED_IDENTITY|EVENT_IDENTITY|AMBIGUOUS_EVENT|UNACCOUNTED_LOADED_FACE|UNACCOUNTED_EVENT|SOURCE_UNKNOWN|SOURCE_UNVERIFIED|DESCRIPTOR_MISMATCH|PLATFORM_NAME_MISMATCH|FACE_COUNT_MISMATCH|RIVAL_OR_UNVERIFIED_SOURCE|NO_OFFICIAL_FACE|EVENT_OVERFLOW|FONT_INVENTORY_CHANGED|OWNER_NOT_UNIQUE|OWNER_UNAVAILABLE|OWNER_SCAN_UNAVAILABLE|NO_VISIBLE_PERSIAN_TEXT_OR_DIGITS|MIXED_OR_MISSING_FONT_RUN|OBSERVATION_ERROR|INSTALL_IDENTITY|REFERENCE_SETUP|REFERENCE_LOAD|REFERENCE_EVENT|REFERENCE_GLYPH)'
             publish_g013_safe_summary "$safe_glyph" "^G013 scoped_glyph ${glyph_code}(,${glyph_code}){13}$" 2>>"$private_dir/diagnostics.log" || :
           fi
           # Private G013 scenes never enter public artifacts. Disclose only

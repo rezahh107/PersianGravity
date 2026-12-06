@@ -6,7 +6,7 @@ import path from 'node:path';
 import crypto from 'node:crypto';
 import {tmpdir} from 'node:os';
 import {spawnSync} from 'node:child_process';
-import {writeOwnedGlyphWitness,checkOwnedGlyphFiles,inspectOwnedGlyphWitness,glyphImageDirectory} from './g013-owned-glyph-witness.mjs';
+import {writeOwnedGlyphWitness,checkOwnedGlyphFiles,inspectOwnedGlyphWitness,glyphImageDirectory,nativeHeadingCascade} from './g013-owned-glyph-witness.mjs';
 const head='a'.repeat(40),snapshot='b'.repeat(64),formId=15;
 const surfaces=['overview','gravity-form','settings','scanner','system-status','gravity-flow','flow-frontend'];
 const count=surfaces.length*2;
@@ -35,6 +35,12 @@ test('exact scoped inventory, actual file hashes and counts are mandatory; no ra
   for(const mutate of [d=>d.observations[0].counts.eligible=0,d=>d.observations[0].counts.ambiguous=1,d=>d.observations[0].counts.wrong=1,d=>d.observations[0].image='../private.jpg',d=>d.observations[2].formId=99,d=>d.observations[0].reason='PRIVATE_CANARY',d=>d.observations[0].status='PASS']){const d=structuredClone(doc);mutate(d);assert.equal(check(d).complete,false);}
   const partial=structuredClone(doc);partial.observations[0].status='NOT_PROVEN';partial.observations[0].reason='NO_VISIBLE_PERSIAN_TEXT_OR_DIGITS';assert.deepEqual(check(partial).codes,firstFour(['NO_VISIBLE_PERSIAN_TEXT_OR_DIGITS','PASS','PASS','PASS']));
   for(const reason of ['SOURCE_UNKNOWN','SOURCE_UNVERIFIED','DESCRIPTOR_MISMATCH','PLATFORM_NAME_MISMATCH','FACE_COUNT_MISMATCH','REFERENCE_SETUP','REFERENCE_LOAD','REFERENCE_EVENT','REFERENCE_GLYPH']){partial.observations[0].reason=reason;assert.deepEqual(check(partial).codes,firstFour([reason,'PASS','PASS','PASS']));}
+  const native=structuredClone(doc);
+  Object.assign(native.observations[4],{status:'FAIL',reason:'WRONG_FONT_NATIVE_RTL_HEADING',counts:{eligible:1,proven:0,ambiguous:0,wrong:1}});
+  assert.equal(check(native).codes[4],'FAIL_NATIVE_RTL_HEADING_RULE');assert.equal(check(native).complete,false);
+  const wrongCounts=structuredClone(native);wrongCounts.observations[4].counts.wrong=0;assert.equal(check(wrongCounts).codes[4],'INVALID');
+  const wrongSurface=structuredClone(doc);Object.assign(wrongSurface.observations[0],{status:'FAIL',reason:'WRONG_FONT_NATIVE_RTL_HEADING',counts:{eligible:1,proven:0,ambiguous:0,wrong:1}});assert.equal(check(wrongSurface).codes[0],'INVALID');
+  native.observations[4].status='NOT_PROVEN';assert.equal(check(native).codes[4],'INVALID');
   const extra=doc.observations[4],extraFile=path.join(glyphImageDirectory(extra.surface,dir,dir),extra.image);
   for(const bytes of [Buffer.from('not a jpeg'),jpeg(390)]){
    const d=structuredClone(doc);fs.writeFileSync(extraFile,bytes);d.observations[4].imageSha256=crypto.createHash('sha256').update(bytes).digest('hex');assert.equal(check(d).codes[4],'INVALID');
@@ -64,6 +70,7 @@ test('actual workflow scoped glyph consumer preserves the qualification verdict 
   };
   for(const rc of [0,7]){
    run(good,good,rc);run(good,good,rc,dir);
+   const native=good.replace('FAIL_WRONG_FONT','FAIL_NATIVE_RTL_HEADING_RULE');run(native,native,rc);run(native.replace('FAIL_NATIVE_RTL_HEADING_RULE','FAIL_NATIVE_RTL_HEADING_RULE_PRIVATE_CANARY'),'',rc);
    for(const reason of ['SOURCE_UNKNOWN','SOURCE_UNVERIFIED','DESCRIPTOR_MISMATCH','PLATFORM_NAME_MISMATCH','FACE_COUNT_MISMATCH','REFERENCE_SETUP','REFERENCE_LOAD','REFERENCE_EVENT','REFERENCE_GLYPH']){
     const line=good.replace('OWNER_NOT_UNIQUE',reason);run(line,line,rc);run(line.replace(reason,reason+'_PRIVATE_CANARY'),'',rc);
    }
@@ -93,4 +100,22 @@ test('exact loaded-face multiset admits identical official copies and byte-deriv
  assert.equal(check([{...event,platformFontFamily:'Unrelated'}],[loaded]).reason,'PLATFORM_NAME_MISMATCH');
  assert.equal(check([event,{...event,platformFontFamily:'ProbePersian'}],[loaded,loaded]).reason,'PLATFORM_NAME_MISMATCH');
  assert.equal(check([event,{...event,fontFamily:'Rival',src:'data:font/woff2;base64,AAAA'}],[loaded,{...loaded,family:'Rival'}]).reason,'SOURCE_UNKNOWN');
+});
+
+// Synthetic CSSOM source/ownership controls, not a real WordPress observation.
+test('native RTL heading diagnostic requires exact owner, active native rule and observed computed cascade',async()=>{
+ const {runInNewContext}=await import('node:vm');
+ const native='https://fixture.invalid/wp-admin/css/l10n-rtl.min.css';
+ const check=(options={})=>{
+  const wrap={fontFamily:'Vazirmatn, sans-serif'},parent={fontFamily:'Vazirmatn, sans-serif'};
+  const h={tagName:'H1',childElementCount:0,fontFamily:'Arial, sans-serif',parentElement:parent,closest:()=>wrap,matches:()=>true};
+  Object.assign(h,options.heading??{});Object.assign(parent,options.parent??{});
+  const rule={type:1,selectorText:'.rtl h1,.rtl h2,.rtl h3,.rtl h4,.rtl h5,.rtl h6',style:{getPropertyValue:()=>options.value??'Arial, sans-serif',getPropertyPriority:()=>options.priority??''}};
+  const sheet={href:options.href??native,ownerNode:{tagName:options.tag??'LINK'},disabled:options.disabled??false,media:{mediaText:options.media??''},cssRules:options.rules??[rule]};
+  const sandbox={document:{querySelectorAll:()=>options.duplicate?[h,h]:[h],styleSheets:options.sheets??[sheet]},location:{origin:'https://fixture.invalid'},getComputedStyle:e=>e,matchMedia:()=>({matches:false}),URL};
+  return runInNewContext('('+nativeHeadingCascade.toString()+')(".wrap.pgr-admin > h1")',sandbox);
+ };
+ assert.equal(check(),true);
+ assert.equal(check({href:'https://fixture.invalid/wp-admin/load-styles.php?dir=rtl&load%5Bchunk_0%5D=common,l10n'}),true);
+ for(const o of [{href:'https://other.invalid/wp-admin/css/l10n-rtl.css'},{href:'https://fixture.invalid/wp-admin/load-styles.php?dir=rtl&load=common'},{href:'https://fixture.invalid/wp-content/plugins/other/l10n-rtl.css'},{tag:'STYLE'},{disabled:true},{media:'print'},{rules:[]},{value:'serif'},{priority:'important'},{duplicate:true},{heading:{tagName:'P'}},{heading:{childElementCount:1}},{heading:{fontFamily:'Vazirmatn, sans-serif'}},{parent:{fontFamily:'Arial, sans-serif'}}])assert.equal(check(o),false,JSON.stringify(o));
 });
