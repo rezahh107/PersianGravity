@@ -37,8 +37,57 @@ export function facesFromVerifiedInstall(wpRoot,origin,digests){
     return {family:'Vazirmatn',weight,style:'normal',stretch:'normal',unicodeRange:'U+0-10FFFF',source:new URL(pathname,origin).href,familyName:familyNames[0],familyNames,postScriptName:match[2]};
   });
 }
-export function officialVazirFaces(packageDir,wpRoot,origin){
-  return facesFromVerifiedInstall(wpRoot,origin,verifiedVazirFontDigests(packageDir,'WITH_VAZIR'));
+// Browser-local independent reference: no WordPress DOM, no network, one
+// digest-verified font per fresh document. CDP event and glyph names are
+// different observations; do not assume either equals a Fontconfig alias.
+export async function browserFacesFromVerifiedInstall(browser,wpRoot,origin,digests){
+  const installed=facesFromVerifiedInstall(wpRoot,origin,digests);
+  let phase='REFERENCE_SETUP',context;
+  try{
+    context=await browser.newContext({offline:true});
+    const result=[];
+    for(const f of installed){
+      phase='REFERENCE_SETUP';
+      const pathname=new URL(f.source).pathname;
+      const bytes=fs.readFileSync(path.join(wpRoot,pathname.slice(1)));
+      need(digest(bytes)===digests.get(pathname));
+      const src='data:font/woff2;base64,'+bytes.toString('base64');
+      const page=await context.newPage();
+      let cdp;
+      try{
+        phase='REFERENCE_LOAD';
+        await page.setContent(`<style>@font-face{font-family:Vazirmatn;font-style:normal;font-weight:${f.weight};font-display:swap;src:url('${src}') format('woff2')}#target{font-family:Vazirmatn;font-weight:${f.weight};font-size:24px}</style><p id="target" lang="fa" dir="rtl">سلام فارسی ۱۲۳۴۵</p>`);
+        const loaded=await page.evaluate(async weight=>{
+          const faces=await document.fonts.load(weight+' 24px Vazirmatn','سلام فارسی ۱۲۳۴۵');
+          await document.fonts.ready;
+          return {selected:faces.length,all:[...document.fonts].map(x=>({family:x.family,weight:x.weight,style:x.style,stretch:x.stretch,unicodeRange:x.unicodeRange,status:x.status}))};
+        },f.weight);
+        need(loaded.selected===1&&loaded.all.length===1&&loaded.all[0].status==='loaded'&&['family','weight','style','stretch','unicodeRange'].every(k=>loaded.all[0][k]===f[k]));
+        phase='REFERENCE_EVENT';
+        cdp=await context.newCDPSession(page);
+        const events=[];
+        cdp.on('CSS.fontsUpdated',({font})=>{if(font)events.push(font);});
+        await cdp.send('DOM.enable');await cdp.send('CSS.enable');
+        const {root}=await cdp.send('DOM.getDocument',{depth:0});
+        const {nodeIds}=await cdp.send('DOM.querySelectorAll',{nodeId:root.nodeId,selector:'#target'});
+        need(nodeIds.length===1);
+        const {fonts}=await cdp.send('CSS.getPlatformFontsForNode',{nodeId:nodeIds[0]});
+        need(events.length===1&&events[0].src===src&&events[0].fontFamily===f.family&&events[0].fontWeight===f.weight&&events[0].fontStyle===f.style&&events[0].fontStretch===f.stretch&&events[0].unicodeRange===f.unicodeRange);
+        phase='REFERENCE_GLYPH';
+        need(fonts.length===1&&fonts[0].isCustomFont===true&&Number.isSafeInteger(fonts[0].glyphCount)&&fonts[0].glyphCount>0);
+        const platformFamilyName=events[0].platformFontFamily,{familyName,postScriptName}=fonts[0];
+        need([platformFamilyName,familyName,postScriptName].every(n=>typeof n==='string'&&n.length>0&&n.length<=128));
+        const familyNames=[...new Set([...f.familyNames,f.postScriptName,platformFamilyName,familyName,postScriptName])];
+        need(familyNames.length<=16);
+        result.push({...f,familyName,postScriptName,platformFamilyName,familyNames});
+      }finally{if(cdp)await cdp.detach().catch(()=>{});await page.close();}
+    }
+    return result;
+  }catch{const e=fail();e.code=phase;throw e;}
+  finally{if(context)await context.close();}
+}
+export async function officialVazirFaces(browser,packageDir,wpRoot,origin){
+  return browserFacesFromVerifiedInstall(browser,wpRoot,origin,verifiedVazirFontDigests(packageDir,'WITH_VAZIR'));
 }
 export async function beginOfficialTargetObservation(page,expected,fontSources){
   const cdp=await page.context().newCDPSession(page),events=[];

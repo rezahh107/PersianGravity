@@ -49,10 +49,13 @@ const inboxReference=loadInboxReference(process.env.WU008_PACKAGE_DIR,process.en
 const inboxCases=[];
 // Initial bounded owned-target proof, not all G013 scene coverage.
 const glyphRequired=profile==='WITH_VAZIR'&&locale==='fa_IR';
-let glyphFaces=[];
-if(glyphRequired){try{glyphFaces=officialVazirFaces(process.env.WU008_PACKAGE_DIR,process.env.WU008_WP_PATH,origin);}catch{ /* Capture all scenes; private glyph gate rejects unproved install identity. */ }}
+let glyphFaces=[],glyphSetupReason='INSTALL_IDENTITY';
 const glyphCases=[];
 const browser = await chromium.launch({headless:true});
+if(glyphRequired){
+  try{glyphFaces=await officialVazirFaces(browser,process.env.WU008_PACKAGE_DIR,process.env.WU008_WP_PATH,origin);}
+  catch(e){if(['REFERENCE_SETUP','REFERENCE_LOAD','REFERENCE_EVENT','REFERENCE_GLYPH'].includes(e?.code))glyphSetupReason=e.code;}
+}
 const result = {schema:'g013-vazir-coexistence-v1',exact_head:process.env.WU008_PGR_SHA,
   persiangravity_version:process.env.WU008_PGR_VERSION,
   profile,locale,vazir_version:profile==='WITH_VAZIR'?'1.5.0':null,
@@ -323,7 +326,7 @@ try {
         const image=prefix + '-' + spec.name + '-' + width + '.jpg';
         if(glyphRequired&&targetSelector(spec.name,Number(manifest.form_id))){
           glyphCases.push(await captureOwnedGlyph(page,{surface:spec.name,width,formId:Number(manifest.form_id),
-            imageDir:root,image,expected:glyphFaces,fontSources}));
+            imageDir:root,image,expected:glyphFaces,fontSources,setupReason:glyphSetupReason}));
           writeOwnedGlyphWitness(process.env.WU008_PACKAGE_DIR,{head:process.env.WU008_PGR_SHA,
             snapshot:process.env.WU008_G013_DB_SNAPSHOT_SHA,formId:Number(manifest.form_id),observations:glyphCases});
         }else await page.screenshot({path:path.join(root,image),type:'jpeg',quality:76,fullPage:true});

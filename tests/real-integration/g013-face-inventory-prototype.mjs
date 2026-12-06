@@ -9,7 +9,7 @@ export function classifyFaceInventory(events,loaded,expected,verified){
   if(!Array.isArray(events)||!Array.isArray(loaded)||!Array.isArray(expected)||!(verified instanceof Set)||!expected.length||events.length>128||loaded.length>128)return failure('INPUT');
   const expectedSources=new Map(),platforms=new Set(),families=new Set();
   for(const f of expected){
-    if(!f||!descriptor(f,false)||typeof f.source!=='string'||!f.source||typeof f.familyName!=='string'||!validNames(f)||typeof f.postScriptName!=='string'||!f.postScriptName||expectedSources.has(f.source))return failure('EXPECTED_IDENTITY');
+    if(!f||!descriptor(f,false)||typeof f.source!=='string'||!f.source||typeof f.familyName!=='string'||!validNames(f)||typeof f.platformFamilyName!=='string'||!names(f).includes(f.platformFamilyName)||typeof f.postScriptName!=='string'||!f.postScriptName||expectedSources.has(f.source))return failure('EXPECTED_IDENTITY');
     expectedSources.set(f.source,f);for(const n of names(f))platforms.add(n);families.add(f.family);
   }
   const observed=new Map(),allowed=[];
@@ -21,10 +21,10 @@ export function classifyFaceInventory(events,loaded,expected,verified){
       if(!ref)return failure('SOURCE_UNKNOWN');
       if(!verified.has(e.src))return failure('SOURCE_UNVERIFIED');
       if(descriptor(ref,false)!==k)return failure('DESCRIPTOR_MISMATCH');
-      if(!names(ref).includes(e.platformFontFamily))return failure('PLATFORM_NAME_MISMATCH');
-      // Admit the actual observed platform family, not all aliases. Exact
-      // PostScript identity is still required by the target glyph predicate.
-      allowed.push({familyName:e.platformFontFamily,postScriptName:ref.postScriptName});
+      if(e.platformFontFamily!==ref.platformFamilyName)return failure('PLATFORM_NAME_MISMATCH');
+      // Use the independent browser's glyph identity, not its event name.
+      // The exact observed event name was checked separately above.
+      allowed.push({familyName:ref.familyName,postScriptName:ref.postScriptName});
     }
     const prev=observed.get(k);
     if(prev){

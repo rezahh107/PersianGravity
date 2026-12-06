@@ -10,13 +10,13 @@ const pos=x=>Number.isSafeInteger(x)&&x>0;
 const hex=(x,n)=>typeof x==='string'&&x.length===n&&/^[a-f0-9]+$/.test(x);
 const sha=file=>crypto.createHash('sha256').update(fs.readFileSync(file)).digest('hex');
 const need=x=>{if(!x)throw Error('G013_SCOPED_GLYPH_WITNESS_NOT_PROVEN');};
-const reasons=new Set(['INPUT','EXPECTED_IDENTITY','EVENT_IDENTITY','AMBIGUOUS_EVENT','UNACCOUNTED_LOADED_FACE','UNACCOUNTED_EVENT','SOURCE_UNKNOWN','SOURCE_UNVERIFIED','DESCRIPTOR_MISMATCH','PLATFORM_NAME_MISMATCH','FACE_COUNT_MISMATCH','RIVAL_OR_UNVERIFIED_SOURCE','NO_OFFICIAL_FACE','EVENT_OVERFLOW','FONT_INVENTORY_CHANGED','OWNER_NOT_UNIQUE','OWNER_UNAVAILABLE','OWNER_SCAN_UNAVAILABLE','NO_VISIBLE_PERSIAN_TEXT_OR_DIGITS','WRONG_FONT','MIXED_OR_MISSING_FONT_RUN','ALL_TARGET_TEXT_RUNS','OBSERVATION_ERROR','INSTALL_IDENTITY']);
+const reasons=new Set(['INPUT','EXPECTED_IDENTITY','EVENT_IDENTITY','AMBIGUOUS_EVENT','UNACCOUNTED_LOADED_FACE','UNACCOUNTED_EVENT','SOURCE_UNKNOWN','SOURCE_UNVERIFIED','DESCRIPTOR_MISMATCH','PLATFORM_NAME_MISMATCH','FACE_COUNT_MISMATCH','RIVAL_OR_UNVERIFIED_SOURCE','NO_OFFICIAL_FACE','EVENT_OVERFLOW','FONT_INVENTORY_CHANGED','OWNER_NOT_UNIQUE','OWNER_UNAVAILABLE','OWNER_SCAN_UNAVAILABLE','NO_VISIBLE_PERSIAN_TEXT_OR_DIGITS','WRONG_FONT','MIXED_OR_MISSING_FONT_RUN','ALL_TARGET_TEXT_RUNS','OBSERVATION_ERROR','INSTALL_IDENTITY','REFERENCE_SETUP','REFERENCE_LOAD','REFERENCE_EVENT','REFERENCE_GLYPH']);
 export function targetSelector(surface,formId){
   if(surface==='overview')return '.wrap.pgr-admin .pgr-admin__header .pgr-admin__lead';
   if(surface==='gravity-form'&&pos(formId))return '#gform_wrapper_'+formId+' #field_'+formId+'_1.gfield_error';
   return null;
 }
-export async function captureOwnedGlyph(page,{surface,width,formId,imageDir,image,expected,fontSources}){
+export async function captureOwnedGlyph(page,{surface,width,formId,imageDir,image,expected,fontSources,setupReason}){
   const selector=targetSelector(surface,formId);
   need(selector&&widths.includes(width)&&page.viewportSize()?.width===width&&image==='with-vazir-fa_IR-'+surface+'-'+width+'.jpg');
   // This function owns the actual target-scene capture; a pre-existing JPEG
@@ -26,7 +26,7 @@ export async function captureOwnedGlyph(page,{surface,width,formId,imageDir,imag
   let result={status:'NOT_PROVEN',reason:'OBSERVATION_ERROR'};
   let observer;
   try{
-    if(!Array.isArray(expected)||!expected.length){result={status:'NOT_PROVEN',reason:'INSTALL_IDENTITY'};}else{
+    if(!Array.isArray(expected)||!expected.length){result={status:'NOT_PROVEN',reason:['REFERENCE_SETUP','REFERENCE_LOAD','REFERENCE_EVENT','REFERENCE_GLYPH'].includes(setupReason)?setupReason:'INSTALL_IDENTITY'};}else{
     await page.evaluate(()=>document.fonts.ready.then(()=>undefined));
     observer=await beginOfficialTargetObservation(page,expected,fontSources);
     result=await observer.observe(selector);
