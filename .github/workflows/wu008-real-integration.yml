@@ -1839,6 +1839,12 @@ jobs:
             glyph_code='(PASS|INVALID|FAIL_WRONG_FONT|FAIL_NATIVE_RTL_HEADING_RULE|INPUT|EXPECTED_IDENTITY|EVENT_IDENTITY|AMBIGUOUS_EVENT|UNACCOUNTED_LOADED_FACE|UNACCOUNTED_EVENT|SOURCE_UNKNOWN|SOURCE_UNVERIFIED|DESCRIPTOR_MISMATCH|PLATFORM_NAME_MISMATCH|FACE_COUNT_MISMATCH|RIVAL_OR_UNVERIFIED_SOURCE|NO_OFFICIAL_FACE|EVENT_OVERFLOW|FONT_INVENTORY_CHANGED|OWNER_NOT_UNIQUE|OWNER_UNAVAILABLE|OWNER_SCAN_UNAVAILABLE|NO_VISIBLE_PERSIAN_TEXT_OR_DIGITS|MIXED_OR_MISSING_FONT_RUN|OBSERVATION_ERROR|INSTALL_IDENTITY|REFERENCE_SETUP|REFERENCE_LOAD|REFERENCE_EVENT|REFERENCE_GLYPH)'
             publish_g013_safe_summary "$safe_glyph" "^G013 scoped_glyph ${glyph_code}(,${glyph_code}){13}$" 2>>"$private_dir/diagnostics.log" || :
           fi
+          # Supplemental selected-target results are evidence, not a PASS for absent Persian text.
+          safe_supplemental="$private_dir/packages/g013-supplemental-glyph-safe.txt"
+          if [[ -f "$safe_supplemental" && ! -L "$safe_supplemental" ]]; then
+            supplemental_code='(PASS|FAIL_WRONG_FONT|NO_VISIBLE_PERSIAN_TEXT_OR_DIGITS|OWNER_NOT_PROVEN|NOT_PROVEN|INVALID)'
+            publish_g013_safe_summary "$safe_supplemental" "^G013 supplemental_glyph ${supplemental_code}(,${supplemental_code}){5}$" 2>>"$private_dir/diagnostics.log" || :
+          fi
           # Private G013 scenes never enter public artifacts. Disclose only
           # fixed case identities and enum status after validating the entire line.
           expanded_dir="$private_dir/artifacts/g013-acceptance-private"

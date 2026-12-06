@@ -1,3 +1,5 @@
+import {collectSupplementalGlyph} from './g013-supplemental-glyph.mjs';
+import {officialVazirFaces} from './g013-official-glyph-adapter.mjs';
 import {verifiedVazirFontDigests,observeVazirFontSources} from './g013-font-origin.mjs';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -24,6 +26,12 @@ fs.mkdirSync(dir,{recursive:true});
 const key=profile.toLowerCase().replace('_','-')+'-'+locale;
 const expectedVazirFonts=verifiedVazirFontDigests(process.env.WU008_PACKAGE_DIR,profile);
 const browser=await chromium.launch({headless:true});
+const glyphRequested=profile==='WITH_VAZIR'&&locale==='fa_IR';
+let glyphFaces=[];
+if(glyphRequested){
+  try{glyphFaces=await officialVazirFaces(browser,process.env.WU008_PACKAGE_DIR,process.env.WU008_WP_PATH,origin);}
+  catch{ /* The supplemental observer records NOT_PROVEN; retain native interaction evidence. */ }
+}
 const report={schema:'g013-extended-browser-v3',head:expectedHead,profile,locale,
   environment:{wordpress:'6.8.3',php:manifest.php_version,gravity:manifest.versions,
     chromium:browser.version(),playwright:'1.55.0',snapshot:process.env.WU008_G013_DB_SNAPSHOT_SHA},
@@ -125,6 +133,12 @@ async function runCase(name,width,body){
     await page.screenshot({path:path.join(dir,image),type:'jpeg',quality:75,fullPage:true});
     guard(!errors.length,'Real browser page exception');
     entry.screenshot=image;
+    if(glyphRequested&&name==='perks-admin'){
+      try{await collectSupplementalGlyph(page,{surface:name,width,manifest,head:expectedHead,
+        snapshot:process.env.WU008_G013_DB_SNAPSHOT_SHA,packageDir:process.env.WU008_PACKAGE_DIR,
+        imageDir:dir,expected:glyphFaces,fontSources});}
+      catch{ /* Independent reader marks absent or invalid evidence INVALID. */ }
+    }
     phase='FONT_CHECK';
     await fontSources.settle();
     await page.close();

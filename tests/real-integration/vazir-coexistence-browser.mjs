@@ -1,3 +1,4 @@
+import {collectSupplementalGlyph} from './g013-supplemental-glyph.mjs';
 import {officialVazirFaces} from './g013-official-glyph-adapter.mjs';
 import {captureOwnedGlyph,targetSelector,writeOwnedGlyphWitness,glyphImageDirectory} from './g013-owned-glyph-witness.mjs';
 import {loadInboxReference,observeInboxInteraction,writeInboxWitness} from './g013-inbox-live.mjs';
@@ -334,6 +335,12 @@ try {
             snapshot:process.env.WU008_G013_DB_SNAPSHOT_SHA,formId:Number(manifest.form_id),observations:glyphCases});
         }else await page.screenshot({path:path.join(root,image),type:'jpeg',quality:76,fullPage:true});
         if(originalImage)observed.image=image;
+        if(glyphRequired&&['gravityview','gravityperks'].includes(spec.name)){
+          try{await collectSupplementalGlyph(page,{surface:spec.name,width,manifest,head:process.env.WU008_PGR_SHA,
+            snapshot:process.env.WU008_G013_DB_SNAPSHOT_SHA,packageDir:process.env.WU008_PACKAGE_DIR,
+            imageDir:root,expected:glyphFaces,fontSources});}
+          catch{ /* Missing/corrupt supplemental evidence is INVALID at the independent reader. */ }
+        }
       }
       await fontSources.settle();
       Object.assign(observed,await finishPageObservation(page,events));

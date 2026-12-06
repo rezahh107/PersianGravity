@@ -119,3 +119,39 @@ test('native RTL heading diagnostic requires exact owner, active native rule and
  assert.equal(check({href:'https://fixture.invalid/wp-admin/load-styles.php?dir=rtl&load%5Bchunk_0%5D=common,l10n'}),true);
  for(const o of [{href:'https://other.invalid/wp-admin/css/l10n-rtl.css'},{href:'https://fixture.invalid/wp-admin/load-styles.php?dir=rtl&load=common'},{href:'https://fixture.invalid/wp-content/plugins/other/l10n-rtl.css'},{tag:'STYLE'},{disabled:true},{media:'print'},{rules:[]},{value:'serif'},{priority:'important'},{duplicate:true},{heading:{tagName:'P'}},{heading:{childElementCount:1}},{heading:{fontFamily:'Vazirmatn, sans-serif'}},{parent:{fontFamily:'Arial, sans-serif'}}])assert.equal(check(o),false,JSON.stringify(o));
 });
+
+// Actual supplemental reader and publication consumer. English-only selected
+// targets are not positive glyph evidence; invalid/observed wrong font fails.
+test('supplemental diagnostic preserves six scene identities, negative proof and bounded publication',async()=>{
+ const {readSupplementalGlyph}=await import('./g013-supplemental-glyph.mjs');
+ const dir=fs.mkdtempSync(path.join(tmpdir(),'g013-supplemental-record-'));
+ try{
+  const packages=path.join(dir,'packages'),core=path.join(dir,'core'),expanded=path.join(dir,'expanded');
+  for(const d of [packages,core,expanded])fs.mkdirSync(d);
+  const cases=['gravityview','gravityperks','perks-admin'].flatMap(surface=>[1280,390].map(width=>({surface,width})));
+  const records=cases.map(({surface,width},i)=>{
+   const image='with-vazir-fa_IR-'+surface+'-'+width+'.jpg',bytes=jpeg(width),imageDir=surface==='perks-admin'?expanded:core;
+   fs.writeFileSync(path.join(imageDir,image),bytes);
+   const c={schema:'g013-supplemental-glyph-v1',head,snapshot,profile:'WITH_VAZIR',locale:'fa_IR',surface,width,image,imageSha256:crypto.createHash('sha256').update(bytes).digest('hex'),code:i<2?'PASS':'NO_VISIBLE_PERSIAN_TEXT_OR_DIGITS',counts:i<2?{eligible:1,proven:1,ambiguous:0,wrong:0}:{eligible:0,proven:0,ambiguous:0,wrong:0}};
+   fs.writeFileSync(path.join(packages,'g013-supplemental-'+surface+'-'+width+'.json'),JSON.stringify(c));return c;
+  });
+  const read=()=>readSupplementalGlyph(packages,head,snapshot,core,expanded);
+  const expected=['PASS','PASS',...Array(4).fill('NO_VISIBLE_PERSIAN_TEXT_OR_DIGITS')];assert.deepEqual(read(),expected);
+  const cli=()=>spawnSync(process.execPath,[new URL('./g013-supplemental-glyph.mjs',import.meta.url).pathname,'check',packages,head,snapshot,core,expanded],{encoding:'utf8'});
+  let r=cli();assert.equal(r.status,0);assert.equal(r.stdout,'G013 supplemental_glyph '+expected.join(',')+'\n');
+  const record=path.join(packages,'g013-supplemental-gravityview-1280.json'),base=records[0];
+  const write=c=>fs.writeFileSync(record,JSON.stringify(c));
+  write({...base,code:'FAIL_WRONG_FONT',counts:{eligible:1,proven:0,ambiguous:0,wrong:1}});assert.equal(read()[0],'FAIL_WRONG_FONT');assert.equal(cli().status,1);
+  for(const c of [{...base,head:'c'.repeat(40)},{...base,code:'PASS',counts:{eligible:0,proven:0,ambiguous:0,wrong:0}},{...base,code:'PRIVATE_CANARY'},{...base,image:'../wrong.jpg'}]){write(c);assert.equal(read()[0],'INVALID');assert.equal(cli().status,1);}
+  write(base);
+  const workflow=fs.readFileSync(new URL('../../.github/workflows/wu008-real-integration.yml',import.meta.url),'utf8');
+  const start=workflow.indexOf('          # Validate the entire bounded byte sequence'),end=workflow.indexOf('          # Private G013 scenes never enter public artifacts.',start);assert.ok(start>=0&&end>start);
+  const block=workflow.slice(start,end).replace(/^          /gm,'');
+  const file=path.join(packages,'g013-supplemental-glyph-safe.txt'),summary=path.join(dir,'summary'),good='G013 supplemental_glyph '+expected.join(',')+'\n';
+  for(const rc of [0,7])for(const bytes of [good,good.trimEnd(),good+'PRIVATE_CANARY\n',good.replace('PASS','UNKNOWN'),good.replace('PASS,PASS','PASS'),good.replace('PASS,PASS','PASS,PASS,PASS'),good.replace('\n','\r\n'),good.replace('\n','\0\n')]){
+   fs.writeFileSync(file,bytes);fs.writeFileSync(summary,'');
+   const res=spawnSync('bash',['-c','set -euo pipefail\nprivate_dir="$1"; GITHUB_STEP_SUMMARY="$2"; qualification_rc="$3"\n'+block+'\nexit "$qualification_rc"','fixture',dir,summary,String(rc)],{encoding:'utf8'});
+   assert.equal(res.status,rc);assert.equal(res.stdout,bytes===good?good:'');assert.equal(fs.readFileSync(summary,'utf8'),bytes===good?good:'');
+  }
+ }finally{fs.rmSync(dir,{recursive:true,force:true});}
+});

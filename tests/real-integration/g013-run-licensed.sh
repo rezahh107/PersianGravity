@@ -222,6 +222,11 @@ glyph_failed=0
 if ! node tests/real-integration/g013-owned-glyph-witness.mjs check "$WU008_PACKAGE_DIR" "$WU008_PGR_SHA" "$WU008_G013_DB_SNAPSHOT_SHA" "$WU008_MANIFEST_PATH" "$evidence_dir" > "$WU008_PACKAGE_DIR/g013-glyph-safe.txt"; then
   glyph_failed=1
 fi
+# Read the six additional selected-target diagnostics after both producers.
+# Do not convert an actual wrong font or invalid record into qualification success.
+if ! node tests/real-integration/g013-supplemental-glyph.mjs check "$WU008_PACKAGE_DIR" "$WU008_PGR_SHA" "$WU008_G013_DB_SNAPSHOT_SHA" "$evidence_dir" "$WU008_ARTIFACT_DIR/g013-acceptance-private" > "$WU008_PACKAGE_DIR/g013-supplemental-glyph-safe.txt"; then
+  glyph_failed=1
+fi
 phase EXPANDED_VALIDATION
 if ! node tests/real-integration/g013-expanded-check.mjs check "$WU008_ARTIFACT_DIR/g013-acceptance-private" "$WU008_PGR_SHA" "$evidence_dir"; then
   expanded_failed=1
