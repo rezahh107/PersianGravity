@@ -25,6 +25,7 @@ test('exact scoped inventory, actual file hashes and counts are mandatory; no ra
   for(const mutate of [d=>d.head='c'.repeat(40),d=>d.snapshot='c'.repeat(64),d=>d.locale='en_US',d=>d.observations.pop(),d=>d.observations[1]=d.observations[0]]){const d=structuredClone(doc);mutate(d);assert.throws(()=>check(d));}
   for(const mutate of [d=>d.observations[0].counts.eligible=0,d=>d.observations[0].counts.ambiguous=1,d=>d.observations[0].counts.wrong=1,d=>d.observations[0].image='../private.jpg',d=>d.observations[2].formId=99,d=>d.observations[0].reason='PRIVATE_CANARY',d=>d.observations[0].status='PASS']){const d=structuredClone(doc);mutate(d);assert.equal(check(d).complete,false);}
   const partial=structuredClone(doc);partial.observations[0].status='NOT_PROVEN';partial.observations[0].reason='NO_VISIBLE_PERSIAN_TEXT_OR_DIGITS';assert.deepEqual(check(partial).codes,['NO_VISIBLE_PERSIAN_TEXT_OR_DIGITS','PASS','PASS','PASS']);
+  for(const reason of ['SOURCE_UNKNOWN','SOURCE_UNVERIFIED','DESCRIPTOR_MISMATCH','PLATFORM_NAME_MISMATCH','FACE_COUNT_MISMATCH']){partial.observations[0].reason=reason;assert.deepEqual(check(partial).codes,[reason,'PASS','PASS','PASS']);}
   fs.appendFileSync(path.join(dir,observations[0].image),'stale');assert.equal(check(doc).codes[0],'INVALID');
  }finally{fs.rmSync(dir,{recursive:true,force:true});}
 });
@@ -49,10 +50,33 @@ test('actual workflow scoped glyph consumer preserves the qualification verdict 
   };
   for(const rc of [0,7]){
    run(good,good,rc);run(good,good,rc,dir);
+   for(const reason of ['SOURCE_UNKNOWN','SOURCE_UNVERIFIED','DESCRIPTOR_MISMATCH','PLATFORM_NAME_MISMATCH','FACE_COUNT_MISMATCH']){
+    const line=good.replace('OWNER_NOT_UNIQUE',reason);run(line,line,rc);run(line.replace(reason,reason+'_PRIVATE_CANARY'),'',rc);
+   }
    for(const bad of [null,'',good.trimEnd(),good+'PRIVATE_CANARY\n',good+'\n',good.replace('\n','\r\n'),good.replace('\n','\0\n'),good.replace('INVALID','PRIVATE_CANARY'),good.replace(',INVALID',''),good.replace('INVALID','INVALID,PASS'),good+'x'.repeat(16386)])run(bad,'',rc);
   }
   fs.rmSync(file,{force:true});fs.writeFileSync(path.join(dir,'target'),good);fs.symlinkSync(path.join(dir,'target'),file);
   const symlink=spawnSync('bash',['-c','set -euo pipefail\nprivate_dir="$1"; GITHUB_STEP_SUMMARY="$2"\n'+block+'\nexit 7','fixture',dir,summary],{encoding:'utf8'});
   assert.equal(symlink.status,7);assert.equal(symlink.stdout,'');
  }finally{fs.rmSync(dir,{recursive:true,force:true});}
+});
+
+test('exact loaded-face multiset admits identical official copies and byte-derived family aliases only',async()=>{
+ const {classifyFaceInventory}=await import('./g013-face-inventory-prototype.mjs');
+ const face={family:'Vazirmatn',weight:'700',style:'normal',stretch:'normal',unicodeRange:'U+0-10FFFF',source:'https://fixture.invalid/font.woff2',familyName:'ProbePersian',familyNames:['ProbePersian','ProbePersian Bold'],postScriptName:'ProbePersian-Bold'};
+ const loaded={family:face.family,weight:face.weight,style:face.style,stretch:face.stretch,unicodeRange:face.unicodeRange};
+ const event={fontFamily:face.family,fontWeight:face.weight,fontStyle:face.style,fontStretch:face.stretch,unicodeRange:face.unicodeRange,src:face.source,platformFontFamily:'ProbePersian Bold'};
+ const check=(e,l,v=new Set([face.source]))=>classifyFaceInventory(e,l,[face],v);
+ for(const count of [1,2,3]){
+  const good=check(Array(count).fill(event),Array(count).fill(loaded));assert.equal(good.status,'SOURCE_INVENTORY_PASS');
+  assert.ok(good.allowed.every(x=>x.familyName==='ProbePersian Bold'&&x.postScriptName===face.postScriptName));
+ }
+ assert.equal(check([event,event],[loaded]).reason,'FACE_COUNT_MISMATCH');
+ assert.equal(check([event],[loaded,loaded]).reason,'FACE_COUNT_MISMATCH');
+ assert.equal(check([event,{...event,src:'https://fixture.invalid/rival.woff2'}],[loaded,loaded]).reason,'SOURCE_UNKNOWN');
+ assert.equal(check([event],[loaded],new Set()).reason,'SOURCE_UNVERIFIED');
+ assert.equal(check([{...event,fontWeight:'400'}],[{...loaded,weight:'400'}]).reason,'DESCRIPTOR_MISMATCH');
+ assert.equal(check([{...event,platformFontFamily:'Unrelated'}],[loaded]).reason,'PLATFORM_NAME_MISMATCH');
+ assert.equal(check([event,{...event,platformFontFamily:'ProbePersian'}],[loaded,loaded]).reason,'AMBIGUOUS_EVENT');
+ assert.equal(check([event,{...event,fontFamily:'Rival',src:'data:font/woff2;base64,AAAA'}],[loaded,{...loaded,family:'Rival'}]).reason,'SOURCE_UNKNOWN');
 });

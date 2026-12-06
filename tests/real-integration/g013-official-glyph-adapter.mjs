@@ -26,11 +26,15 @@ export function facesFromVerifiedInstall(wpRoot,origin,digests){
     need(bytes.subarray(0,4).toString('ascii')==='wOF2'&&digest(bytes)===expected);
     // Derive internal platform names from exactly the verified installed bytes.
     // The pinned plugin's real loader declares normal, static weight faces.
-    const raw=execFileSync('fc-scan',['--format','%{family[0]}\t%{postscriptname}\n',file],{encoding:'utf8',timeout:5000,maxBuffer:16384});
+    const raw=execFileSync('fc-scan',['--format','%{family}\t%{postscriptname}\n',file],{encoding:'utf8',timeout:5000,maxBuffer:16384});
     need(digest(fs.readFileSync(file))===expected);
     const match=raw.match(/^([^\x00-\x1f\x7f]+)\t([^\x00-\x1f\x7f]+)\n$/);
-    need(match&&match[1].length<=128&&match[2].length<=128);
-    return {family:'Vazirmatn',weight,style:'normal',stretch:'normal',unicodeRange:'U+0-10FFFF',source:new URL(pathname,origin).href,familyName:match[1],postScriptName:match[2]};
+    need(match&&match[2].length<=128);
+    // Fontconfig can prefer the typographic family while Chromium reports the
+    // legacy family. Keep only the bounded aliases reported for these bytes.
+    const familyNames=[...new Set(match[1].split(','))];
+    need(familyNames.length>0&&familyNames.length<=16&&familyNames.every(n=>n.length>0&&n.length<=128&&n.trim()===n));
+    return {family:'Vazirmatn',weight,style:'normal',stretch:'normal',unicodeRange:'U+0-10FFFF',source:new URL(pathname,origin).href,familyName:familyNames[0],familyNames,postScriptName:match[2]};
   });
 }
 export function officialVazirFaces(packageDir,wpRoot,origin){

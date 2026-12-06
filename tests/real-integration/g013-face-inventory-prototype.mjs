@@ -1,40 +1,47 @@
-// Local proof candidate. A caller must derive expected identities from the
-// exact authenticated bytes and verify each selected response URL. This
-// predicate cannot establish visibility, painting, or the real host inventory.
+// Runner-private proof predicate. Expected names come only from verified font
+// bytes; all loaded copies must be accounted for and source-verified.
 const failure=reason=>({status:'NOT_PROVEN',reason,allowed:[]});
 const desc=(f,event)=>event?[f.fontFamily,f.fontWeight,f.fontStyle,f.fontStretch,f.unicodeRange]:[f.family,f.weight,f.style,f.stretch,f.unicodeRange];
 const descriptor=(f,event)=>{const a=desc(f,event);return a.every(x=>typeof x==='string'&&x.length>0)?JSON.stringify(a):null;};
+const names=f=>f.familyNames??[f.familyName];
+const validNames=f=>Array.isArray(names(f))&&names(f).length>0&&names(f).length<=16&&names(f).every(n=>typeof n==='string'&&n.length>0&&n.length<=128)&&new Set(names(f)).size===names(f).length&&names(f).includes(f.familyName);
 export function classifyFaceInventory(events,loaded,expected,verified){
   if(!Array.isArray(events)||!Array.isArray(loaded)||!Array.isArray(expected)||!(verified instanceof Set)||!expected.length||events.length>128||loaded.length>128)return failure('INPUT');
   const expectedSources=new Map(),platforms=new Set(),families=new Set();
   for(const f of expected){
-    if(!f||!descriptor(f,false)||typeof f.source!=='string'||!f.source||typeof f.familyName!=='string'||!f.familyName||typeof f.postScriptName!=='string'||!f.postScriptName||expectedSources.has(f.source))return failure('EXPECTED_IDENTITY');
-    expectedSources.set(f.source,f);platforms.add(f.familyName);families.add(f.family);
+    if(!f||!descriptor(f,false)||typeof f.source!=='string'||!f.source||typeof f.familyName!=='string'||!validNames(f)||typeof f.postScriptName!=='string'||!f.postScriptName||expectedSources.has(f.source))return failure('EXPECTED_IDENTITY');
+    expectedSources.set(f.source,f);for(const n of names(f))platforms.add(n);families.add(f.family);
   }
-  const observed=new Map();
+  const observed=new Map(),allowed=[];
   for(const e of events){
     if(!e||!descriptor(e,true)||typeof e.platformFontFamily!=='string'||!e.platformFontFamily)return failure('EVENT_IDENTITY');
-    const k=descriptor(e,true);
-    // Duplicate indistinguishable faces/events are not usable proof. Retain
-    // this conservative ceiling rather than guessing which face rendered.
-    if(observed.has(k))return failure('AMBIGUOUS_EVENT');
-    observed.set(k,e);
+    const k=descriptor(e,true),ref=expectedSources.get(e.src);
+    const relevant=families.has(e.fontFamily)||platforms.has(e.platformFontFamily)||Boolean(ref);
+    if(relevant){
+      if(!ref)return failure('SOURCE_UNKNOWN');
+      if(!verified.has(e.src))return failure('SOURCE_UNVERIFIED');
+      if(descriptor(ref,false)!==k)return failure('DESCRIPTOR_MISMATCH');
+      if(!names(ref).includes(e.platformFontFamily))return failure('PLATFORM_NAME_MISMATCH');
+      // Admit the actual observed platform family, not all aliases. Exact
+      // PostScript identity is still required by the target glyph predicate.
+      allowed.push({familyName:e.platformFontFamily,postScriptName:ref.postScriptName});
+    }
+    const prev=observed.get(k);
+    if(prev){
+      // Identical declarations can emit multiple events. Do not deduplicate
+      // counts or accept ambiguous distinct sources under one descriptor.
+      if(typeof e.src!=='string'||!e.src||prev.source!==e.src||prev.platform!==e.platformFontFamily)return failure('AMBIGUOUS_EVENT');
+      prev.count++;
+    }else observed.set(k,{source:e.src,platform:e.platformFontFamily,count:1});
   }
-  const current=new Set();
+  const current=new Map();
   for(const f of loaded){
     const k=f&&descriptor(f,false);
-    if(!k||current.has(k)||!observed.has(k))return failure('UNACCOUNTED_LOADED_FACE');
-    current.add(k);
+    if(!k||!observed.has(k))return failure('UNACCOUNTED_LOADED_FACE');
+    current.set(k,(current.get(k)??0)+1);
   }
   if(current.size!==observed.size)return failure('UNACCOUNTED_EVENT');
-  const allowed=[];
-  for(const e of observed.values()){
-    const ref=expectedSources.get(e.src);
-    const relevant=families.has(e.fontFamily)||platforms.has(e.platformFontFamily)||Boolean(ref);
-    if(!relevant)continue;
-    if(!ref||!verified.has(e.src)||descriptor(ref,false)!==descriptor(e,true)||e.platformFontFamily!==ref.familyName)return failure('RIVAL_OR_UNVERIFIED_SOURCE');
-    allowed.push({familyName:ref.familyName,postScriptName:ref.postScriptName});
-  }
+  for(const [k,e] of observed)if(current.get(k)!==e.count)return failure('FACE_COUNT_MISMATCH');
   if(!allowed.length)return failure('NO_OFFICIAL_FACE');
   return {status:'SOURCE_INVENTORY_PASS',reason:'EXACT_LOADED_FACE_INVENTORY',allowed};
 }
