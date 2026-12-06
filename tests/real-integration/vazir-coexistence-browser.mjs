@@ -1,5 +1,5 @@
 import {officialVazirFaces} from './g013-official-glyph-adapter.mjs';
-import {captureOwnedGlyph,targetSelector,writeOwnedGlyphWitness} from './g013-owned-glyph-witness.mjs';
+import {captureOwnedGlyph,targetSelector,writeOwnedGlyphWitness,glyphImageDirectory} from './g013-owned-glyph-witness.mjs';
 import {loadInboxReference,observeInboxInteraction,writeInboxWitness} from './g013-inbox-live.mjs';
 import {verifiedVazirFontDigests,observeVazirFontSources} from './g013-font-origin.mjs';
 import { observePageEvents,finishPageObservation } from './vazir-page-events.mjs';
@@ -47,7 +47,7 @@ const pages = [
 const expectedVazirFonts=verifiedVazirFontDigests(process.env.WU008_PACKAGE_DIR,profile);
 const inboxReference=loadInboxReference(process.env.WU008_PACKAGE_DIR,process.env.WU008_PGR_SHA,process.env.WU008_G013_DB_SNAPSHOT_SHA,profile,locale);
 const inboxCases=[];
-// Initial bounded owned-target proof, not all G013 scene coverage.
+// Owned Persian-text proof for the retained selected targets, not visual acceptance.
 const glyphRequired=profile==='WITH_VAZIR'&&locale==='fa_IR';
 let glyphFaces=[],glyphSetupReason='INSTALL_IDENTITY';
 const glyphCases=[];
@@ -322,15 +322,18 @@ try {
       }
       if(locale==='fa_IR'&&data.direction!=='rtl')
         observed.rtl_diagnostic.html_root_ltr_anomaly=true;
-      if (['overview','gravity-form','gravityview','gravityperks'].includes(spec.name)) {
+      const originalImage=['overview','gravity-form','gravityview','gravityperks'].includes(spec.name);
+      const ownedGlyph=glyphRequired&&targetSelector(spec.name,Number(manifest.form_id));
+      if(originalImage||ownedGlyph){
         const image=prefix + '-' + spec.name + '-' + width + '.jpg';
-        if(glyphRequired&&targetSelector(spec.name,Number(manifest.form_id))){
+        if(ownedGlyph){
           glyphCases.push(await captureOwnedGlyph(page,{surface:spec.name,width,formId:Number(manifest.form_id),
-            imageDir:root,image,expected:glyphFaces,fontSources,setupReason:glyphSetupReason}));
+            imageDir:glyphImageDirectory(spec.name,process.env.WU008_PACKAGE_DIR,root),image,
+            expected:glyphFaces,fontSources,setupReason:glyphSetupReason}));
           writeOwnedGlyphWitness(process.env.WU008_PACKAGE_DIR,{head:process.env.WU008_PGR_SHA,
             snapshot:process.env.WU008_G013_DB_SNAPSHOT_SHA,formId:Number(manifest.form_id),observations:glyphCases});
         }else await page.screenshot({path:path.join(root,image),type:'jpeg',quality:76,fullPage:true});
-        observed.image=image;
+        if(originalImage)observed.image=image;
       }
       await fontSources.settle();
       Object.assign(observed,await finishPageObservation(page,events));

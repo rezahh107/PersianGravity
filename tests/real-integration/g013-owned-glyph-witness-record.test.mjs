@@ -6,26 +6,40 @@ import path from 'node:path';
 import crypto from 'node:crypto';
 import {tmpdir} from 'node:os';
 import {spawnSync} from 'node:child_process';
-import {writeOwnedGlyphWitness,checkOwnedGlyphFiles,inspectOwnedGlyphWitness} from './g013-owned-glyph-witness.mjs';
+import {writeOwnedGlyphWitness,checkOwnedGlyphFiles,inspectOwnedGlyphWitness,glyphImageDirectory} from './g013-owned-glyph-witness.mjs';
 const head='a'.repeat(40),snapshot='b'.repeat(64),formId=15;
+const surfaces=['overview','gravity-form','settings','scanner','system-status','gravity-flow','flow-frontend'];
+const count=surfaces.length*2;
+const firstFour=values=>[...values,...Array(count-4).fill('PASS')];
+function jpeg(width){
+ const args=['-size',width+'x'+(width===1280?900:844),'xc:white','jpeg:-'];
+ let r=spawnSync('magick',args);if(r.error?.code==='ENOENT')r=spawnSync('convert',args);
+ assert.equal(r.status,0);return r.stdout;
+}
 test('exact scoped inventory, actual file hashes and counts are mandatory; no raw payload in CLI summary',()=>{
  const dir=fs.mkdtempSync(path.join(tmpdir(),'g013-glyph-reader-'));
  try{
-  const observations=['overview','gravity-form'].flatMap(surface=>[1280,390].map(width=>{
+  const observations=surfaces.flatMap(surface=>[1280,390].map(width=>{
    const image='with-vazir-fa_IR-'+surface+'-'+width+'.jpg';
    // File-identity-only fixtures; separate existing decoder tests enforce JPEG.
-   const bytes=Buffer.from(image);fs.writeFileSync(path.join(dir,image),bytes);
+   const imageDir=glyphImageDirectory(surface,dir,dir);fs.mkdirSync(imageDir,{recursive:true});
+   const bytes=surfaces.indexOf(surface)<2?Buffer.from(image):jpeg(width);fs.writeFileSync(path.join(imageDir,image),bytes);
    return {surface,width,image,formId:surface==='gravity-form'?formId:null,imageSha256:crypto.createHash('sha256').update(bytes).digest('hex'),status:'SOURCE_AND_TEXT_RUN_PASS',reason:'ALL_TARGET_TEXT_RUNS',counts:{eligible:1,proven:1,ambiguous:0,wrong:0}};
   }));
   const manifest=path.join(dir,'manifest.json');fs.writeFileSync(manifest,JSON.stringify({persiangravity_source_commit:head,form_id:formId}));
   writeOwnedGlyphWitness(dir,{head,snapshot,formId,observations});
-  assert.deepEqual(checkOwnedGlyphFiles(dir,head,snapshot,manifest,dir),{codes:Array(4).fill('PASS'),complete:true});
+  assert.deepEqual(checkOwnedGlyphFiles(dir,head,snapshot,manifest,dir),{codes:Array(count).fill('PASS'),complete:true});
   const doc=JSON.parse(fs.readFileSync(path.join(dir,'g013-owned-glyph-witness.json'),'utf8'));
-  const check=x=>inspectOwnedGlyphWitness(x,{head,snapshot,formId,imageDir:dir});
+  const check=x=>inspectOwnedGlyphWitness(x,{head,snapshot,formId,imageDir:dir,packageDir:dir});
   for(const mutate of [d=>d.head='c'.repeat(40),d=>d.snapshot='c'.repeat(64),d=>d.locale='en_US',d=>d.observations.pop(),d=>d.observations[1]=d.observations[0]]){const d=structuredClone(doc);mutate(d);assert.throws(()=>check(d));}
   for(const mutate of [d=>d.observations[0].counts.eligible=0,d=>d.observations[0].counts.ambiguous=1,d=>d.observations[0].counts.wrong=1,d=>d.observations[0].image='../private.jpg',d=>d.observations[2].formId=99,d=>d.observations[0].reason='PRIVATE_CANARY',d=>d.observations[0].status='PASS']){const d=structuredClone(doc);mutate(d);assert.equal(check(d).complete,false);}
-  const partial=structuredClone(doc);partial.observations[0].status='NOT_PROVEN';partial.observations[0].reason='NO_VISIBLE_PERSIAN_TEXT_OR_DIGITS';assert.deepEqual(check(partial).codes,['NO_VISIBLE_PERSIAN_TEXT_OR_DIGITS','PASS','PASS','PASS']);
-  for(const reason of ['SOURCE_UNKNOWN','SOURCE_UNVERIFIED','DESCRIPTOR_MISMATCH','PLATFORM_NAME_MISMATCH','FACE_COUNT_MISMATCH','REFERENCE_SETUP','REFERENCE_LOAD','REFERENCE_EVENT','REFERENCE_GLYPH']){partial.observations[0].reason=reason;assert.deepEqual(check(partial).codes,[reason,'PASS','PASS','PASS']);}
+  const partial=structuredClone(doc);partial.observations[0].status='NOT_PROVEN';partial.observations[0].reason='NO_VISIBLE_PERSIAN_TEXT_OR_DIGITS';assert.deepEqual(check(partial).codes,firstFour(['NO_VISIBLE_PERSIAN_TEXT_OR_DIGITS','PASS','PASS','PASS']));
+  for(const reason of ['SOURCE_UNKNOWN','SOURCE_UNVERIFIED','DESCRIPTOR_MISMATCH','PLATFORM_NAME_MISMATCH','FACE_COUNT_MISMATCH','REFERENCE_SETUP','REFERENCE_LOAD','REFERENCE_EVENT','REFERENCE_GLYPH']){partial.observations[0].reason=reason;assert.deepEqual(check(partial).codes,firstFour([reason,'PASS','PASS','PASS']));}
+  const extra=doc.observations[4],extraFile=path.join(glyphImageDirectory(extra.surface,dir,dir),extra.image);
+  for(const bytes of [Buffer.from('not a jpeg'),jpeg(390)]){
+   const d=structuredClone(doc);fs.writeFileSync(extraFile,bytes);d.observations[4].imageSha256=crypto.createHash('sha256').update(bytes).digest('hex');assert.equal(check(d).codes[4],'INVALID');
+  }
+  fs.unlinkSync(extraFile);assert.equal(check(doc).codes[4],'INVALID');
   fs.appendFileSync(path.join(dir,observations[0].image),'stale');assert.equal(check(doc).codes[0],'INVALID');
  }finally{fs.rmSync(dir,{recursive:true,force:true});}
 });
@@ -41,7 +55,7 @@ test('actual workflow scoped glyph consumer preserves the qualification verdict 
  try{
   const packages=path.join(dir,'packages'),file=path.join(packages,'g013-glyph-safe.txt'),summary=path.join(dir,'summary');
   fs.mkdirSync(packages);
-  const good='G013 scoped_glyph PASS,OWNER_NOT_UNIQUE,FAIL_WRONG_FONT,INVALID\n';
+  const good='G013 scoped_glyph '+firstFour(['PASS','OWNER_NOT_UNIQUE','FAIL_WRONG_FONT','INVALID']).join(',')+'\n';
   const run=(bytes,want,rc,sink=summary)=>{
    fs.rmSync(file,{force:true});fs.writeFileSync(summary,'');if(bytes!==null)fs.writeFileSync(file,bytes);
    const r=spawnSync('bash',['-c','set -euo pipefail\nprivate_dir="$1"; GITHUB_STEP_SUMMARY="$2"; qualification_rc="$3"\n'+block+'\nexit "$qualification_rc"','fixture',dir,sink,String(rc)],{encoding:'utf8'});
