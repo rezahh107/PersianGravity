@@ -1,3 +1,4 @@
+import {verifiedVazirFontDigests,observeVazirFontSources} from './g013-font-origin.mjs';
 import fs from 'node:fs';
 import path from 'node:path';
 import { chromium } from 'playwright';
@@ -21,6 +22,7 @@ for(const url of [fixture.perks_admin_url,manifest.login_url])
 const dir=path.join(process.env.WU008_ARTIFACT_DIR,'g013-acceptance-private');
 fs.mkdirSync(dir,{recursive:true});
 const key=profile.toLowerCase().replace('_','-')+'-'+locale;
+const expectedVazirFonts=verifiedVazirFontDigests(process.env.WU008_PACKAGE_DIR,profile);
 const browser=await chromium.launch({headless:true});
 const report={schema:'g013-extended-browser-v3',head:expectedHead,profile,locale,
   environment:{wordpress:'6.8.3',php:manifest.php_version,gravity:manifest.versions,
@@ -92,6 +94,7 @@ async function runCase(name,width,body){
   const page=await context.newPage();
   const errors=[];
   let firstSignature=null;
+  let fontSources;
   const entry={name,width,status:'INCONCLUSIVE',font:null,geometry:[],observed:[],screenshot:null};
   let phase='LOGIN';
   const currentPhase=()=>phase==='INTERACTION'?(entry.stage||phase):phase;
@@ -107,6 +110,7 @@ async function runCase(name,width,body){
   });
   try{
     await login(page);
+    fontSources=observeVazirFontSources(page,origin,expectedVazirFonts);
     phase='INTERACTION';
     await body(page,entry);
     phase='PAGE_CHECK';
@@ -121,6 +125,10 @@ async function runCase(name,width,body){
     await page.screenshot({path:path.join(dir,image),type:'jpeg',quality:75,fullPage:true});
     guard(!errors.length,'Real browser page exception');
     entry.screenshot=image;
+    phase='FONT_CHECK';
+    await fontSources.settle();
+    await page.close();
+    await fontSources.finish({requireFont:profile==='WITH_VAZIR'&&locale==='fa_IR'});
     entry.status='PASS';
   }catch(err){
     entry.status='NOT_PROVEN';
@@ -163,7 +171,7 @@ async function runCase(name,width,body){
       ].join(' '));
     }
     phase='TEARDOWN';
-    await context.close();
+    try{await context.close();}finally{fontSources?.stop();}
     // Include page exceptions observed through the end of this case, not
     // just the last screenshot. Never retain PASS alongside a real exception.
     entry.firstPageError=errors[0]||null;

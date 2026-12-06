@@ -1,3 +1,4 @@
+import './g013-font-origin.test.mjs';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { VAZIR, validateHeader, validateArchiveNames, validateManifest, validateOfficial } from './vazir-release-verify.mjs';

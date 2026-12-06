@@ -1,3 +1,4 @@
+import {verifiedVazirFontDigests,observeVazirFontSources} from './g013-font-origin.mjs';
 import { observePageEvents,finishPageObservation } from './vazir-page-events.mjs';
 import {classifyRequiredFixturePost,matchesGravityViewRows,readOwnedInboxGrid} from './g013-interaction-oracles.mjs';
 import fs from 'node:fs';
@@ -40,6 +41,7 @@ const pages = [
   {name:'gravityview',url:manifest.g008_gravityview.page_url,selector:'body'},
   {name:'gravityperks',url:manifest.gravityperks_frontend_url,selector:'body'},
 ];
+const expectedVazirFonts=verifiedVazirFontDigests(process.env.WU008_PACKAGE_DIR,profile);
 const browser = await chromium.launch({headless:true});
 const result = {schema:'g013-vazir-coexistence-v1',exact_head:process.env.WU008_PGR_SHA,
   persiangravity_version:process.env.WU008_PGR_VERSION,
@@ -68,6 +70,7 @@ try {
       corePhase='CORE_NAVIGATION';
       const page=await context.newPage();
       const events=observePageEvents(page,origin);
+      const fontSources=observeVazirFontSources(page,origin,expectedVazirFonts);
       const call = await page.goto(spec.url,{waitUntil:'domcontentloaded'});
       if (!call?.ok()) throw Error('Authenticated page unavailable: ' + spec.name + ' ' + call?.status());
       await page.locator(spec.selector).first().waitFor({state:'attached',timeout:12000});
@@ -308,7 +311,9 @@ try {
         await page.screenshot({path:path.join(root,image),type:'jpeg',quality:76,fullPage:true});
         observed.image=image;
       }
+      await fontSources.settle();
       Object.assign(observed,await finishPageObservation(page,events));
+      await fontSources.finish();
       if(observed.font_network.some(x=>x.status!==200))
         throw Error('WOFF2 response not HTTP 200 '+spec.name+' '+width);
       if(observed.page_errors.length||observed.console_errors.length)
