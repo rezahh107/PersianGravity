@@ -11,12 +11,17 @@ const pos=n=>Number.isSafeInteger(n)&&n>0;
 const ids=a=>Array.isArray(a)&&a.length>0&&a.every(pos)&&new Set(a).size===a.length;
 const same=(a,b)=>ids(a)&&ids(b)&&a.length===b.length&&a.every(x=>b.includes(x));
 const read=file=>JSON.parse(fs.readFileSync(file,'utf8'));
+// The retained native surfaces have different column inventories. Keep the
+// successfully exercised frontend due-date interaction; do not synthesize a
+// missing admin column or silently substitute another scene.
+const fieldFor=surface=>surface==='gravity-flow'?'date_created':surface==='flow-frontend'?'due_date':null;
+const valueFor=(fixture,field)=>field==='date_created'?fixture.created:field==='due_date'?fixture.due:null;
 export function loadInboxReference(dir,head,snapshot,profile,locale){
   const ref=read(path.join(dir,'g013-inbox-reference-'+key(profile,locale)+'.json'));
   need(profiles.includes(profile)&&locales.includes(locale)&&/^[a-f0-9]{40}$/.test(head)&&/^[a-f0-9]{64}$/.test(snapshot));
-  need(ref.schema==='g013-inbox-reference-v2'&&ref.head===head&&ref.snapshot===snapshot&&ref.profile===profile&&ref.locale===locale&&ref.actor===1&&pos(ref.form));
+  need(ref.schema==='g013-inbox-reference-v3'&&ref.head===head&&ref.snapshot===snapshot&&ref.profile===profile&&ref.locale===locale&&ref.actor===1&&pos(ref.form));
   const f=ref.fixtures;
-  need(f&&Object.keys(f).length===3&&['alpha','beta','gamma'].every(k=>f[k]&&pos(f[k].id))&&ids(Object.values(f).map(x=>x.id))&&pos(f.alpha.due)&&pos(f.beta.due)&&f.gamma.due===0&&f.alpha.due!==f.beta.due);
+  need(f&&Object.keys(f).length===3&&['alpha','beta','gamma'].every(k=>f[k]&&pos(f[k].id)&&pos(f[k].created))&&ids(Object.values(f).map(x=>x.id))&&ids(Object.values(f).map(x=>x.created))&&pos(f.alpha.due)&&pos(f.beta.due)&&f.gamma.due===0&&f.alpha.due!==f.beta.due);
   const additional=ref.additional;
   need(Array.isArray(additional)&&additional.length<=2&&additional.every(x=>x&&pos(x.id)&&pos(x.due)&&![f.alpha.due,f.beta.due].includes(x.due)));
   need(same(ref.query_ids,[...Object.values(f),...additional].map(x=>x.id)));
@@ -25,24 +30,30 @@ export function loadInboxReference(dir,head,snapshot,profile,locale){
 // Read from the actual owned rendered center-row DOM, not initial rowData.
 // A positive filtered witness must name two different fresh server identities.
 export async function observeInboxInteraction(page,ref,initial,surface,width){
-  const record={surface,width,initial:initial?.row_ids??null,filtered:[],restored:null,status:'NOT_PROVEN',reason:'INITIAL_STATE'};
+  const field=fieldFor(surface);
+  const record={surface,width,field,initial:initial?.row_ids??null,filtered:[],restored:null,status:'NOT_PROVEN',reason:'INITIAL_STATE'};
   if(initial?.rows===0&&initial.empty>0){record.reason='EMPTY';return record;}
   if(!ids(record.initial)){record.reason='ROW_ID';return record;}
-  if(initial.empty!==0||!['rtl','ltr'].includes(initial.mode))return record;
+  if(!field||initial.empty!==0||!['rtl','ltr'].includes(initial.mode)||!['alpha','beta'].every(k=>pos(valueFor(ref.fixtures[k],field))))return record;
   const search=page.locator('[data-js="gflow-inbox-search"]');
   const count=await search.count();
   if(count!==1){record.reason=count===0?'SEARCH_MISSING':'SEARCH_MULTIPLE';return record;}
   if(!await search.isVisible()){record.reason='SEARCH_HIDDEN';return record;}
   if(await search.inputValue()!==''){record.reason='SEARCH_NONEMPTY';return record;}
   // Initial embedded data is diagnostic context only, never live proof.
-  const configured=await page.evaluate(({alpha,beta})=>{
+  const configured=await page.evaluate(({alpha,beta,field,alphaValue,betaValue})=>{
     const hosts=[...document.querySelectorAll('[data-js="gflow-inbox"]')];
     if(hosts.length!==1)return null;
     const cfg=window.gflow_config?.grids?.[hosts[0].dataset?.gridId||'inbox_default']?.grid_options;
     if(!Array.isArray(cfg?.rowData)||!Array.isArray(cfg?.columnDefs))return null;
     const rowIds=cfg.rowData.map(r=>Number(r?.id));
-    return {alpha:rowIds.includes(alpha),beta:rowIds.includes(beta),due:cfg.columnDefs.some(c=>c?.field==='due_date')};
-  },{alpha:ref.fixtures.alpha.id,beta:ref.fixtures.beta.id});
+    const exactValue=(id,value)=>cfg.rowData.filter(r=>Number(r?.id)===id&&String(r?.[field])===String(value)).length===1;
+    return {alpha:rowIds.includes(alpha),beta:rowIds.includes(beta),field:cfg.columnDefs.some(c=>c?.field===field),values:exactValue(alpha,alphaValue)&&exactValue(beta,betaValue)};
+  },{alpha:ref.fixtures.alpha.id,beta:ref.fixtures.beta.id,field,alphaValue:valueFor(ref.fixtures.alpha,field),betaValue:valueFor(ref.fixtures.beta,field)});
+  // A missing/mismatched admin source field is not an interaction PASS.
+  // Initial data is only a precondition; the real keyboard and rendered-row
+  // observations below are still mandatory, even when the config matches.
+  if(field==='date_created'&&(!configured?.field||!configured.values))return record;
   const wait=async expected=>{
     await page.waitForFunction(readOwnedInboxGrid,expected,{timeout:10000,polling:150});
     await page.evaluate(()=>new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve))));
@@ -56,7 +67,7 @@ export async function observeInboxInteraction(page,ref,initial,surface,width){
     await search.focus();
     need(await search.evaluate(el=>document.activeElement===el));
     for(const fixture of ['alpha','beta']){
-      const target=ref.fixtures[fixture],query=String(target.due);
+      const target=ref.fixtures[fixture],query=String(valueFor(target,field));
       record.reason=fixture==='alpha'?'ALPHA_INPUT':'BETA_INPUT';
       await clear();
       await search.pressSequentially(query);
@@ -71,7 +82,7 @@ export async function observeInboxInteraction(page,ref,initial,surface,width){
     if(configured&&(record.reason==='ALPHA_ROWS'||record.reason==='BETA_ROWS')){
       const target=record.reason==='ALPHA_ROWS'?'alpha':'beta';
       if(!configured[target])record.reason=target==='alpha'?'ALPHA_CONFIG_ABSENT':'BETA_CONFIG_ABSENT';
-      else if(!configured.due)record.reason='DUE_COLUMN_ABSENT';
+      else if(field==='due_date'&&!configured.field)record.reason='DUE_COLUMN_ABSENT';
     }
   }
   finally{
@@ -85,14 +96,14 @@ export async function observeInboxInteraction(page,ref,initial,surface,width){
 const casesExpected=surfaces.flatMap(surface=>widths.map(width=>({surface,width})));
 const observedReasons=new Set(['EMPTY','ROW_ID','INITIAL_STATE','SEARCH_MISSING','SEARCH_MULTIPLE','SEARCH_HIDDEN','SEARCH_NONEMPTY','FOCUS','ALPHA_INPUT','ALPHA_ROWS','BETA_INPUT','BETA_ROWS','ALPHA_CONFIG_ABSENT','BETA_CONFIG_ABSENT','DUE_COLUMN_ABSENT']);
 function witnessIdentity(doc,ref){
-  return doc&&doc.schema==='g013-inbox-live-v2'&&['head','snapshot','profile','locale'].every(k=>doc[k]===ref[k])&&Array.isArray(doc.cases)&&doc.cases.length===4&&doc.cases.every(c=>c&&surfaces.includes(c.surface)&&widths.includes(c.width))&&new Set(doc.cases.map(c=>c.surface+'/'+c.width)).size===4;
+  return doc&&doc.schema==='g013-inbox-live-v3'&&['head','snapshot','profile','locale'].every(k=>doc[k]===ref[k])&&Array.isArray(doc.cases)&&doc.cases.length===4&&doc.cases.every(c=>c&&surfaces.includes(c.surface)&&widths.includes(c.width))&&new Set(doc.cases.map(c=>c.surface+'/'+c.width)).size===4;
 }
 function validateCase(c,ref){
-  need(c&&c.status==='PASS'&&c.reason==='PASS');
+  need(c&&c.status==='PASS'&&c.reason==='PASS'&&c.field===fieldFor(c.surface));
   need(ids(c.initial)&&same(c.initial,c.restored)&&Array.isArray(c.filtered)&&c.filtered.length===2);
   for(const [i,name] of ['alpha','beta'].entries()){
     const f=c.filtered[i],target=ref.fixtures[name];
-    need(f&&f.fixture===name&&f.query===String(target.due)&&same(f.ids,[target.id]));
+    need(f&&f.fixture===name&&f.query===String(valueFor(target,c.field))&&same(f.ids,[target.id]));
   }
 }
 export function validateInboxWitness(doc,ref){
@@ -101,11 +112,11 @@ export function validateInboxWitness(doc,ref){
   return true;
 }
 export function writeInboxWitness(dir,ref,cases){
-  const doc={schema:'g013-inbox-live-v2',head:ref.head,snapshot:ref.snapshot,profile:ref.profile,locale:ref.locale,cases};
+  const doc={schema:'g013-inbox-live-v3',head:ref.head,snapshot:ref.snapshot,profile:ref.profile,locale:ref.locale,cases};
   fs.writeFileSync(path.join(dir,'g013-inbox-live-'+key(ref.profile,ref.locale)+'.json'),JSON.stringify(doc)+'\n');
 }
 function sameReference(ref,baseline){
-  return ref.form===baseline.form&&['alpha','beta','gamma'].every(k=>ref.fixtures[k].id===baseline.fixtures[k].id&&ref.fixtures[k].due===baseline.fixtures[k].due)&&same(ref.query_ids,baseline.query_ids)&&ref.additional.length===baseline.additional.length&&ref.additional.every(x=>baseline.additional.some(y=>y.id===x.id&&y.due===x.due));
+  return ref.form===baseline.form&&['alpha','beta','gamma'].every(k=>ref.fixtures[k].id===baseline.fixtures[k].id&&ref.fixtures[k].due===baseline.fixtures[k].due&&ref.fixtures[k].created===baseline.fixtures[k].created)&&same(ref.query_ids,baseline.query_ids)&&ref.additional.length===baseline.additional.length&&ref.additional.every(x=>baseline.additional.some(y=>y.id===x.id&&y.due===x.due));
 }
 // Diagnostics are restricted to fixed case identities and closed categories.
 // A malformed or absent record can never synthesize an admitted PASS.

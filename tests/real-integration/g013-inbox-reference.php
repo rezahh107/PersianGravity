@@ -35,6 +35,12 @@ foreach ( $fixtures as $fixture ) {
     $phase( 'ENTRY' );
     $entry = GFAPI::get_entry( $id );
     if ( is_wp_error( $entry ) || ! is_array( $entry ) || (int) ( $entry['id'] ?? 0 ) !== $id || (int) ( $entry['form_id'] ?? 0 ) !== $form_id || ( $entry['1'] ?? null ) !== $key ) { $reject(); }
+    // Admin Inbox has no due_date column in the observed native configuration.
+    // Derive its submitted-date search value from the current authoritative UTC entry.
+    $created_raw = $entry['date_created'] ?? null;
+    if ( ! is_string( $created_raw ) || $created_raw !== ( $fixture['date_created'] ?? null ) || ! preg_match( '/^[0-9]{4}-[0-9]{2}-[0-9]{2} [0-9]{2}:[0-9]{2}:[0-9]{2}$/D', $created_raw ) ) { $reject(); }
+    $created = DateTimeImmutable::createFromFormat( '!Y-m-d H:i:s', $created_raw, new DateTimeZone( 'UTC' ) );
+    if ( ! $created || $created->format( 'Y-m-d H:i:s' ) !== $created_raw || $created->getTimestamp() <= 0 ) { $reject(); }
     $phase( 'PENDING' );
     if ( 'pending' !== gform_get_meta( $id, 'workflow_user_id_1' ) ) { $reject(); }
     $phase( 'STEP' );
@@ -46,7 +52,7 @@ foreach ( $fixtures as $fixture ) {
     $phase( 'DUE' );
     $due = ! empty( $step->due_date ) ? (int) $step->get_due_date_timestamp() : 0;
     if ( $due !== ( $fixture['expected_due_timestamp'] ?? null ) || ( 'gamma' === $key ? 0 !== $due : $due <= 0 ) ) { $reject(); }
-    $expected[$key] = array( 'id' => $id, 'due' => $due );
+    $expected[$key] = array( 'id' => $id, 'due' => $due, 'created' => $created->getTimestamp() );
 }
 $phase( 'QUERY' );
 $total = 0;
@@ -56,7 +62,7 @@ if ( ! is_array( $rows ) || (int) $total !== count( $rows ) ) { $reject(); }
 $actual_ids = array_map( 'intval', wp_list_pluck( $rows, 'id' ) );
 $expected_ids = array_column( $expected, 'id' );
 sort( $actual_ids ); sort( $expected_ids );
-if ( count( array_unique( $expected_ids ) ) !== 3 || count( array_unique( $actual_ids ) ) !== count( $actual_ids ) || $expected['alpha']['due'] === $expected['beta']['due'] ) { $reject(); }
+if ( count( array_unique( $expected_ids ) ) !== 3 || count( array_unique( $actual_ids ) ) !== count( $actual_ids ) || $expected['alpha']['due'] === $expected['beta']['due'] || count( array_unique( array_column( $expected, 'created' ) ) ) !== 3 ) { $reject(); }
 // The original three fixtures are required. The later Entry Detail lane also
 // creates two entries on this form; the exact actor query may return them.
 // Admit only independently identified, current, compatible fixture records.
@@ -99,6 +105,6 @@ if ( $extra ) {
 }
 $phase( 'WRITE' );
 $key = strtolower( str_replace( '_', '-', $profile ) ) . '-' . $locale;
-$record = array( 'schema' => 'g013-inbox-reference-v2', 'head' => $head, 'snapshot' => $snapshot, 'profile' => $profile, 'locale' => $locale, 'actor' => 1, 'form' => $form_id, 'fixtures' => $expected, 'additional' => $additional, 'query_ids' => $actual_ids );
+$record = array( 'schema' => 'g013-inbox-reference-v3', 'head' => $head, 'snapshot' => $snapshot, 'profile' => $profile, 'locale' => $locale, 'actor' => 1, 'form' => $form_id, 'fixtures' => $expected, 'additional' => $additional, 'query_ids' => $actual_ids );
 $payload = wp_json_encode( $record, JSON_UNESCAPED_SLASHES );
 if ( ! is_string( $payload ) || file_put_contents( $dir . '/g013-inbox-reference-' . $key . '.json', $payload ) !== strlen( $payload ) ) { $reject(); }

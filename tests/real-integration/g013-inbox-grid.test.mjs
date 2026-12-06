@@ -49,25 +49,36 @@ test('native search interaction must isolate two distinct live row identities an
   const browser=await chromium.launch({headless:true,
     ...(process.env.PGR_TEST_CHROMIUM_EXECUTABLE?{executablePath:process.env.PGR_TEST_CHROMIUM_EXECUTABLE}:{})});
   try{
-    for(const width of [1280,390]){
+    for(const surface of ['gravity-flow','flow-frontend'])for(const width of [1280,390]){
       const page=await browser.newPage({viewport:{width,height:width===1280?900:844}});
       await page.setContent('<input data-js="gflow-inbox-search">'+owner(grid('ag-ltr')));
-      await page.evaluate(()=>{
+      await page.evaluate(surface=>{
         const host=document.querySelector('[data-js="gflow-inbox"]');
         const center=host.querySelector('.ag-center-cols-container');
         const render=ids=>{center.replaceChildren(...ids.map(id=>{
           const el=document.createElement('div');el.className='ag-row';el.setAttribute('row-id',String(id));el.textContent='Synthetic fixture';return el;
         }));};
         const search=document.querySelector('[data-js="gflow-inbox-search"]');
-        search.addEventListener('input',()=>render(search.value==='1774044900'?[26]:search.value==='1900275300'?[27]:search.value===''?[26,27,28]:[]));
+        const field=surface==='gravity-flow'?'date_created':'due_date';
+        const beta=surface==='gravity-flow'?1773864000:1900275300;
+        window.gflow_config={grids:{inbox_default:{grid_options:{columnDefs:[{field}],rowData:[{id:26,[field]:1774044900},{id:27,[field]:beta},{id:28,[field]:0}]}}}};
+        search.addEventListener('input',()=>render(search.value==='1774044900'?[26]:search.value===String(beta)?[27]:search.value===''?[26,27,28]:[]));
         render([26,27,28]);
-      });
-      const ref={fixtures:{alpha:{id:26,due:1774044900},beta:{id:27,due:1900275300}}};
+      },surface);
+      const ref={fixtures:{alpha:{id:26,due:1774044900,created:1774044900},beta:{id:27,due:1900275300,created:1773864000}}};
       const initial=await page.evaluate(readOwnedInboxGrid);
       assert.deepEqual(initial.row_ids,[26,27,28]);
       assert.equal(await page.evaluate(readOwnedInboxGrid,[26,27,99]),null,'same count wrong identity cannot pass');
-      const observed=await observeInboxInteraction(page,ref,initial,'gravity-flow',width);
+      const observed=await observeInboxInteraction(page,ref,initial,surface,width);
       assert.equal(observed.status,'PASS');
+      assert.equal(observed.field,surface==='gravity-flow'?'date_created':'due_date');
+      assert.equal(observed.filtered[1].query,surface==='gravity-flow'?'1773864000':'1900275300');
+      if(surface==='gravity-flow'){
+        await page.evaluate(()=>{window.gflow_config.grids.inbox_default.grid_options.rowData[1].date_created++;});
+        const wrong=await observeInboxInteraction(page,ref,initial,surface,width);
+        assert.equal(wrong.status,'NOT_PROVEN');assert.equal(wrong.reason,'INITIAL_STATE');
+        await page.evaluate(()=>{window.gflow_config.grids.inbox_default.grid_options.rowData[1].date_created--;});
+      }
       assert.deepEqual(observed.filtered.map(x=>x.ids),[[26],[27]]);
       assert.deepEqual(observed.restored,[26,27,28]);
       await page.evaluate(()=>document.body.appendChild(document.querySelector('[data-js="gflow-inbox-search"]').cloneNode()));
