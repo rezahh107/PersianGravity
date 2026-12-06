@@ -1,3 +1,4 @@
+import {loadInboxReference,observeInboxInteraction,writeInboxWitness} from './g013-inbox-live.mjs';
 import {verifiedVazirFontDigests,observeVazirFontSources} from './g013-font-origin.mjs';
 import { observePageEvents,finishPageObservation } from './vazir-page-events.mjs';
 import {classifyRequiredFixturePost,matchesGravityViewRows,readOwnedInboxGrid} from './g013-interaction-oracles.mjs';
@@ -42,6 +43,8 @@ const pages = [
   {name:'gravityperks',url:manifest.gravityperks_frontend_url,selector:'body'},
 ];
 const expectedVazirFonts=verifiedVazirFontDigests(process.env.WU008_PACKAGE_DIR,profile);
+const inboxReference=loadInboxReference(process.env.WU008_PACKAGE_DIR,process.env.WU008_PGR_SHA,process.env.WU008_G013_DB_SNAPSHOT_SHA,profile,locale);
+const inboxCases=[];
 const browser = await chromium.launch({headless:true});
 const result = {schema:'g013-vazir-coexistence-v1',exact_head:process.env.WU008_PGR_SHA,
   persiangravity_version:process.env.WU008_PGR_VERSION,
@@ -215,7 +218,8 @@ try {
       }
       const flowGrid=['gravity-flow','flow-frontend'].includes(spec.name);
       const sameGrid=(a,b)=>Boolean(a&&b&&
-        ['rows','headers','empty','loading','mode','enableRtl','grid_nodes'].every(k=>a[k]===b[k]));
+        ['rows','headers','empty','loading','mode','enableRtl','grid_nodes'].every(k=>a[k]===b[k])&&
+        JSON.stringify(a.row_ids)===JSON.stringify(b.row_ids));
       let gridSnapshot=null;
       if(flowGrid) {
         corePhase='CORE_GRID';
@@ -226,6 +230,8 @@ try {
         gridSnapshot=await page.evaluate(readOwnedInboxGrid);
         if(!sameGrid(first,gridSnapshot))
           throw Error('Authentic AG Grid was not stably ready '+spec.name+'/'+width);
+        inboxCases.push(await observeInboxInteraction(page,inboxReference,gridSnapshot,spec.name,width));
+        writeInboxWitness(process.env.WU008_PACKAGE_DIR,inboxReference,inboxCases);
       }
       corePhase='CORE_CAPTURE';
       const data = await page.evaluate(async flowGrid => {

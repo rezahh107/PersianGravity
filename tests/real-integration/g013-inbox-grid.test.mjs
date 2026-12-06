@@ -1,3 +1,4 @@
+import {observeInboxInteraction} from './g013-inbox-live.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {chromium} from 'playwright';
@@ -41,5 +42,37 @@ test('owned Inbox Grid readiness and direction reject unrelated, ambiguous and b
     await page.locator('[data-js="gflow-inbox"] .ag-root-wrapper').evaluate(el=>{el.classList.replace('ag-ltr','ag-rtl');});
     assert.equal((await page.evaluate(readOwnedInboxGrid))?.mode,'rtl');
     await page.close();
+  }finally{await browser.close();}
+});
+
+test('native search interaction must isolate two distinct live row identities and restore the original set',async()=>{
+  const browser=await chromium.launch({headless:true,
+    ...(process.env.PGR_TEST_CHROMIUM_EXECUTABLE?{executablePath:process.env.PGR_TEST_CHROMIUM_EXECUTABLE}:{})});
+  try{
+    for(const width of [1280,390]){
+      const page=await browser.newPage({viewport:{width,height:width===1280?900:844}});
+      await page.setContent('<input data-js="gflow-inbox-search">'+owner(grid('ag-ltr')));
+      await page.evaluate(()=>{
+        const host=document.querySelector('[data-js="gflow-inbox"]');
+        const center=host.querySelector('.ag-center-cols-container');
+        const render=ids=>{center.replaceChildren(...ids.map(id=>{
+          const el=document.createElement('div');el.className='ag-row';el.setAttribute('row-id',String(id));el.textContent='Synthetic fixture';return el;
+        }));};
+        const search=document.querySelector('[data-js="gflow-inbox-search"]');
+        search.addEventListener('input',()=>render(search.value==='1774044900'?[26]:search.value==='1900275300'?[27]:search.value===''?[26,27,28]:[]));
+        render([26,27,28]);
+      });
+      const ref={fixtures:{alpha:{id:26,due:1774044900},beta:{id:27,due:1900275300}}};
+      const initial=await page.evaluate(readOwnedInboxGrid);
+      assert.deepEqual(initial.row_ids,[26,27,28]);
+      assert.equal(await page.evaluate(readOwnedInboxGrid,[26,27,99]),null,'same count wrong identity cannot pass');
+      const observed=await observeInboxInteraction(page,ref,initial,'gravity-flow',width);
+      assert.equal(observed.status,'PASS');
+      assert.deepEqual(observed.filtered.map(x=>x.ids),[[26],[27]]);
+      assert.deepEqual(observed.restored,[26,27,28]);
+      await page.evaluate(()=>document.body.appendChild(document.querySelector('[data-js="gflow-inbox-search"]').cloneNode()));
+      assert.equal((await observeInboxInteraction(page,ref,initial,'gravity-flow',width)).status,'NOT_PROVEN');
+      await page.close();
+    }
   }finally{await browser.close();}
 });

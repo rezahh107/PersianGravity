@@ -30,7 +30,7 @@ export function matchesGravityViewRows(tables,tokens){
 // A self-contained page.evaluate/waitForFunction predicate. Bind the readiness
 // and native direction to the same actual Inbox owner, not any AG Grid on the
 // page. Missing/ambiguous ownership or a busy grid cannot produce a PASS.
-export function readOwnedInboxGrid(){
+export function readOwnedInboxGrid(expectedIds){
   const visible=e=>{if(!e)return false;const r=e.getBoundingClientRect(),s=getComputedStyle(e);
     return r.width>0&&r.height>0&&s.display!=='none'&&s.visibility!=='hidden';};
   const hosts=[...document.querySelectorAll('[data-js="gflow-inbox"]')];
@@ -48,7 +48,10 @@ export function readOwnedInboxGrid(){
   }
   const count=selector=>[...root.querySelectorAll(selector)].filter(visible).length;
   const headers=count('.ag-header-cell');
-  const rows=count('.ag-center-cols-container .ag-row');
+  const rowNodes=[...root.querySelectorAll('.ag-center-cols-container .ag-row')].filter(visible);
+  const rows=rowNodes.length;
+  const parsed=rowNodes.map(node=>{const raw=node.getAttribute('row-id');return /^[1-9][0-9]*$/.test(raw||'')?Number(raw):NaN;});
+  const row_ids=parsed.every(Number.isSafeInteger)&&new Set(parsed).size===rows?parsed.sort((a,b)=>a-b):null;
   const empty=count('.ag-overlay-no-rows-center,.ag-overlay-no-rows-wrapper');
   const loading=[...host.querySelectorAll('.ag-overlay-loading-center,.ag-overlay-loading-wrapper,[aria-busy="true"]')].filter(visible).length;
   const id=host.dataset?.gridId||'inbox_default';
@@ -56,6 +59,10 @@ export function readOwnedInboxGrid(){
   // Preserve the admitted existing empty-overlay readiness condition. Initial
   // config rowData alone is not a live row-model witness (separate evidence gap).
   if(!headers||loading||!(rows||(empty&&Array.isArray(cfg?.rowData)&&cfg.rowData.length===0)))return null;
-  return {rows,headers,empty,loading,mode:directions.size===1?[...directions][0]:null,
+  // The actual live row identity predicate is only used for nonempty expected
+  // observations. The existing empty-state direction observation is retained.
+  if(Array.isArray(expectedIds)&&(!expectedIds.length||!row_ids||empty||directions.size!==1||
+    expectedIds.length!==row_ids.length||![...expectedIds].sort((a,b)=>a-b).every((v,i)=>v===row_ids[i])))return null;
+  return {rows,row_ids,headers,empty,loading,mode:directions.size===1?[...directions][0]:null,
     enableRtl:typeof cfg?.enableRtl==='boolean'?cfg.enableRtl:null,grid_nodes:nodes.length};
 }

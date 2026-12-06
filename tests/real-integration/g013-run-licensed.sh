@@ -146,6 +146,7 @@ for locale in fa_IR en_US; do
   test ! -d "$WU008_WP_PATH/wp-content/plugins/vazir-font-wp"
   g013_effective_options BASELINE "$locale" establish
   phase "BASELINE_${locale}_CORE"
+  G013_INBOX_PROFILE=BASELINE G013_INBOX_LOCALE="$locale" wp eval-file tests/real-integration/g013-inbox-reference.php
   node tests/real-integration/vazir-coexistence-browser.mjs BASELINE "$locale"
   g013_effective_options BASELINE "$locale" compare
   phase "BASELINE_${locale}_EXPANDED"
@@ -197,6 +198,7 @@ for locale in fa_IR en_US; do
   fi
   g013_effective_options WITH_VAZIR "$locale" compare
   phase "WITH_VAZIR_${locale}_CORE"
+  G013_INBOX_PROFILE=WITH_VAZIR G013_INBOX_LOCALE="$locale" wp eval-file tests/real-integration/g013-inbox-reference.php
   node tests/real-integration/vazir-coexistence-browser.mjs WITH_VAZIR "$locale"
   g013_effective_options WITH_VAZIR "$locale" compare
   phase "WITH_VAZIR_${locale}_EXPANDED"
@@ -209,12 +211,21 @@ phase INDEPENDENT_GATE
 # Record native RTL failures accurately; the paired font gate rejects an
 # unobserved mode or a new WITH_VAZIR-only mode change, not an existing ag-ltr.
 node tests/real-integration/vazir-evidence-check.mjs "$evidence_dir" check
+grid_failed=0
+if ! node tests/real-integration/g013-inbox-live.mjs check "$WU008_PACKAGE_DIR" "$WU008_PGR_SHA" "$WU008_G013_DB_SNAPSHOT_SHA"; then
+  grid_failed=1
+fi
 phase EXPANDED_VALIDATION
 if ! node tests/real-integration/g013-expanded-check.mjs check "$WU008_ARTIFACT_DIR/g013-acceptance-private" "$WU008_PGR_SHA" "$evidence_dir"; then
   expanded_failed=1
 fi
 if (( expanded_failed != 0 )); then
   echo "G013_APPROVED_EXTENDED_CASE_NOT_PROVEN: independent core checks completed; overall acceptance rejected" >&2
+  exit 1
+fi
+if (( grid_failed != 0 )); then
+  phase INDEPENDENT_GATE
+  echo 'G013_INBOX_LIVE_NOT_PROVEN: retained Grid interaction evidence incomplete' >&2
   exit 1
 fi
 phase COMPLETE
