@@ -71,7 +71,18 @@ test('native search interaction must isolate two distinct live row identities an
       assert.deepEqual(observed.filtered.map(x=>x.ids),[[26],[27]]);
       assert.deepEqual(observed.restored,[26,27,28]);
       await page.evaluate(()=>document.body.appendChild(document.querySelector('[data-js="gflow-inbox-search"]').cloneNode()));
-      assert.equal((await observeInboxInteraction(page,ref,initial,'gravity-flow',width)).status,'NOT_PROVEN');
+      const ambiguous=await observeInboxInteraction(page,ref,initial,'gravity-flow',width);
+      assert.equal(ambiguous.status,'NOT_PROVEN');assert.equal(ambiguous.reason,'SEARCH_MULTIPLE');
+      await page.locator('[data-js="gflow-inbox-search"]').last().evaluate(el=>el.remove());
+      const search=page.locator('[data-js="gflow-inbox-search"]');
+      await search.evaluate(el=>el.style.display='none');
+      assert.equal((await observeInboxInteraction(page,ref,initial,'gravity-flow',width)).reason,'SEARCH_HIDDEN');
+      await search.evaluate(el=>{el.style.display='';el.value='prefilled';});
+      assert.equal((await observeInboxInteraction(page,ref,initial,'gravity-flow',width)).reason,'SEARCH_NONEMPTY');
+      await search.evaluate(el=>el.remove());
+      assert.equal((await observeInboxInteraction(page,ref,initial,'gravity-flow',width)).reason,'SEARCH_MISSING');
+      assert.equal((await observeInboxInteraction(page,ref,{rows:0,empty:1,row_ids:[],mode:'ltr'},'gravity-flow',width)).reason,'EMPTY');
+      assert.equal((await observeInboxInteraction(page,ref,{...initial,row_ids:null},'gravity-flow',width)).reason,'ROW_ID');
       await page.close();
     }
   }finally{await browser.close();}

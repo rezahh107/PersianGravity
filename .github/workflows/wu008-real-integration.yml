@@ -1800,7 +1800,7 @@ jobs:
           # Require the original entire marker to be one allowlisted LF-ended token.
           # Optional diagnostic delivery must not change the original exit code.
           phase_source="$private_dir/packages/g013-stage"
-          phase_pattern='^(PRECHECK|BASELINE_fa_IR|BASELINE_en_US|RELEASE_DOWNLOAD|RELEASE_VERIFIED|WITH_VAZIR_fa_IR|WITH_VAZIR_en_US|PAIR_COMPARISON|INDEPENDENT_GATE|PACKAGE_INTEGRITY|EXPANDED_VALIDATION|COMPLETE|CLEANUP_FAILED|((PRECHECK|BASELINE_fa_IR|BASELINE_en_US|WITH_VAZIR_fa_IR|WITH_VAZIR_en_US)_(STATE_TEMP|DB_CAPTURE|DB_COMPARE|UPLOADS_CAPTURE|UPLOADS_COMPARE|STATE_TEMP_CLEANUP))|((BASELINE_fa_IR|BASELINE_en_US|WITH_VAZIR_fa_IR|WITH_VAZIR_en_US)_(RESTORE_IMPORT|RESTORE_UPLOADS|CACHE_FLUSH|LOCALE_STATE|OPTIONS_READ|OPTIONS_COMPARE|OPTIONS_LOCALE|OPTIONS_TIMEZONE|OPTIONS_(SETTINGS|MODULES|PLUGINS)_(DB|API)|OPTIONS_G014|OPTIONS_MODULE_STATES|OPTIONS_ACTIVE|OPTIONS_WRITE|INBOX_REF_(ENV|MANIFEST|ACTOR|FIXTURE|ENTRY|PENDING|STEP|ASSIGNEE|DUE|QUERY|QUERY_SHAPE|QUERY_MISSING|QUERY_EXTRA_KNOWN|QUERY_EXTRA_UNKNOWN|WRITE)|CORE|EXPANDED))|WITH_VAZIR_(fa_IR|en_US)_(ACTIVATE|OPTIONS_VAZIR_(DB|API|REFERENCE)))$'
+          phase_pattern='^(PRECHECK|BASELINE_fa_IR|BASELINE_en_US|RELEASE_DOWNLOAD|RELEASE_VERIFIED|WITH_VAZIR_fa_IR|WITH_VAZIR_en_US|PAIR_COMPARISON|INDEPENDENT_GATE|GRID_LIVE_VALIDATION|PACKAGE_INTEGRITY|EXPANDED_VALIDATION|COMPLETE|CLEANUP_FAILED|((PRECHECK|BASELINE_fa_IR|BASELINE_en_US|WITH_VAZIR_fa_IR|WITH_VAZIR_en_US)_(STATE_TEMP|DB_CAPTURE|DB_COMPARE|UPLOADS_CAPTURE|UPLOADS_COMPARE|STATE_TEMP_CLEANUP))|((BASELINE_fa_IR|BASELINE_en_US|WITH_VAZIR_fa_IR|WITH_VAZIR_en_US)_(RESTORE_IMPORT|RESTORE_UPLOADS|CACHE_FLUSH|LOCALE_STATE|OPTIONS_READ|OPTIONS_COMPARE|OPTIONS_LOCALE|OPTIONS_TIMEZONE|OPTIONS_(SETTINGS|MODULES|PLUGINS)_(DB|API)|OPTIONS_G014|OPTIONS_MODULE_STATES|OPTIONS_ACTIVE|OPTIONS_WRITE|INBOX_REF_(ENV|MANIFEST|ACTOR|FIXTURE|ENTRY|PENDING|STEP|ASSIGNEE|DUE|QUERY|QUERY_SHAPE|QUERY_MISSING|QUERY_EXTRA_KNOWN|QUERY_EXTRA_UNKNOWN|WRITE)|CORE|EXPANDED))|WITH_VAZIR_(fa_IR|en_US)_(ACTIVATE|OPTIONS_VAZIR_(DB|API|REFERENCE)))$'
           if [[ -f "$phase_source" && ! -L "$phase_source" ]] &&
             phase_size="$(wc -c < "$phase_source")" && (( phase_size >= 2 && phase_size <= 96 )) &&
             IFS= read -r -n 97 phase_marker < "$phase_source" &&
@@ -1823,6 +1823,13 @@ jobs:
             printf '%s\n' "$line" | grep -Eq -- "$pattern" || return 1
             printf '%s\n' "$line" | tee -a "$GITHUB_STEP_SUMMARY"
           }
+          # Grid diagnostics disclose only fixed case statuses in the retained matrix.
+          safe_grid="$private_dir/packages/g013-grid-safe.txt"
+          if [[ -f "$safe_grid" && ! -L "$safe_grid" ]]; then
+            grid_code='(PASS|EMPTY|ROW_ID|INITIAL_STATE|SEARCH_MISSING|SEARCH_MULTIPLE|SEARCH_HIDDEN|SEARCH_NONEMPTY|FOCUS|ALPHA_INPUT|ALPHA_ROWS|BETA_INPUT|BETA_ROWS|ALPHA_CONFIG_ABSENT|BETA_CONFIG_ABSENT|DUE_COLUMN_ABSENT|REF_MISSING|REF_INVALID|REF_DRIFT|WITNESS_MISSING|WITNESS_INVALID)'
+            grid_cases="${grid_code}(,${grid_code}){3}"
+            publish_g013_safe_summary "$safe_grid" "^G013 grid baseline-fa_IR=${grid_cases} baseline-en_US=${grid_cases} with-vazir-fa_IR=${grid_cases} with-vazir-en_US=${grid_cases}$" 2>>"$private_dir/diagnostics.log" || :
+          fi
           # Private G013 scenes never enter public artifacts. Disclose only
           # fixed case identities and enum status after validating the entire line.
           expanded_dir="$private_dir/artifacts/g013-acceptance-private"

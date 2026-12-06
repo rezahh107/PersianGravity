@@ -213,8 +213,9 @@ phase INDEPENDENT_GATE
 # Record native RTL failures accurately; the paired font gate rejects an
 # unobserved mode or a new WITH_VAZIR-only mode change, not an existing ag-ltr.
 node tests/real-integration/vazir-evidence-check.mjs "$evidence_dir" check
+phase GRID_LIVE_VALIDATION
 grid_failed=0
-if ! node tests/real-integration/g013-inbox-live.mjs check "$WU008_PACKAGE_DIR" "$WU008_PGR_SHA" "$WU008_G013_DB_SNAPSHOT_SHA"; then
+if ! node tests/real-integration/g013-inbox-live.mjs check "$WU008_PACKAGE_DIR" "$WU008_PGR_SHA" "$WU008_G013_DB_SNAPSHOT_SHA" > "$WU008_PACKAGE_DIR/g013-grid-safe.txt"; then
   grid_failed=1
 fi
 phase EXPANDED_VALIDATION
@@ -226,7 +227,7 @@ if (( expanded_failed != 0 )); then
   exit 1
 fi
 if (( grid_failed != 0 )); then
-  phase INDEPENDENT_GATE
+  phase GRID_LIVE_VALIDATION
   echo 'G013_INBOX_LIVE_NOT_PROVEN: retained Grid interaction evidence incomplete' >&2
   exit 1
 fi

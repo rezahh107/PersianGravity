@@ -4,11 +4,11 @@ import {mkdtempSync,writeFileSync,readFileSync,rmSync} from 'node:fs';
 import {spawnSync} from 'node:child_process';
 import {tmpdir} from 'node:os';
 import path from 'node:path';
-import {validateInboxWitness,checkMatrix,loadInboxReference,writeInboxWitness} from './g013-inbox-live.mjs';
+import {validateInboxWitness,checkMatrix,loadInboxReference,writeInboxWitness,inspectInboxMatrix} from './g013-inbox-live.mjs';
 const head='a'.repeat(40),snapshot='b'.repeat(64);
 const ref=(profile='BASELINE',locale='fa_IR')=>({schema:'g013-inbox-reference-v2',head,snapshot,profile,locale,actor:1,form:15,fixtures:{alpha:{id:26,due:1774044900},beta:{id:27,due:1900275300},gamma:{id:28,due:0}},additional:[],query_ids:[26,27,28]});
-const cases=()=>['gravity-flow','flow-frontend'].flatMap(surface=>[1280,390].map(width=>({surface,width,initial:[26,27,28,40],filtered:[{fixture:'alpha',query:'1774044900',ids:[26]},{fixture:'beta',query:'1900275300',ids:[27]}],restored:[40,28,27,26],status:'PASS'})));
-const doc=()=>({schema:'g013-inbox-live-v1',head,snapshot,profile:'BASELINE',locale:'fa_IR',cases:cases()});
+const cases=()=>['gravity-flow','flow-frontend'].flatMap(surface=>[1280,390].map(width=>({surface,width,initial:[26,27,28,40],filtered:[{fixture:'alpha',query:'1774044900',ids:[26]},{fixture:'beta',query:'1900275300',ids:[27]}],restored:[40,28,27,26],status:'PASS',reason:'PASS'})));
+const doc=()=>({schema:'g013-inbox-live-v2',head,snapshot,profile:'BASELINE',locale:'fa_IR',cases:cases()});
 test('exact fresh reference admits two actual distinct filtered identities and restoration',()=>assert.equal(validateInboxWitness(doc(),ref()),true));
 for(const [name,mutate] of [
  ['foreign head',d=>d.head='c'.repeat(40)],['stale snapshot',d=>d.snapshot='c'.repeat(64)],
@@ -82,5 +82,52 @@ require $argv[1];
     assert.deepEqual(result.query_ids,[26,27,28,...expectedAdditional.map(x=>x.id)]);
    }else assert.throws(()=>readFileSync(target),'rejected input must not create witness');
   }
+ }finally{rmSync(dir,{recursive:true,force:true});}
+});
+
+test('safe matrix reports every retained case without leaking or upgrading invalid witnesses',()=>{
+ const dir=mkdtempSync(path.join(tmpdir(),'g013-grid-diagnostic-'));
+ try{
+  const file=(r,kind)=>path.join(dir,'g013-inbox-'+kind+'-'+r.profile.toLowerCase().replace('_','-')+'-'+r.locale+'.json');
+  const refs=['BASELINE','WITH_VAZIR'].flatMap(p=>['fa_IR','en_US'].map(l=>ref(p,l)));
+  for(const r of refs){writeFileSync(file(r,'reference'),JSON.stringify(r));writeInboxWitness(dir,r,cases());}
+  const run=()=>spawnSync(process.execPath,[new URL('./g013-inbox-live.mjs',import.meta.url).pathname,'check',dir,head,snapshot],{encoding:'utf8'});
+  const good=run();assert.equal(good.status,0);assert.equal(good.stdout,'G013 grid baseline-fa_IR=PASS,PASS,PASS,PASS baseline-en_US=PASS,PASS,PASS,PASS with-vazir-fa_IR=PASS,PASS,PASS,PASS with-vazir-en_US=PASS,PASS,PASS,PASS\n');
+  const a=cases();a[0]={...a[0],initial:[],status:'NOT_PROVEN',reason:'EMPTY'};a[1].filtered[0].ids=[99];a[2]={...a[2],status:'NOT_PROVEN',reason:'PRIVATE_CANARY'};writeInboxWitness(dir,refs[0],a);
+  const b=cases();b[3]={...b[3],status:'NOT_PROVEN',reason:'BETA_CONFIG_ABSENT'};writeInboxWitness(dir,refs[1],b.reverse());
+  rmSync(file(refs[2],'live'));writeFileSync(file(refs[3],'reference'),'{PRIVATE_CANARY');
+  const report=inspectInboxMatrix(dir,head,snapshot);assert.equal(report.complete,false);assert.equal(report.groups.flatMap(g=>g.codes).length,16);
+  assert.deepEqual(report.groups.map(g=>g.codes),[['EMPTY','WITNESS_INVALID','WITNESS_INVALID','PASS'],['PASS','PASS','PASS','BETA_CONFIG_ABSENT'],Array(4).fill('WITNESS_MISSING'),Array(4).fill('REF_INVALID')]);
+  const bad=run();assert.equal(bad.status,1);assert.equal(bad.stderr,'');assert.ok(!bad.stdout.includes('PRIVATE_CANARY'));assert.match(bad.stdout,/baseline-fa_IR=EMPTY,WITNESS_INVALID,WITNESS_INVALID,PASS/);
+  assert.throws(()=>checkMatrix(dir,head,snapshot));
+  writeFileSync(file(refs[3],'reference'),JSON.stringify({...refs[3],form:999}));assert.deepEqual(inspectInboxMatrix(dir,head,snapshot).groups[3].codes,Array(4).fill('REF_DRIFT'));
+  writeFileSync(file(refs[2],'live'),'{PRIVATE_CANARY');assert.deepEqual(inspectInboxMatrix(dir,head,snapshot).groups[2].codes,Array(4).fill('WITNESS_INVALID'));
+  rmSync(file(refs[3],'reference'));assert.deepEqual(inspectInboxMatrix(dir,head,snapshot).groups[3].codes,Array(4).fill('REF_MISSING'));
+ }finally{rmSync(dir,{recursive:true,force:true});}
+});
+
+test('actual workflow Grid summary consumer admits only the complete fixed matrix and preserves qualification exit',()=>{
+ const workflow=readFileSync(new URL('../../.github/workflows/wu008-real-integration.yml',import.meta.url),'utf8');
+ const start=workflow.indexOf('          # Validate the entire bounded byte sequence');
+ const end=workflow.indexOf('          # Private G013 scenes never enter public artifacts.',start);
+ assert.ok(start>=0&&end>start);
+ const block=workflow.slice(start,end).replace(/^          /gm,'');
+ const dir=mkdtempSync(path.join(tmpdir(),'g013-grid-publication-'));
+ try{
+  const packages=path.join(dir,'packages'),file=path.join(packages,'g013-grid-safe.txt'),summary=path.join(dir,'summary');
+  assert.equal(spawnSync('mkdir',['-p',packages]).status,0);
+  const good='G013 grid baseline-fa_IR=EMPTY,ROW_ID,PASS,SEARCH_MISSING baseline-en_US=ALPHA_CONFIG_ABSENT,BETA_ROWS,DUE_COLUMN_ABSENT,PASS with-vazir-fa_IR=REF_DRIFT,REF_DRIFT,REF_DRIFT,REF_DRIFT with-vazir-en_US=WITNESS_INVALID,WITNESS_MISSING,REF_INVALID,REF_MISSING\n';
+  const run=(bytes,want,rc=7,sink=summary)=>{
+   rmSync(file,{force:true});writeFileSync(summary,'');if(bytes!==null)writeFileSync(file,bytes);
+   const r=spawnSync('bash',['-c','set -euo pipefail\nprivate_dir="$1"; GITHUB_STEP_SUMMARY="$2"; qualification_rc="$3"\n'+block+'\nexit "$qualification_rc"','fixture',dir,sink,String(rc)],{encoding:'utf8'});
+   assert.equal(r.status,rc);assert.equal(r.stdout,want);assert.equal(r.stderr,'');
+   assert.equal(readFileSync(summary,'utf8'),sink===summary?want:'');
+  };
+  run(good,good);run(good,good,0);run(good,good,7,dir);
+  for(const bad of [null,'',good.trimEnd(),good+'PRIVATE_CANARY\n',good+'\n',good.replace('\n','\r\n'),good.replace('\n','\0\n'),good.replace('EMPTY','PRIVATE_CANARY'),good.replace('EMPTY,',''),good.replace('EMPTY,','EMPTY,PASS,'),good.replace('baseline-fa_IR','foreign-profile'),good+'x'.repeat(16386)])run(bad,'');
+  rmSync(file,{force:true});writeFileSync(path.join(dir,'target'),good);
+  assert.equal(spawnSync('ln',['-s',path.join(dir,'target'),file]).status,0);
+  const symlink=spawnSync('bash',['-c','set -euo pipefail\nprivate_dir="$1"; GITHUB_STEP_SUMMARY="$2"\n'+block+'\nexit 7','fixture',dir,summary],{encoding:'utf8'});
+  assert.equal(symlink.status,7);assert.equal(symlink.stdout,'');
  }finally{rmSync(dir,{recursive:true,force:true});}
 });
