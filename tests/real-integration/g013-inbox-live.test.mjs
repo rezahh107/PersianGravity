@@ -1,6 +1,6 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
-import {mkdtempSync,writeFileSync,rmSync} from 'node:fs';
+import {mkdtempSync,writeFileSync,readFileSync,rmSync} from 'node:fs';
 import {spawnSync} from 'node:child_process';
 import {tmpdir} from 'node:os';
 import path from 'node:path';
@@ -36,7 +36,7 @@ test('matrix independent reader requires all four profiles and rejects wrong ref
 test('actual PHP reference checks actor, pending state, exact form and query identities',()=>{
  const dir=mkdtempSync(path.join(tmpdir(),'g013-grid-php-'));
  try{
-  const manifest={persiangravity_source_commit:head,g008_flow_form_id:15,g008_flow_entries:Object.entries(ref().fixtures).map(([key,f])=>({key,id:f.id,expected_due_timestamp:f.due}))};
+  const manifest={persiangravity_source_commit:head,g008_flow_form_id:15,g008_flow_entry_detail_candidate_entries:[{id:29},{id:30}],g008_flow_entries:Object.entries(ref().fixtures).map(([key,f])=>({key,id:f.id,expected_due_timestamp:f.due}))};
   const shim=path.join(dir,'shim.php'),manifestPath=path.join(dir,'manifest.json'),target=path.join(dir,'g013-inbox-reference-baseline-fa_IR.json');
   writeFileSync(manifestPath,JSON.stringify(manifest));
   writeFileSync(shim,`<?php
@@ -54,13 +54,16 @@ function wp_list_pluck($rows,$k){return array_column($rows,$k);}
 function wp_json_encode($v,$flags){global $bad;return $bad==='encode'?false:json_encode($v,$flags);}
 class GFAPI{static function get_entry($id){global $stub_fixtures,$stub_manifest,$bad;$f=$stub_fixtures[$id];return ['id'=>$id,'form_id'=>$bad==='form'?999:$stub_manifest['g008_flow_form_id'],'1'=>$bad==='marker'?'wrong':$f['key']];}}
 class Step{public $due_date;function __construct(public $id){global $stub_fixtures;$this->due_date=$stub_fixtures[$id]['expected_due_timestamp']>0;} function get_due_date_timestamp(){global $stub_fixtures,$bad;return $stub_fixtures[$this->id]['expected_due_timestamp']+($bad==='due'?1:0);} function get_assignees(){return [new class{function get_key(){global $bad;return $bad==='assignee'?'user_id|2':'user_id|1';}}];}}
-class Gravity_Flow_API{function __construct($id){} function get_current_step($e){global $bad;return $bad==='step'?false:new Step($e['id']);} static function get_inbox_entries($args,&$total){global $stub_fixtures,$stub_manifest,$bad;if($args!==['form_id'=>$stub_manifest['g008_flow_form_id'],'user_id'=>1,'filter_key'=>'workflow_user_id_1','paging'=>['page_size'=>50]])throw new Exception('wrong scope');$total=$bad==='total'?4:3;$ids=array_keys($stub_fixtures);if($bad==='wrong-row')$ids[0]=999;if($bad==='duplicate')$ids[0]=$ids[1];return array_map(fn($id)=>['id'=>$id],$ids);}}
+class Gravity_Flow_API{function __construct($id){} function get_current_step($e){global $bad;return $bad==='step'?false:new Step($e['id']);} static function get_inbox_entries($args,&$total){global $stub_fixtures,$stub_manifest,$bad;if($args!==['form_id'=>$stub_manifest['g008_flow_form_id'],'user_id'=>1,'filter_key'=>'workflow_user_id_1','paging'=>['page_size'=>50]])throw new Exception('wrong scope');$total=$bad==='total'?4:3;$ids=array_keys($stub_fixtures);if($bad==='wrong-row')$ids[0]=999;if($bad==='duplicate')$ids[0]=$ids[1];if($bad==='extra-known'){$ids[]=29;$total++;}if($bad==='extra-unknown'){$ids[]=999;$total++;}return array_map(fn($id)=>['id'=>$id],$ids);}}
 require $argv[1];
 `);
-  for(const bad of ['none','actor','locale','pending','form','marker','due','assignee','step','total','wrong-row','duplicate','encode']){
+  const phases={none:'WRITE',actor:'ACTOR',locale:'ACTOR',pending:'PENDING',form:'ENTRY',marker:'ENTRY',due:'DUE',assignee:'ASSIGNEE',step:'STEP',total:'QUERY_SHAPE','wrong-row':'QUERY_MISSING',duplicate:'QUERY_SHAPE','extra-known':'QUERY_EXTRA_KNOWN','extra-unknown':'QUERY_EXTRA_UNKNOWN',encode:'WRITE'};
+  for(const [bad,phase] of Object.entries(phases)){
    rmSync(target,{force:true});
+   writeFileSync(path.join(dir,'g013-stage'),'BASELINE_fa_IR_INBOX_REF_ENV\n');
    const r=spawnSync('php',[shim,new URL('./g013-inbox-reference.php',import.meta.url).pathname],{encoding:'utf8',env:{...process.env,BAD:bad,WU008_MANIFEST_PATH:manifestPath,WU008_PGR_SHA:head,WU008_G013_DB_SNAPSHOT_SHA:snapshot,WU008_PACKAGE_DIR:dir,G013_INBOX_PROFILE:'BASELINE',G013_INBOX_LOCALE:'fa_IR'}});
    assert.equal(r.status===0,bad==='none',bad+': '+r.stderr);
+   assert.equal(readFileSync(path.join(dir,'g013-stage'),'utf8'),'BASELINE_fa_IR_INBOX_REF_'+phase+'\n',bad);
    if(bad==='none')assert.deepEqual(loadInboxReference(dir,head,snapshot,'BASELINE','fa_IR').fixtures,ref().fixtures);
   }
  }finally{rmSync(dir,{recursive:true,force:true});}

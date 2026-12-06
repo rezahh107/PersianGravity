@@ -145,8 +145,9 @@ for locale in fa_IR en_US; do
   restore_profile "$locale" BASELINE
   test ! -d "$WU008_WP_PATH/wp-content/plugins/vazir-font-wp"
   g013_effective_options BASELINE "$locale" establish
-  phase "BASELINE_${locale}_CORE"
+  phase "BASELINE_${locale}_INBOX_REF_ENV"
   G013_INBOX_PROFILE=BASELINE G013_INBOX_LOCALE="$locale" wp eval-file tests/real-integration/g013-inbox-reference.php
+  phase "BASELINE_${locale}_CORE"
   node tests/real-integration/vazir-coexistence-browser.mjs BASELINE "$locale"
   g013_effective_options BASELINE "$locale" compare
   phase "BASELINE_${locale}_EXPANDED"
@@ -197,8 +198,9 @@ for locale in fa_IR en_US; do
     cmp "$settings_file" "$evidence_dir/vazir-settings.json"
   fi
   g013_effective_options WITH_VAZIR "$locale" compare
-  phase "WITH_VAZIR_${locale}_CORE"
+  phase "WITH_VAZIR_${locale}_INBOX_REF_ENV"
   G013_INBOX_PROFILE=WITH_VAZIR G013_INBOX_LOCALE="$locale" wp eval-file tests/real-integration/g013-inbox-reference.php
+  phase "WITH_VAZIR_${locale}_CORE"
   node tests/real-integration/vazir-coexistence-browser.mjs WITH_VAZIR "$locale"
   g013_effective_options WITH_VAZIR "$locale" compare
   phase "WITH_VAZIR_${locale}_EXPANDED"
