@@ -227,10 +227,33 @@ fi
 if ! node tests/real-integration/g013-supplemental-glyph.mjs check "$WU008_PACKAGE_DIR" "$WU008_PGR_SHA" "$WU008_G013_DB_SNAPSHOT_SHA" "$evidence_dir" "$WU008_ARTIFACT_DIR/g013-acceptance-private" > "$WU008_PACKAGE_DIR/g013-supplemental-glyph-safe.txt"; then
   glyph_failed=1
 fi
+# Additional attribution diagnostic, not a change to any original glyph gate.
+# Restore the identical private snapshot separately for both treatments.
+native_font_diagnostic() {
+  local mode
+  for mode in ON OFF; do
+    restore_profile fa_IR WITH_VAZIR
+    wp plugin activate vazir-font-wp
+    g013_effective_options WITH_VAZIR fa_IR compare
+    phase NATIVE_FONT_DIAGNOSTIC
+    if [[ "$mode" == OFF ]]; then
+      wp plugin deactivate persian-gravityforms
+      wp cache flush >/dev/null
+    fi
+    G013_NATIVE_MODE="$mode" wp eval-file tests/real-integration/g013-native-font-state.php > "$WU008_PACKAGE_DIR/g013-native-$mode.state"
+    node tests/real-integration/g013-native-font-comparison.mjs "$mode"
+    G013_NATIVE_MODE="$mode" wp eval-file tests/real-integration/g013-native-font-state.php > "$WU008_PACKAGE_DIR/g013-native-$mode.after"
+    cmp -s "$WU008_PACKAGE_DIR/g013-native-$mode.state" "$WU008_PACKAGE_DIR/g013-native-$mode.after"
+  done
+  cmp -s "$WU008_PACKAGE_DIR/g013-native-ON.state" "$WU008_PACKAGE_DIR/g013-native-OFF.state"
+  node tests/real-integration/g013-native-font-comparison.mjs compare > "$WU008_PACKAGE_DIR/g013-native-safe.txt"
+}
 phase EXPANDED_VALIDATION
 if ! node tests/real-integration/g013-expanded-check.mjs check "$WU008_ARTIFACT_DIR/g013-acceptance-private" "$WU008_PGR_SHA" "$evidence_dir"; then
   expanded_failed=1
 fi
+native_font_diagnostic
+phase 'EXPANDED_VALIDATION'
 if (( expanded_failed != 0 )); then
   echo "G013_APPROVED_EXTENDED_CASE_NOT_PROVEN: independent core checks completed; overall acceptance rejected" >&2
   exit 1

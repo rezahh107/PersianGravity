@@ -241,6 +241,7 @@ jobs:
           node --test tests/real-integration/vazir-release-verify.test.mjs
           node --test tests/real-integration/vazir-evidence-check.test.mjs
           node --test tests/real-integration/g013-safe-qualification-diagnostic.test.mjs
+          node --test tests/real-integration/g013-native-font-comparison.test.mjs
           node --test tests/real-integration/g013-run-licensed.test.mjs
           command -v fc-scan >/dev/null
           node --check tests/real-integration/g013-owned-glyph-witness.mjs
@@ -1803,7 +1804,7 @@ jobs:
           # Require the original entire marker to be one allowlisted LF-ended token.
           # Optional diagnostic delivery must not change the original exit code.
           phase_source="$private_dir/packages/g013-stage"
-          phase_pattern='^(PRECHECK|BASELINE_fa_IR|BASELINE_en_US|RELEASE_DOWNLOAD|RELEASE_VERIFIED|WITH_VAZIR_fa_IR|WITH_VAZIR_en_US|PAIR_COMPARISON|INDEPENDENT_GATE|GRID_LIVE_VALIDATION|PACKAGE_INTEGRITY|EXPANDED_VALIDATION|COMPLETE|CLEANUP_FAILED|((PRECHECK|BASELINE_fa_IR|BASELINE_en_US|WITH_VAZIR_fa_IR|WITH_VAZIR_en_US)_(STATE_TEMP|DB_CAPTURE|DB_COMPARE|UPLOADS_CAPTURE|UPLOADS_COMPARE|STATE_TEMP_CLEANUP))|((BASELINE_fa_IR|BASELINE_en_US|WITH_VAZIR_fa_IR|WITH_VAZIR_en_US)_(RESTORE_IMPORT|RESTORE_UPLOADS|CACHE_FLUSH|LOCALE_STATE|OPTIONS_READ|OPTIONS_COMPARE|OPTIONS_LOCALE|OPTIONS_TIMEZONE|OPTIONS_(SETTINGS|MODULES|PLUGINS)_(DB|API)|OPTIONS_G014|OPTIONS_MODULE_STATES|OPTIONS_ACTIVE|OPTIONS_WRITE|INBOX_REF_(ENV|MANIFEST|ACTOR|FIXTURE|ENTRY|PENDING|STEP|ASSIGNEE|DUE|QUERY|QUERY_SHAPE|QUERY_MISSING|QUERY_EXTRA_KNOWN|QUERY_EXTRA_UNKNOWN|WRITE)|CORE|EXPANDED))|WITH_VAZIR_(fa_IR|en_US)_(ACTIVATE|OPTIONS_VAZIR_(DB|API|REFERENCE)))$'
+          phase_pattern='^(PRECHECK|BASELINE_fa_IR|BASELINE_en_US|RELEASE_DOWNLOAD|RELEASE_VERIFIED|WITH_VAZIR_fa_IR|WITH_VAZIR_en_US|PAIR_COMPARISON|INDEPENDENT_GATE|GRID_LIVE_VALIDATION|PACKAGE_INTEGRITY|EXPANDED_VALIDATION|NATIVE_FONT_DIAGNOSTIC|COMPLETE|CLEANUP_FAILED|((PRECHECK|BASELINE_fa_IR|BASELINE_en_US|WITH_VAZIR_fa_IR|WITH_VAZIR_en_US)_(STATE_TEMP|DB_CAPTURE|DB_COMPARE|UPLOADS_CAPTURE|UPLOADS_COMPARE|STATE_TEMP_CLEANUP))|((BASELINE_fa_IR|BASELINE_en_US|WITH_VAZIR_fa_IR|WITH_VAZIR_en_US)_(RESTORE_IMPORT|RESTORE_UPLOADS|CACHE_FLUSH|LOCALE_STATE|OPTIONS_READ|OPTIONS_COMPARE|OPTIONS_LOCALE|OPTIONS_TIMEZONE|OPTIONS_(SETTINGS|MODULES|PLUGINS)_(DB|API)|OPTIONS_G014|OPTIONS_MODULE_STATES|OPTIONS_ACTIVE|OPTIONS_WRITE|INBOX_REF_(ENV|MANIFEST|ACTOR|FIXTURE|ENTRY|PENDING|STEP|ASSIGNEE|DUE|QUERY|QUERY_SHAPE|QUERY_MISSING|QUERY_EXTRA_KNOWN|QUERY_EXTRA_UNKNOWN|WRITE)|CORE|EXPANDED))|WITH_VAZIR_(fa_IR|en_US)_(ACTIVATE|OPTIONS_VAZIR_(DB|API|REFERENCE)))$'
           if [[ -f "$phase_source" && ! -L "$phase_source" ]] &&
             phase_size="$(wc -c < "$phase_source")" && (( phase_size >= 2 && phase_size <= 96 )) &&
             IFS= read -r -n 97 phase_marker < "$phase_source" &&
@@ -1844,6 +1845,12 @@ jobs:
           if [[ -f "$safe_supplemental" && ! -L "$safe_supplemental" ]]; then
             supplemental_code='(PASS|FAIL_WRONG_FONT|NO_VISIBLE_PERSIAN_TEXT_OR_DIGITS|OWNER_NOT_PROVEN|NOT_PROVEN|INVALID)'
             publish_g013_safe_summary "$safe_supplemental" "^G013 supplemental_glyph ${supplemental_code}(,${supplemental_code}){5}$" 2>>"$private_dir/diagnostics.log" || :
+          fi
+          # Fixed enum-only native reference diagnostic. No raw text or image export.
+          safe_native="$private_dir/packages/g013-native-safe.txt"
+          if [[ -f "$safe_native" && ! -L "$safe_native" ]]; then
+            native_code='(BOTH_WRONG_NATIVE_SIGNATURE|BOTH_WRONG|BOTH_OFFICIAL|PGR_ON_WRONG|PGR_OFF_WRONG|TEXT_CHANGED|NOT_PROVEN)'
+            publish_g013_safe_summary "$safe_native" "^G013 native_font ${native_code}(,${native_code}){3}$" 2>>"$private_dir/diagnostics.log" || :
           fi
           # Private G013 scenes never enter public artifacts. Disclose only
           # fixed case identities and enum status after validating the entire line.
