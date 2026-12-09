@@ -518,6 +518,15 @@ jobs:
           node tests/real-integration/g011-explicit-browser.mjs
           test -s "$WU008_ARTIFACT_DIR/g011-explicit-browser.json"
 
+      - name: Qualify native G011 picker save and consumption in Chromium
+        shell: bash
+        run: |
+          set -euo pipefail
+          php -l tests/real-integration/g011-picker-runtime.php
+          node --check tests/real-integration/g011-native-picker.mjs
+          node tests/real-integration/g011-native-picker.mjs
+          test -s "$WU008_ARTIFACT_DIR/g011-native-picker.json"
+
       - name: Verify enabled G011 Page/Redirect actual browser destinations
         shell: bash
         run: |
