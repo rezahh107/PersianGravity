@@ -535,8 +535,13 @@ jobs:
           import path from 'node:path';
           const report = JSON.parse(fs.readFileSync(path.join(process.env.WU008_ARTIFACT_DIR, 'g011-native-picker.json'), 'utf8'));
           if (report.head !== process.env.WU008_PGR_SHA || report.gf !== '3.1.1.1' || report.cleanup !== 'PASS') throw Error('PGR12 exact evidence or cleanup invalid');
+          const expected = report.required_cases;
+          const observed = Array.isArray(report.cases) ? report.cases.map(c => c.name) : [];
+          const complete = Array.isArray(expected) && expected.length > 0 &&
+            new Set(expected).size === expected.length && new Set(observed).size === observed.length &&
+            observed.length === expected.length && expected.every(name => observed.includes(name));
           const pass = process.env.PGR12_PICKER_EXIT === '0' && report.status === 'PASS' &&
-            Array.isArray(report.cases) && report.cases.length > 0 && report.cases.every(c => c.status === 'PASS');
+            complete && report.cases.every(c => c.status === 'PASS');
           fs.appendFileSync(process.env.GITHUB_OUTPUT, 'qualification=' + (pass ? 'PASS' : 'NOT_PROVEN') + '\n');
           PGR12_PICKER_RESULT
 

@@ -35,6 +35,24 @@ const system = [
 const expected = [...system, ['تاریخ جلالی فیلد «Visit» (شناسه 2)','{pgr_jdate_field_2}'], ['تاریخ جلالی فیلد «Visit» (شناسه 4)','{pgr_jdate_field_4}']];
 const other = [...system, ['تاریخ جلالی فیلد «Other visit» (شناسه 7)','{pgr_jdate_field_7}']];
 const records = ['notification', 'default', 'conditional'];
+const localeScenarios = [
+  {name:'english-site-persian-admin',site:'en_US',user:'fa_IR',locale:'en_US/fa_IR',options:[]},
+  {name:'english-site-english-admin',site:'en_US',user:'en_US',locale:'en_US/en_US',options:[]},
+  {name:'persian-site-english-admin',site:'fa_IR',user:'en_US',locale:'fa_IR/en_US',options:expected}
+];
+const submissionScenarios = [{mode:'ordinary',name:'ordinary',kind:'default'},{mode:'ordinary',name:'special',kind:'conditional'},{mode:'ajax',name:'special',kind:'conditional'}];
+const requiredCases = [
+  ...records.flatMap(kind => [
+    'disabled-native-'+kind,'inventory-'+kind,'native-order-'+kind,'visual-save-'+kind,'visual-reopen-'+kind,
+    'text-setup-'+kind,...expected.map((_,i)=>'select-'+kind+'-'+i),
+    'native-final-insertion-'+kind,'text-save-'+kind,'text-reopen-'+kind,'saved-render-'+kind
+  ]),
+  'other-form-notification','other-form-default','form-switch-back',
+  'confirmation-type-default','confirmation-type-conditional',
+  ...localeScenarios.flatMap(s=>['locale-setup-'+s.name,s.name+'-notification',s.name+'-default']),
+  ...submissionScenarios.map(s=>'submit-'+s.mode+'-'+s.name)
+];
+report.required_cases = requiredCases;
 const native = '{Probe name:1}';
 const tokens = expected.map(x => x[1]).concat(native);
 const marker = kind => 'PGR12_' + kind.toUpperCase();
@@ -339,13 +357,43 @@ try {
     await inventory(await open('notification'),expected);
     return {form_id:fixture.id};
   });
+  // The actual native type control must hide the message picker on Page/
+  // Redirect, keep the Query String picker native, and restore the Text group
+  // with no cross-wiring or persisted mutation. This case never saves.
+  for(const kind of ['default','conditional']) {
+    await attempt('confirmation-type-'+kind,async()=>{
+      operation='TYPE_INITIAL_TEXT';
+      const before=runtime('read',fixture.id);
+      const ui=await open(kind);
+      const initial=await ui.textarea.inputValue();
+      const type=value=>page.locator('input[type="radio"][name="_gform_setting_type"][value="'+value+'"]');
+      const query=page.locator('[data-js-input-id="_gform_setting_queryString"]');
+      const queryTrigger=query.locator('button[id^="mt-dropdown--trigger-"]');
+      check(await type('message').isChecked(),'INITIAL_CONFIRMATION_TYPE');
+      for(const value of ['page','redirect']) {
+        operation='TYPE_SWITCH_'+value.toUpperCase();
+        await type(value).check();
+        await ui.trigger.waitFor({state:'hidden'});
+        await queryTrigger.waitFor({state:'visible'});
+        await queryTrigger.click();
+        await query.locator('button[data-value]').first().waitFor({state:'visible'});
+        check(await query.locator('button[data-value^="{pgr_jdate_"]').count()===0,'QUERY_STRING_PICKER_SCOPE');
+        check(await query.getByText(group,{exact:true}).count()===0,'QUERY_STRING_GROUP_LEAK');
+        await queryTrigger.click();
+      }
+      operation='TYPE_RESTORE_TEXT';
+      await type('message').check();
+      await ui.trigger.waitFor({state:'visible'});
+      await inventory(ui,expected);
+      check(await ui.textarea.inputValue()===initial,'TYPE_SWITCH_MESSAGE_MUTATION');
+      const after=runtime('read',fixture.id);
+      check(JSON.stringify(before)===JSON.stringify(after),'TYPE_SWITCH_PERSISTED_MUTATION');
+      return {editor:kind,types:['message','page','redirect','message'],stored_unchanged:true};
+    });
+  }
   stage='LOCALE_SETUP';
   // Keep site/user transitions separate from individual checks.
-  for (const scenario of [
-    {name:'english-site-persian-admin',site:'en_US',user:'fa_IR',locale:'en_US/fa_IR',options:[]},
-    {name:'english-site-english-admin',site:'en_US',user:'en_US',locale:'en_US/en_US',options:[]},
-    {name:'persian-site-english-admin',site:'fa_IR',user:'en_US',locale:'fa_IR/en_US',options:expected}
-  ]) {
+  for (const scenario of localeScenarios) {
     const setup='locale-setup-'+scenario.name;
     await attempt(setup,async()=>{
       operation='SET_SITE_AND_USER_LOCALE';
@@ -360,8 +408,14 @@ try {
         const ui=await open(kind);
         detail.locales=ui.locales;
         check(ui.locales===scenario.locale,'ADMIN_LOCALE_MISMATCH');
-        await inventory(ui,scenario.options);
-        return {editor:kind,locales:ui.locales};
+        const values=await inventory(ui,scenario.options);
+        check(values.includes(native),'LOCALE_NATIVE_MENU');
+        await ui.textarea.fill('LEFT xx RIGHT');
+        await selectText(ui.textarea,5,7);
+        await ui.trigger.click();
+        await ui.dropdown.locator('button[data-value="'+native+'"]').click();
+        check(await ui.textarea.inputValue()==='LEFT '+native+' RIGHT','LOCALE_NATIVE_INSERTION');
+        return {editor:kind,locales:ui.locales,native_count:values.length};
       },[setup]);
     }
   }
@@ -389,7 +443,7 @@ try {
       return {editor:kind,entry_id:rendered.entry_id,expected_fixed:fixed,actual,stored_unchanged:true,aborted:rendered.aborted};
     },['text-reopen-'+kind]);
   }
-  for (const scenario of [{mode:'ordinary',name:'ordinary',kind:'default'},{mode:'ordinary',name:'special',kind:'conditional'},{mode:'ajax',name:'special',kind:'conditional'}]) {
+  for (const scenario of submissionScenarios) {
     await attempt('submit-'+scenario.mode+'-'+scenario.name,async()=>{
       operation='NO_OUTBOUND_MAIL';
       check(runtime('read',fixture.id).notification_inactive,'NO_OUTBOUND_MAIL');
@@ -438,7 +492,10 @@ try {
       setUser(fixture.admin_locale);
       setModule(true);
       for (const p of Object.values(fixture.pages)) wpcli(['post','delete',String(p.id),'--force']);
-      for (const id of [fixture.id,fixture.other]) php('$r=GFAPI::delete_form('+id+');if(is_wp_error($r)||!$r||GFAPI::get_form('+id+'))throw new Exception("PGR12_CLEANUP");');
+      for (const id of [fixture.id,fixture.other]) {
+        php('$r=GFAPI::delete_form('+id+');if(is_wp_error($r)||!$r)throw new Exception("PGR12_CLEANUP");');
+        check(php('echo GFAPI::get_form('+id+') ? "present" : "absent";')==='absent','CLEANUP_FORM_READBACK');
+      }
       const restored=JSON.parse(php('echo wp_json_encode(array("locale"=>get_locale(),"module"=>PGR_Module_Registry::is_enabled("jalali_presentation"),"admin_locale"=>get_user_meta('+fixture.admin+',"locale",true)));'));
       check(restored.locale==='fa_IR' && restored.module===true && restored.admin_locale===fixture.admin_locale,'CLEANUP_STATE_RESTORE');
       check(!fs.existsSync(observer),'CLEANUP_OBSERVER');
@@ -448,6 +505,16 @@ try {
     report.cleanup='NOT_PROVEN';report.status='NOT_PROVEN';failure=true;
     report.cases.push({name:'cleanup',status:'NOT_PROVEN',reason:'CLEANUP_OR_RESTORE_FAILURE'});
   }
+  for(const name of requiredCases) {
+    if(!outcomes.has(name)) {
+      report.cases.push({name,status:'NOT_RUN',reason:'UNEXECUTED_REQUIRED_CASE'});
+      failure=true;
+    }
+  }
+  const observed=report.cases.map(c=>c.name);
+  if(new Set(observed).size!==observed.length ||
+     observed.length!==requiredCases.length || report.cases.some(c=>c.status!=='PASS')) failure=true;
+  if(failure) report.status='NOT_PROVEN';
   fs.writeFileSync(out,JSON.stringify(report,null,2));
 }
 console.log('PGR12 native picker: '+report.status+'; completed cases='+report.cases.filter(x=>x.status==='PASS').length+'; cleanup='+report.cleanup);
