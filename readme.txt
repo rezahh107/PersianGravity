@@ -15,6 +15,9 @@ The mismatch/guarded-retry regression passed in the licensed disposable WU008 la
 
 == Description ==
 
+G-011 picker addendum candidate: the native Notification and Text Confirmation message editors on exact Gravity Forms 3.1.1.1 can receive the Persian Jalali tag catalog when the existing module and locale gate permit it. Candidate browser/save qualification is pending.
+
+
 Persian Gravity Forms provides generic Persian/Iranian functionality for Gravity Forms. It also provides explicitly manifested `fa_IR` localization overlays for bounded Gravity ecosystem products; it does not own typography, workflow business rules, payment gateways, or arbitrary third-party translations.
 
 Current repository source exposes six bounded source-defined modules enabled by default for backward compatibility plus one bounded opt-in module:

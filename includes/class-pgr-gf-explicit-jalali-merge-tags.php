@@ -10,9 +10,87 @@ defined( 'ABSPATH' ) || exit;
 
 final class PGR_GF_Explicit_Jalali_Merge_Tags {
 
-	/** Register only the documented post-native custom-tag replacement seam. */
+	/** Register the existing processor and the bounded native editor catalog. */
 	public function hooks(): void {
 		add_filter( 'gform_replace_merge_tags', array( __CLASS__, 'replace' ), 10, 7 );
+		add_action( 'admin_enqueue_scripts', array( __CLASS__, 'register_picker' ), 999 );
+	}
+
+	/**
+	 * Supply a catalog to the exact qualified native message editor.
+	 * The host owns visibility of the Text Confirmation editor, search and insertion.
+	 */
+	public static function register_picker(): void {
+		if (
+			! class_exists( 'GFForms' ) ||
+			'3.1.1.1' !== GFForms::$version ||
+			'fa_IR' !== get_locale() ||
+			! current_user_can( 'gravityforms_edit_forms' ) ||
+			! in_array( GFForms::get_page(), array( 'notification_edit', 'confirmation' ), true ) ||
+			! wp_script_is( 'gform_gravityforms_admin', 'enqueued' )
+		) {
+			return;
+		}
+
+		// Native request identity, read-only. GF owns access and form persistence.
+		$requested_id = rgget( 'id' );
+		if ( ! is_scalar( $requested_id ) || ! preg_match( '/^[1-9][0-9]*$/D', (string) $requested_id ) ) {
+			return;
+		}
+		$form = GFAPI::get_form( (int) $requested_id );
+		if ( ! is_array( $form ) || (int) ( $form['id'] ?? 0 ) !== (int) $requested_id ) {
+			return;
+		}
+
+		$tags = array();
+		// This catalog is deliberately Persian-only, like the existing processor.
+		// No translations or data conversion are performed by the picker.
+		$labels = array(
+			'created' => array( 'تاریخ و ساعت ثبت', 'تاریخ ثبت', 'ساعت ثبت' ),
+			'updated' => array( 'تاریخ و ساعت آخرین ویرایش', 'تاریخ آخرین ویرایش', 'ساعت آخرین ویرایش' ),
+			'payment' => array( 'تاریخ و ساعت پرداخت', 'تاریخ پرداخت', 'ساعت پرداخت' ),
+			'today'   => array( 'تاریخ و ساعت فعلی', 'تاریخ امروز', 'ساعت فعلی' ),
+		);
+		foreach ( $labels as $source => $parts ) {
+			foreach ( array( '', '_date', '_time' ) as $index => $suffix ) {
+				$tags[] = array(
+					'tag'   => '{pgr_jdate_' . $source . $suffix . '}',
+					'label' => $parts[ $index ],
+				);
+			}
+		}
+
+		$seen = array();
+		foreach ( (array) ( $form['fields'] ?? array() ) as $field ) {
+			if ( ! $field instanceof GF_Field_Date || 'date' !== $field->type ) {
+				continue;
+			}
+			$id = (int) $field->id;
+			if ( $id < 1 || isset( $seen[ $id ] ) ) {
+				continue;
+			}
+			$seen[ $id ] = true;
+			$label       = trim( wp_strip_all_tags( (string) $field->label ) );
+			$tags[]      = array(
+				'tag'   => '{pgr_jdate_field_' . $id . '}',
+				'label' => 'تاریخ جلالی فیلد «' . ( '' === $label ? 'بدون عنوان' : $label ) . '» (شناسه ' . $id . ')',
+			);
+		}
+
+		$catalog = wp_json_encode(
+			array( 'label' => 'تاریخ‌های جلالی', 'tags' => $tags ),
+			JSON_HEX_TAG | JSON_HEX_AMP | JSON_HEX_APOS | JSON_HEX_QUOT
+		);
+		if ( false === $catalog ) {
+			return;
+		}
+
+		// Native grouped extension, registered before the qualified admin bundle.
+		// Assign one owned group; leave all host and third-party groups untouched.
+		$script = 'gform.addFilter("gform_merge_tags",function(groups,elementId){'
+			. 'if(elementId==="_gform_setting_message"){groups.pgr_jalali_dates=' . $catalog . ';}'
+			. 'return groups;});';
+		wp_add_inline_script( 'gform_gravityforms_admin', $script, 'before' );
 	}
 
 	/**
