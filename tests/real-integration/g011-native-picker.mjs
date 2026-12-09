@@ -41,9 +41,46 @@ const marker = kind => 'PGR12_' + kind.toUpperCase();
 const body = kind => marker(kind) + '|' + tokens.join('|') + '|END';
 const plain = async (page, html) => page.evaluate(s => new DOMParser().parseFromString(s,'text/html').body.textContent.trim(), html);
 let fixture, browser, page, context, stage = 'SETUP', failure = false;
+let operation = 'SETUP', detail = {};
+const outcomes = new Map();
 const observer = path.join(wp,'wp-content/mu-plugins/pgr12-picker-locale-observer.php');
 let observerInstalled = false;
-const record = (name, detail = {}) => report.cases.push({ name, status: 'PASS', ...detail });
+const record = (name, evidence = {}) => report.cases.push({ name, status: 'PASS', ...evidence });
+// Do not echo arbitrary Playwright messages, DOM, URLs, credentials or raw CLI output.
+// Record fixed operation names and bounded synthetic control observations instead.
+const reason = error => {
+  if (/^[A-Z0-9_]+$/.test(error.message)) return error.message;
+  if (error.name === 'TimeoutError') return 'TIMEOUT';
+  if (/strict mode violation/i.test(error.message)) return 'AMBIGUOUS_LOCATOR';
+  if (typeof error.status === 'number') return 'CLI_FAILURE';
+  return 'BROWSER_OR_FIXTURE_FAILURE';
+};
+const attempt = async (name, action, dependencies = []) => {
+  if (outcomes.has(name)) throw Error('DUPLICATE_CASE');
+  stage = name;
+  operation = 'START';
+  detail = {};
+  const missing = dependencies.filter(key => outcomes.get(key) !== 'PASS');
+  if (missing.length) {
+    outcomes.set(name,'BLOCKED');
+    report.cases.push({name,status:'BLOCKED',dependencies:missing});
+    failure = true;
+    return false;
+  }
+  try {
+    const evidence = await action();
+    outcomes.set(name,'PASS');
+    record(name,evidence || {});
+    return true;
+  } catch (error) {
+    const code = reason(error);
+    const status = /^[A-Z0-9_]+$/.test(error.message) ? 'FAIL' : 'NOT_PROVEN';
+    outcomes.set(name,status);
+    report.cases.push({name,status,operation,reason:code,...detail});
+    failure = true;
+    return false;
+  }
+};
 const setModule = enabled => php('PGR_Module_Registry::set_enabled("jalali_presentation",' + (enabled ? 'true' : 'false') + ');');
 const setSite = value => value ? wpcli(['option','update','WPLANG',value]) : wpcli(['option','delete','WPLANG']);
 const setUser = value => wpcli(['user','meta','update',String(fixture.admin),'locale',value || '']);
@@ -68,8 +105,10 @@ async function open(kind, id = fixture.id) {
   return {textarea,dropdown,trigger,locales};
 }
 async function inventory(ui, list) {
+  operation = 'INVENTORY_OPEN';
   await ui.trigger.click();
   const menu = ui.dropdown;
+  await menu.locator('input[id^="gform-dropdown-mt-search-"]').waitFor({state:'visible'});
   if (list.length) {
     await menu.getByText(group,{exact:true}).waitFor({state:'visible'});
     const actual = await menu.locator(selector).evaluateAll(els => els.filter(e => e.getAttribute('data-value').startsWith('{pgr_jdate_')).map(e => [e.innerText.trim(),e.getAttribute('data-value')]));
@@ -89,27 +128,53 @@ async function inventory(ui, list) {
   }
   const values = await nativeValues(menu);
   await ui.trigger.click();
+  await menu.locator('input[id^="gform-dropdown-mt-search-"]').waitFor({state:'hidden'});
   return values;
 }
 async function choose(ui,label,token,keyboard = false) {
+  operation = 'OPEN_PICKER';
+  detail = {label,expected_token:token};
   await ui.trigger.click();
   const search = ui.dropdown.locator('input[id^="gform-dropdown-mt-search-"]');
+  await search.waitFor({state:'visible'});
+  operation = 'NATIVE_SEARCH';
+  // GF 3.1.1.1 binds basic filtering to keyup, not the input event.
+  // Fill the Persian query, then perform a genuine keyboard event.
   await search.fill(label);
-  const option = ui.dropdown.getByRole('button',{name:label,exact:true});
+  await search.press('End');
+  const owned = ui.dropdown.locator('li.gform-dropdown__group').filter({
+    has: page.locator('span.gform-dropdown__group-text').filter({hasText:/^تاریخ‌های جلالی$/})
+  });
+  const option = owned.getByRole('button',{name:label,exact:true});
+  const absent = expected.find(([otherLabel]) => !otherLabel.toLowerCase().includes(label.toLowerCase()));
+  // Require actual native filtering, not just a visible matching option.
+  if (absent) {
+    const nonmatch = owned.locator('button[data-value="'+absent[1]+'"]');
+    check(await nonmatch.count() === 1,'SEARCH_NEGATIVE_CONTROL_MISSING');
+    await nonmatch.waitFor({state:'hidden'});
+  }
+  operation = 'SEARCH_OPTION_IDENTITY';
+  detail.global_visible_label_count = await ui.dropdown.getByRole('button',{name:label,exact:true}).count();
+  detail.group_visible_label_count = await option.count();
+  check(detail.group_visible_label_count === 1,'SEARCH_LABEL_UNIQUENESS');
   await option.waitFor({state:'visible'});
-  check(await option.count() === 1 && await option.getAttribute('data-value') === token,'SEARCH_LABEL_TOKEN');
+  detail.actual_token = await option.getAttribute('data-value');
+  check(detail.actual_token === token,'SEARCH_LABEL_TOKEN');
+  operation = keyboard ? 'KEYBOARD_SELECT' : 'POINTER_SELECT';
   if (keyboard) { await option.focus(); await option.press('Enter'); }
   else await option.click();
+  await search.waitFor({state:'hidden'});
 }
-async function save(kind, expectedText, caseName) {
+async function save(kind, expectedText) {
+  operation = 'NATIVE_SAVE';
   const save = page.locator('#gform-settings-save');
   await Promise.all([page.waitForNavigation({waitUntil:'domcontentloaded'}),save.click()]);
+  operation = 'GFAPI_READBACK';
   const read = runtime('read',fixture.id);
   check(read.id === fixture.id && await plain(page,read[kind]) === expectedText,'NATIVE_SAVE_READBACK');
   check(read.notification_inactive && read.confirmation_type === 'message' && read.conditional_type === 'message','FIXTURE_RECORD_PRESERVATION');
   check(read.conditional_logic?.rules?.[0]?.fieldId == 1 && read.conditional_logic?.rules?.[0]?.value === 'special','CONDITIONAL_LOGIC_PRESERVATION');
-  record(caseName,{editor:kind,form_id:fixture.id,saved:expectedText});
-  return read;
+  return {editor:kind,form_id:fixture.id,saved:expectedText};
 }
 const dateParts = (ms, dateOnly = false, zone = 'Asia/Tehran') => {
   const options = {timeZone:zone,calendar:'persian',numberingSystem:'arabext',year:'numeric',month:'2-digit',day:'2-digit'};
@@ -150,132 +215,225 @@ try {
   await page.locator('#user_pass').fill(process.env.WU008_ADMIN_PASSWORD);
   await Promise.all([page.waitForNavigation({waitUntil:'domcontentloaded'}),page.locator('#wp-submit').click()]);
   const baseline = {};
-  stage = 'DISABLED_NATIVE_CONTROL';
+  // Independent editor cases continue after a failure. State transitions
+  // remain fail-fast because subsequent observations would be invalid.
+  stage = 'DISABLE_MODULE';
   setModule(false);
   for (const kind of records) {
-    const ui = await open(kind);
-    baseline[kind] = await inventory(ui,[]);
-    check(baseline[kind].includes(native),'NATIVE_BASELINE');
-    await ui.textarea.fill('LEFT xx RIGHT');
-    await selectText(ui.textarea,5,7);
-    await ui.trigger.click();
-    await ui.dropdown.locator('button[data-value="' + native + '"]').click();
-    check(await ui.textarea.inputValue() === 'LEFT '+native+' RIGHT','NATIVE_SELECTION');
-    record('disabled-native-'+kind,{native_count:baseline[kind].length});
+    await attempt('disabled-native-'+kind,async()=>{
+      operation = 'DISABLED_EDITOR';
+      const ui = await open(kind);
+      baseline[kind] = await inventory(ui,[]);
+      check(baseline[kind].includes(native),'NATIVE_BASELINE');
+      await ui.textarea.fill('LEFT xx RIGHT');
+      await selectText(ui.textarea,5,7);
+      await ui.trigger.click();
+      await ui.dropdown.locator('button[data-value="' + native + '"]').click();
+      check(await ui.textarea.inputValue() === 'LEFT '+native+' RIGHT','NATIVE_SELECTION');
+      return {editor:kind,native_count:baseline[kind].length};
+    });
   }
+  stage = 'ENABLE_MODULE';
   setModule(true);
-  stage = 'ENABLED_PICKER_SAVE';
   for (const kind of records) {
-    const ui = await open(kind);
-    check(JSON.stringify(await inventory(ui,expected)) === JSON.stringify(baseline[kind]),'NATIVE_ORDER_CHANGE');
-    record('inventory-'+kind,{editor:kind,form_id:fixture.id,group,options:expected,native_count:baseline[kind].length});
-    // Visual mode is a real editable iframe on this locked host.
-    const visual = page.locator('#'+editor+'-tmce');
-    await visual.click();
-    const frame = page.frameLocator('#'+editor+'_ifr');
-    const editable = frame.locator('body');
-    await editable.waitFor({state:'visible'});
-    await editable.fill('LEFT xx RIGHT');
-    await editable.evaluate(el=>{ const range=el.ownerDocument.createRange();const node=el.ownerDocument.createTreeWalker(el,4).nextNode();range.setStart(node,5);range.setEnd(node,7);const s=el.ownerDocument.getSelection();s.removeAllRanges();s.addRange(range); });
-    await choose(ui,expected[0][0],expected[0][1]);
-    check((await editable.innerText()).trim() === 'LEFT '+expected[0][1]+' RIGHT','VISUAL_SELECTION');
-    await save(kind,'LEFT '+expected[0][1]+' RIGHT','visual-save-'+kind);
-    const textUI = await open(kind);
-    check(await plain(page,await textUI.textarea.inputValue()) === 'LEFT '+expected[0][1]+' RIGHT','VISUAL_REOPEN');
-    // Every token must originate from a real native option selection.
-    let value = marker(kind)+'|'+Array(tokens.length).fill('xx').join('|')+'|END';
-    await textUI.textarea.fill(value);
+    await attempt('inventory-'+kind,async()=>{
+      operation = 'OPEN_EDITOR';
+      const ui = await open(kind);
+      const values = await inventory(ui,expected);
+      return {editor:kind,form_id:fixture.id,group,options:expected,native_count:values.length,native_values:values};
+    });
+    await attempt('native-order-'+kind,async()=>{
+      const witness = report.cases.find(c=>c.name==='inventory-'+kind && c.status==='PASS');
+      check(JSON.stringify(witness.native_values) === JSON.stringify(baseline[kind]),'NATIVE_ORDER_CHANGE');
+      return {editor:kind,native_count:baseline[kind].length};
+    },['inventory-'+kind,'disabled-native-'+kind]);
+    await attempt('visual-save-'+kind,async()=>{
+      operation = 'OPEN_VISUAL_EDITOR';
+      const ui = await open(kind);
+      await page.locator('#'+editor+'-tmce').click();
+      const editable = page.frameLocator('#'+editor+'_ifr').locator('body');
+      await editable.waitFor({state:'visible'});
+      await editable.fill('LEFT xx RIGHT');
+      await editable.evaluate(el=>{ const range=el.ownerDocument.createRange();const node=el.ownerDocument.createTreeWalker(el,4).nextNode();range.setStart(node,5);range.setEnd(node,7);const s=el.ownerDocument.getSelection();s.removeAllRanges();s.addRange(range); });
+      await choose(ui,expected[0][0],expected[0][1]);
+      operation = 'VISUAL_SELECTION';
+      check((await editable.innerText()).trim() === 'LEFT '+expected[0][1]+' RIGHT','VISUAL_SELECTION');
+      return await save(kind,'LEFT '+expected[0][1]+' RIGHT');
+    });
+    await attempt('visual-reopen-'+kind,async()=>{
+      operation = 'REOPEN_VISUAL_SAVE';
+      const textUI = await open(kind);
+      check(await plain(page,await textUI.textarea.inputValue()) === 'LEFT '+expected[0][1]+' RIGHT','VISUAL_REOPEN');
+      return {editor:kind};
+    },['visual-save-'+kind]);
+    let textUI, value, joined = false;
+    const init = await attempt('text-setup-'+kind,async()=>{
+      operation = 'OPEN_TEXT_EDITOR';
+      textUI = await open(kind);
+      value = marker(kind)+'|'+Array(tokens.length).fill('xx').join('|')+'|END';
+      await textUI.textarea.fill(value);
+      joined = true;
+      return {editor:kind};
+    });
+    const selectionNames = [];
     for (let i=0;i<expected.length;i++) {
       const [label,token]=expected[i];
+      const name='select-'+kind+'-'+i;
+      selectionNames.push(name);
+      const ok = await attempt(name,async()=>{
+        // If an earlier selection failed, re-open a clean native editor.
+        // Subsequent token checks are still useful, but must never be
+        // misrepresented as a completed combined saved message.
+        if (!joined) {
+          operation = 'INDEPENDENT_SELECTION_SETUP';
+          textUI=await open(kind);
+          value='LEFT xx RIGHT';
+          await textUI.textarea.fill(value);
+        }
+        const before=value, start=value.indexOf('xx');
+        check(start>=0,'SELECTION_PLACEHOLDER');
+        await selectText(textUI.textarea,start,start+2);
+        await choose(textUI,label,token,i===1);
+        operation='TEXT_SELECTION';
+        const want=before.slice(0,start)+token+before.slice(start+2);
+        const actual=await textUI.textarea.inputValue();
+        detail.expected_text=want;
+        detail.actual_matches=actual===want;
+        check(actual===want,'TEXT_SELECTION');
+        value=actual;
+        return {editor:kind,label,token,mode:joined?'JOINED':'ISOLATED',actual_matches:true};
+      });
+      if (!ok) joined=false;
+    }
+    await attempt('native-final-insertion-'+kind,async()=>{
+      operation = 'NATIVE_FINAL_INSERTION';
+      check(init && joined,'COMBINED_SELECTION_UNAVAILABLE');
       const start=value.indexOf('xx');
       await selectText(textUI.textarea,start,start+2);
-      await choose(textUI,label,token,i===1);
-      value=value.slice(0,start)+token+value.slice(start+2);
-      check(await textUI.textarea.inputValue() === value,'TEXT_SELECTION');
-      record('select-'+kind+'-'+i,{editor:kind,label,token});
+      await textUI.trigger.click();
+      // Reset native search with its actual keyup lifecycle before selecting
+      // the native item; previous Persian search may still filter the list.
+      const search=textUI.dropdown.locator('input[id^="gform-dropdown-mt-search-"]');
+      await search.fill('');
+      await search.press('End');
+      await textUI.dropdown.locator('button[data-value="' + native + '"]').click();
+      check(await textUI.textarea.inputValue() === body(kind),'NATIVE_FINAL_INSERTION');
+      return {editor:kind};
+    },['text-setup-'+kind,...selectionNames]);
+    await attempt('text-save-'+kind,async()=>await save(kind,body(kind)),['native-final-insertion-'+kind]);
+    await attempt('text-reopen-'+kind,async()=>{
+      operation='TEXT_REOPEN';
+      const reopened=await open(kind);
+      check(await plain(page,await reopened.textarea.inputValue()) === body(kind),'TEXT_REOPEN');
+      return {editor:kind};
+    },['text-save-'+kind]);
+  }
+  for (const kind of ['notification','default']) {
+    await attempt('other-form-'+kind,async()=>{
+      operation='FORM_SWITCH';
+      await inventory(await open(kind,fixture.other),other);
+      return {editor:kind,form_id:fixture.other};
+    });
+  }
+  await attempt('form-switch-back',async()=>{
+    await inventory(await open('notification'),expected);
+    return {form_id:fixture.id};
+  });
+  stage='LOCALE_SETUP';
+  // Keep site/user transitions separate from individual checks.
+  for (const scenario of [
+    {name:'english-site-persian-admin',site:'en_US',user:'fa_IR',locale:'en_US/fa_IR',options:[]},
+    {name:'english-site-english-admin',site:'en_US',user:'en_US',locale:'en_US/en_US',options:[]},
+    {name:'persian-site-english-admin',site:'fa_IR',user:'en_US',locale:'fa_IR/en_US',options:expected}
+  ]) {
+    const setup='locale-setup-'+scenario.name;
+    await attempt(setup,async()=>{
+      operation='SET_SITE_AND_USER_LOCALE';
+      setSite(scenario.site);
+      setUser(scenario.user);
+      check(php('echo get_locale();')===scenario.site,'RENDER_LOCALE');
+      return {site:scenario.site,user:scenario.user};
+    });
+    for(const kind of ['notification','default']) {
+      await attempt(scenario.name+'-'+kind,async()=>{
+        operation='ADMIN_LOCALE_OBSERVATION';
+        const ui=await open(kind);
+        detail.locales=ui.locales;
+        check(ui.locales===scenario.locale,'ADMIN_LOCALE_MISMATCH');
+        await inventory(ui,scenario.options);
+        return {editor:kind,locales:ui.locales};
+      },[setup]);
     }
-    const start=value.indexOf('xx');
-    await selectText(textUI.textarea,start,start+2);
-    await textUI.trigger.click();
-    await textUI.dropdown.locator('button[data-value="' + native + '"]').click();
-    check(await textUI.textarea.inputValue() === body(kind),'NATIVE_FINAL_INSERTION');
-    await save(kind,body(kind),'text-save-'+kind);
-    const reopened=await open(kind);
-    check(await plain(page,await reopened.textarea.inputValue()) === body(kind),'TEXT_REOPEN');
   }
-  stage = 'FORM_ISOLATION';
-  await inventory(await open('notification',fixture.other),other);
-  await inventory(await open('default',fixture.other),other);
-  await inventory(await open('notification'),expected);
-  record('form-switch');
-  stage = 'LOCALE_CONTROLS';
-  // The accepted processor uses get_locale(), not the administrator's display language.
-  // Observe that distinction in the real admin and fresh non-admin CLI requests.
-  setUser('fa_IR'); setSite('en_US');
-  check(php('echo get_locale();') === 'en_US','ENGLISH_RENDER_LOCALE');
-  for (const kind of ['notification','default']) {
-    const ui=await open(kind);
-    check(ui.locales==='en_US/fa_IR','MIXED_ADMIN_LOCALE');
-    await inventory(ui,[]);
-    record('english-site-persian-admin-'+kind,{locales:ui.locales});
-  }
-  setUser('en_US');
-  for (const kind of ['notification','default']) {
-    const ui=await open(kind);
-    check(ui.locales==='en_US/en_US','ENGLISH_ADMIN_LOCALE');
-    await inventory(ui,[]);
-    record('english-site-english-admin-'+kind,{locales:ui.locales});
-  }
-  setSite('fa_IR');
-  check(php('echo get_locale();') === 'fa_IR','PERSIAN_RENDER_LOCALE');
-  for (const kind of ['notification','default']) {
-    const ui=await open(kind);
-    check(ui.locales==='fa_IR/en_US','MIXED_PERSIAN_SITE_LOCALE');
-    await inventory(ui,expected);
-    record('persian-site-english-admin-'+kind,{locales:ui.locales});
-  }
+  stage='RESTORE_LOCALE_BEFORE_RENDER';
+  setSite(fixture.site_locale);
   setUser(fixture.admin_locale);
-  stage = 'SAVED_NATIVE_RENDER';
-  const saved = runtime('read',fixture.id);
-  for (const kind of records) check(await plain(page,saved[kind]) === body(kind),'SAVED_RECORD_STABILITY');
-  const t0=Date.now();
-  const rendered=runtime('render',fixture.id);
-  const t1=Date.now();
-  check(rendered.locale === 'fa_IR' && rendered.timezone === 'Asia/Tehran' && rendered.aborted === 1 && rendered.unchanged,'RENDER_HOST_AND_STATE');
-  for (const kind of records) {
-    const name=kind==='conditional'?'special':'ordinary';
-    const actual=renderedValues(kind,await plain(page,rendered[kind]),fixed,t0,t1,name);
-    record('saved-render-'+kind,{entry_id:rendered.entry_id,expected_fixed:fixed,actual,stored_unchanged:true});
+  check(php('echo get_locale();')==='fa_IR','RESTORE_PERSIAN_RENDER_LOCALE');
+  const savedKinds=records.filter(kind=>outcomes.get('text-reopen-'+kind)==='PASS');
+  // The fixed-entry joint test consumes actual saved records only.
+  // Independent real submissions below remain runnable for saved confirmations.
+  let rendered;
+  await attempt('saved-native-render',async()=>{
+    operation='SAVED_RECORD_STABILITY';
+    const saved=runtime('read',fixture.id);
+    for (const kind of records) check(await plain(page,saved[kind]) === body(kind),'SAVED_RECORD_STABILITY');
+    operation='NATIVE_RUNTIME_RENDER';
+    const t0=Date.now();
+    rendered=runtime('render',fixture.id);
+    const t1=Date.now();
+    check(rendered.locale === 'fa_IR' && rendered.timezone === 'Asia/Tehran' && rendered.aborted === 1 && rendered.unchanged,'RENDER_HOST_AND_STATE');
+    for(const kind of records) {
+      await attempt('saved-render-'+kind,async()=>{
+        operation='RENDER_OUTPUT_ORACLE';
+        const name=kind==='conditional'?'special':'ordinary';
+        const actual=renderedValues(kind,await plain(page,rendered[kind]),fixed,t0,t1,name);
+        return {entry_id:rendered.entry_id,expected_fixed:fixed,actual,stored_unchanged:true};
+      });
+    }
+    return {entry_id:rendered.entry_id,aborted:rendered.aborted,unchanged:rendered.unchanged};
+  },records.map(kind=>'text-reopen-'+kind));
+  for(const kind of records) {
+    if(!outcomes.has('saved-render-'+kind)) await attempt('saved-render-'+kind,async()=>{throw Error('MISSING_RENDER_WITNESS');},['saved-native-render']);
   }
-  stage = 'ACTUAL_SUBMISSIONS';
-  check(runtime('read',fixture.id).notification_inactive,'NO_OUTBOUND_MAIL');
   for (const scenario of [{mode:'ordinary',name:'ordinary',kind:'default'},{mode:'ordinary',name:'special',kind:'conditional'},{mode:'ajax',name:'special',kind:'conditional'}]) {
-    const publicPage=await browser.newPage();
-    try {
-      await publicPage.goto(fixture.pages[scenario.mode].url,{waitUntil:'domcontentloaded'});
-      const id=fixture.id;
-      await publicPage.locator('#input_'+id+'_1').fill(scenario.name);
-      await publicPage.locator('#input_'+id+'_2').fill('03/20/2026');
-      await publicPage.locator('#input_'+id+'_4').fill('03/23/2026');
-      const start=Date.now();
-      await publicPage.locator('#gform_submit_button_'+id).click();
-      const confirmation=publicPage.locator('#gform_confirmation_message_'+id);
-      await confirmation.waitFor({timeout:30000});
-      const end=Date.now(), text=await confirmation.innerText();
-      const latest=runtime('entries',id)[0];
-      check(latest && latest['1']===scenario.name && latest['2']==='03/20/2026' && latest['4']==='03/23/2026' && !latest.payment_date && Number(latest.id)!==rendered.entry_id,'SUBMISSION_PERSISTED_ENTRY');
-      const instant=raw=>dateParts(Date.parse(raw.replace(' ','T')+'Z'));
-      const source=[...instant(latest.date_created),...instant(latest.date_updated),'','',''];
-      const actual=renderedValues(scenario.kind,text,source,start,end,scenario.name);
-      check(!text.includes(marker(scenario.kind==='default'?'conditional':'default')),'WRONG_CONFIRMATION');
-      record('submit-'+scenario.mode+'-'+scenario.name,{entry_id:latest.id,actual});
-    } finally { await publicPage.close(); }
+    await attempt('submit-'+scenario.mode+'-'+scenario.name,async()=>{
+      operation='NO_OUTBOUND_MAIL';
+      check(runtime('read',fixture.id).notification_inactive,'NO_OUTBOUND_MAIL');
+      const publicPage=await browser.newPage();
+      try {
+        operation='PUBLIC_FORM';
+        await publicPage.goto(fixture.pages[scenario.mode].url,{waitUntil:'domcontentloaded'});
+        const id=fixture.id;
+        await publicPage.locator('#input_'+id+'_1').fill(scenario.name);
+        await publicPage.locator('#input_'+id+'_2').fill('03/20/2026');
+        await publicPage.locator('#input_'+id+'_4').fill('03/23/2026');
+        const before=runtime('entries',id).map(e=>Number(e.id));
+        const start=Date.now();
+        operation='PUBLIC_SUBMISSION';
+        await publicPage.locator('#gform_submit_button_'+id).click();
+        const confirmation=publicPage.locator('#gform_confirmation_message_'+id);
+        await confirmation.waitFor({timeout:30000});
+        const end=Date.now(),text=await confirmation.innerText();
+        operation='SUBMISSION_READBACK';
+        const latest=runtime('entries',id)[0];
+        check(latest && latest['1']===scenario.name && latest['2']==='03/20/2026' && latest['4']==='03/23/2026' && !latest.payment_date && !before.includes(Number(latest.id)),'SUBMISSION_PERSISTED_ENTRY');
+        const instant=raw=>dateParts(Date.parse(raw.replace(' ','T')+'Z'));
+        const source=[...instant(latest.date_created),...instant(latest.date_updated),'','',''];
+        operation='SUBMISSION_OUTPUT_ORACLE';
+        const actual=renderedValues(scenario.kind,text,source,start,end,scenario.name);
+        check(!text.includes(marker(scenario.kind==='default'?'conditional':'default')),'WRONG_CONFIRMATION');
+        return {entry_id:latest.id,actual};
+      } finally { await publicPage.close(); }
+    },['text-reopen-'+scenario.kind]);
   }
-  report.status='PASS';
+  // A failed isolated check can never be hidden by a later successful case.
+  report.saved_kinds=savedKinds;
+  report.status= failure ? 'NOT_PROVEN' : 'PASS';
+
 } catch (error) {
   failure=true;
   report.status='NOT_PROVEN';
-  report.cases.push({name:stage,status:'NOT_PROVEN',reason:/^[A-Z0-9_]+$/.test(error.message)?error.message:'BROWSER_OR_FIXTURE_FAILURE'});
+  report.cases.push({name:stage,status:'NOT_PROVEN',operation,reason:reason(error),...detail});
 } finally {
   try {
     if(browser)await browser.close();
@@ -294,4 +452,5 @@ try {
   fs.writeFileSync(out,JSON.stringify(report,null,2));
 }
 console.log('PGR12 native picker: '+report.status+'; completed cases='+report.cases.filter(x=>x.status==='PASS').length+'; cleanup='+report.cleanup);
+for(const c of report.cases.filter(x=>x.status!=='PASS')) console.log('PGR12 case '+c.name+' '+c.status+' '+(c.operation||'DEPENDENCY')+' '+(c.reason||'BLOCKED'));
 if(failure || report.status!=='PASS')process.exitCode=1;
