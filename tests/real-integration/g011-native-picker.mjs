@@ -292,9 +292,14 @@ try {
         };
       });
       detail.rtl=witness;
-      check(witness.document_direction==='rtl' && witness.group_direction==='rtl','RTL_DIRECTION');
-      check(witness.labels.length===expected.length+1 && witness.labels.every(x=>x.direction==='rtl' &&
-        x.font_size>0 && x.width>0 && x.height>0 && !x.clipped),'RTL_LABEL_GEOMETRY');
+      // The native host owns document direction; keep it as evidence only.
+      // The addendum requires readable RTL labels in the Jalali group.
+      check(witness.group_direction==='rtl','RTL_DIRECTION');
+      check(JSON.stringify(witness.labels.map(x=>x.text))===JSON.stringify([group,...expected.map(x=>x[0])]),'RTL_LABEL_IDENTITY_ORDER');
+      check(witness.labels.every(x=>x.direction==='rtl' &&
+        Number.isFinite(x.font_size) && x.font_size>0 &&
+        Number.isFinite(x.width) && x.width>0 &&
+        Number.isFinite(x.height) && x.height>0 && x.clipped===false),'RTL_LABEL_GEOMETRY');
       await ui.trigger.click();
       return {editor:kind,rtl:witness};
     });
