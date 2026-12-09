@@ -518,6 +518,15 @@ jobs:
           node tests/real-integration/g011-explicit-browser.mjs
           test -s "$WU008_ARTIFACT_DIR/g011-explicit-browser.json"
 
+      - name: Probe native G011 picker grouping and insertion (diagnostic only)
+        if: github.event_name == 'workflow_dispatch'
+        shell: bash
+        run: |
+          set -euo pipefail
+          node --check tests/real-integration/g011-picker-seam-probe.mjs
+          node tests/real-integration/g011-picker-seam-probe.mjs
+          test -s "$WU008_ARTIFACT_DIR/g011-picker-seam-probe.json"
+
       - name: Verify enabled G011 Page/Redirect actual browser destinations
         shell: bash
         run: |
