@@ -44,7 +44,7 @@ const submissionScenarios = [{mode:'ordinary',name:'ordinary',kind:'default'},{m
 const requiredCases = [
   ...records.flatMap(kind => [
     'disabled-native-'+kind,'inventory-'+kind,'native-order-'+kind,'visual-save-'+kind,'visual-reopen-'+kind,
-    'text-setup-'+kind,...expected.map((_,i)=>'select-'+kind+'-'+i),
+    'rtl-'+kind,'text-setup-'+kind,...expected.map((_,i)=>'select-'+kind+'-'+i),
     'native-final-insertion-'+kind,'text-save-'+kind,'text-reopen-'+kind,'saved-render-'+kind
   ]),
   'other-form-notification','other-form-default','form-switch-back',
@@ -100,7 +100,10 @@ const attempt = async (name, action, dependencies = []) => {
   }
 };
 const setModule = enabled => php('PGR_Module_Registry::set_enabled("jalali_presentation",' + (enabled ? 'true' : 'false') + ');');
-const setSite = value => value ? wpcli(['option','update','WPLANG',value]) : wpcli(['option','delete','WPLANG']);
+const setSite = value => value && value !== 'en_US'
+  ? wpcli(['option','update','WPLANG',value])
+  : (php('echo false === get_option("WPLANG",false) ? "absent" : "present";') === 'absent'
+      ? '' : wpcli(['option','delete','WPLANG']));
 const setUser = value => wpcli(['user','meta','update',String(fixture.admin),'locale',value || '']);
 const selectText = async (textarea, start, end) => textarea.evaluate((el, bounds) => { el.focus(); el.setSelectionRange(bounds[0],bounds[1]); }, [start,end]);
 const selector = 'button[data-value]';
@@ -265,6 +268,36 @@ try {
       check(JSON.stringify(witness.native_values) === JSON.stringify(baseline[kind]),'NATIVE_ORDER_CHANGE');
       return {editor:kind,native_count:baseline[kind].length};
     },['inventory-'+kind,'disabled-native-'+kind]);
+    await attempt('rtl-'+kind,async()=>{
+      operation='RTL_NATIVE_MENU';
+      const ui=await open(kind);
+      check(ui.locales==='fa_IR/fa_IR','RTL_ADMIN_LOCALE');
+      await ui.trigger.click();
+      const owned=ui.dropdown.locator('li.gform-dropdown__group').filter({
+        has:page.locator('span.gform-dropdown__group-text').filter({hasText:/^تاریخ‌های جلالی$/})
+      });
+      await owned.waitFor({state:'visible'});
+      const witness=await owned.evaluate(el=>{
+        const groupLabel=el.querySelector('.gform-dropdown__group-text');
+        const items=[groupLabel,...el.querySelectorAll('button[data-value]')];
+        return {
+          document_direction:getComputedStyle(document.documentElement).direction,
+          group_direction:getComputedStyle(el).direction,
+          labels:items.map(node=>{
+            const style=getComputedStyle(node),rect=node.getBoundingClientRect();
+            return {text:node.innerText.trim(),direction:style.direction,font_size:parseFloat(style.fontSize),
+              width:Math.round(rect.width),height:Math.round(rect.height),
+              clipped:node.scrollWidth>node.clientWidth+1 || node.scrollHeight>node.clientHeight+1};
+          })
+        };
+      });
+      detail.rtl=witness;
+      check(witness.document_direction==='rtl' && witness.group_direction==='rtl','RTL_DIRECTION');
+      check(witness.labels.length===expected.length+1 && witness.labels.every(x=>x.direction==='rtl' &&
+        x.font_size>0 && x.width>0 && x.height>0 && !x.clipped),'RTL_LABEL_GEOMETRY');
+      await ui.trigger.click();
+      return {editor:kind,rtl:witness};
+    });
     await attempt('visual-save-'+kind,async()=>{
       operation = 'OPEN_VISUAL_EDITOR';
       const ui = await open(kind);
@@ -367,18 +400,31 @@ try {
       const ui=await open(kind);
       const initial=await ui.textarea.inputValue();
       const type=value=>page.locator('input[type="radio"][name="_gform_setting_type"][value="'+value+'"]');
-      const query=page.locator('[data-js-input-id="_gform_setting_queryString"]');
+      // GF Settings Text uses the field name as its id; WP rich Textarea
+      // instead prefixes its editor id. Bind to the actual input identity.
+      const queryInput=page.locator('input#queryString[name="_gform_setting_queryString"]');
+      check(await queryInput.count()===1,'QUERY_STRING_INPUT_IDENTITY');
+      const query=page.locator('[data-js-input-id="queryString"]');
       const queryTrigger=query.locator('button[id^="mt-dropdown--trigger-"]');
       check(await type('message').isChecked(),'INITIAL_CONFIRMATION_TYPE');
       for(const value of ['page','redirect']) {
-        operation='TYPE_SWITCH_'+value.toUpperCase();
+        detail={type:value};
+        operation='TYPE_SELECT';
         await type(value).check();
+        check(await type(value).isChecked(),'TYPE_RADIO_SELECTION');
+        operation='TYPE_MESSAGE_HIDDEN';
+        await ui.textarea.waitFor({state:'hidden'});
         await ui.trigger.waitFor({state:'hidden'});
+        operation='TYPE_QUERY_VISIBLE';
+        await queryInput.waitFor({state:'visible'});
+        detail.query_picker_count=await query.count();
         await queryTrigger.waitFor({state:'visible'});
+        operation='TYPE_QUERY_NATIVE_MENU';
         await queryTrigger.click();
         await query.locator('button[data-value]').first().waitFor({state:'visible'});
         check(await query.locator('button[data-value^="{pgr_jdate_"]').count()===0,'QUERY_STRING_PICKER_SCOPE');
         check(await query.getByText(group,{exact:true}).count()===0,'QUERY_STRING_GROUP_LEAK');
+        check(await query.locator('button[data-value="'+native+'"]').isVisible(),'QUERY_STRING_NATIVE_OPTION');
         await queryTrigger.click();
       }
       operation='TYPE_RESTORE_TEXT';
@@ -399,8 +445,10 @@ try {
       operation='SET_SITE_AND_USER_LOCALE';
       setSite(scenario.site);
       setUser(scenario.user);
-      check(php('echo get_locale();')===scenario.site,'RENDER_LOCALE');
-      return {site:scenario.site,user:scenario.user};
+      const observed=JSON.parse(php('echo wp_json_encode(array("site"=>get_locale(),"option"=>get_option("WPLANG",false),"user"=>get_user_meta('+fixture.admin+',"locale",true)));'));
+      detail.observed=observed;
+      check(observed.site===scenario.site && observed.user===scenario.user,'RENDER_LOCALE');
+      return {site:scenario.site,user:scenario.user,observed};
     });
     for(const kind of ['notification','default']) {
       await attempt(scenario.name+'-'+kind,async()=>{
@@ -440,7 +488,14 @@ try {
       operation='RENDER_OUTPUT_ORACLE';
       const name=kind==='conditional'?'special':'ordinary';
       const actual=renderedValues(kind,await plain(page,rendered.output),fixed,t0,t1,name);
-      return {editor:kind,entry_id:rendered.entry_id,expected_fixed:fixed,actual,stored_unchanged:true,aborted:rendered.aborted};
+      operation='MANUAL_CONTROL_ORACLE';
+      const manual=renderedValues(kind,await plain(page,rendered.manual_output),fixed,t0,t1,name);
+      // Today may cross a minute boundary between the two actual renders.
+      // Every today component has its own clock oracle; all other components
+      // must also be identical between picker-created and literal controls.
+      check(actual.every((v,i)=>i>=9&&i<=11 || v===manual[i]),'MANUAL_FIXED_VALUE_PARITY');
+      check(rendered.manual_invalid==='Invalid={pgr_jdate_updated}|Date={pgr_jdate_field_2}|Missing=[]','MANUAL_FALLBACK_ORACLE');
+      return {editor:kind,entry_id:rendered.entry_id,expected_fixed:fixed,actual,manual,manual_invalid:rendered.manual_invalid,stored_unchanged:true,aborted:rendered.aborted};
     },['text-reopen-'+kind]);
   }
   for (const scenario of submissionScenarios) {
@@ -463,14 +518,25 @@ try {
         await confirmation.waitFor({timeout:30000});
         const end=Date.now(),text=await confirmation.innerText();
         operation='SUBMISSION_READBACK';
-        const latest=runtime('entries',id)[0];
-        check(latest && latest['1']===scenario.name && latest['2']==='03/20/2026' && latest['4']==='03/23/2026' && !latest.payment_date && !before.includes(Number(latest.id)),'SUBMISSION_PERSISTED_ENTRY');
+        const entries=runtime('entries',id);
+        const created=entries.filter(e=>!before.includes(Number(e.id)));
+        // Exact readback of the newly submitted synthetic entry, not merely
+        // the first result of a host sorting operation.
+        detail.new_entry_count=created.length;
+        check(created.length===1,'SUBMISSION_NEW_ENTRY_IDENTITY');
+        const latest=created[0];
+        detail.persisted=latest;
+        check(Number(latest.form_id)===id && latest['1']===scenario.name,'SUBMISSION_ENTRY_IDENTITY');
+        check(latest['2']==='2026-03-20' && latest['4']==='2026-03-23','SUBMISSION_CANONICAL_DATE_STORAGE');
+        check(latest.payment_date===null || latest.payment_date==='' || latest.payment_date===undefined,'SUBMISSION_PAYMENT_ABSENT');
+        check(/^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}$/.test(latest.date_created) &&
+          /^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}$/.test(latest.date_updated),'SUBMISSION_TIMESTAMP_FORMAT');
         const instant=raw=>dateParts(Date.parse(raw.replace(' ','T')+'Z'));
         const source=[...instant(latest.date_created),...instant(latest.date_updated),'','',''];
         operation='SUBMISSION_OUTPUT_ORACLE';
         const actual=renderedValues(scenario.kind,text,source,start,end,scenario.name);
         check(!text.includes(marker(scenario.kind==='default'?'conditional':'default')),'WRONG_CONFIRMATION');
-        return {entry_id:latest.id,actual};
+        return {entry_id:latest.id,persisted:latest,actual};
       } finally { await publicPage.close(); }
     },['text-reopen-'+scenario.kind]);
   }

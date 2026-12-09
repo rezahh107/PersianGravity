@@ -146,9 +146,20 @@ if ( 'notification' === $kind ) {
 	$fail( $expected_confirmation === ( $copy['confirmation']['id'] ?? null ), 'PGR12_NATIVE_CONFIRMATION_ID' );
 }
 $fail( is_string( $output ), 'PGR12_OUTPUT_TYPE' );
+// Independent literal control: never save or replace the browser-tested body.
+// Exercise the existing native replacement pipeline with the same persisted entry.
+$manual = 'PGR12_' . strtoupper( $kind ) . '|{pgr_jdate_created}|{pgr_jdate_created_date}|{pgr_jdate_created_time}|'
+	. '{pgr_jdate_updated}|{pgr_jdate_updated_date}|{pgr_jdate_updated_time}|'
+	. '{pgr_jdate_payment}|{pgr_jdate_payment_date}|{pgr_jdate_payment_time}|'
+	. '{pgr_jdate_today}|{pgr_jdate_today_date}|{pgr_jdate_today_time}|'
+	. '{pgr_jdate_field_2}|{pgr_jdate_field_4}|{Probe name:1}|END';
+$manual_output = GFCommon::replace_variables( $manual, $form, $entry );
+$invalid = array_replace( $entry, array( 'date_updated' => '2026-02-30 12:00:00', '2' => '02/30/2026', 'payment_date' => null ) );
+$manual_invalid = GFCommon::replace_variables( 'Invalid={pgr_jdate_updated}|Date={pgr_jdate_field_2}|Missing=[{pgr_jdate_payment}]', $form, $invalid );
 $fail( $before_form === GFAPI::get_form( $id ) && $before_entry === GFAPI::get_entry( $entry_id ), 'PGR12_RENDER_MUTATION' );
 echo wp_json_encode( array(
 	'entry_id' => $entry_id, 'kind' => $kind, 'output' => $output,
+	'manual_output' => $manual_output, 'manual_invalid' => $manual_invalid,
 	'aborted' => count( $captured ), 'unchanged' => true,
 	'locale' => get_locale(), 'timezone' => wp_timezone_string(),
 ) );
