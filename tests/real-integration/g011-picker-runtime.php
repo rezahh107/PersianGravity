@@ -25,6 +25,7 @@ if ( 'setup' === $mode ) {
 	$id = GFAPI::add_form( array( 'title' => 'PGR12 synthetic picker', 'fields' => $fields ) );
 	$fail( is_int( $id ) && $id > 0, 'PGR12_FORM' );
 	$other = GFAPI::add_form( array( 'title' => 'PGR12 synthetic other form', 'fields' => array(
+		array( 'id' => 1, 'type' => 'text', 'label' => 'Probe name' ),
 		array( 'id' => 7, 'type' => 'date', 'label' => 'Other visit', 'dateType' => 'datepicker', 'dateFormat' => 'mdy' ),
 	) ) );
 	$fail( is_int( $other ) && $other > 0, 'PGR12_OTHER_FORM' );

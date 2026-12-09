@@ -41,6 +41,8 @@ const marker = kind => 'PGR12_' + kind.toUpperCase();
 const body = kind => marker(kind) + '|' + tokens.join('|') + '|END';
 const plain = async (page, html) => page.evaluate(s => new DOMParser().parseFromString(s,'text/html').body.textContent.trim(), html);
 let fixture, browser, page, context, stage = 'SETUP', failure = false;
+const observer = path.join(wp,'wp-content/mu-plugins/pgr12-picker-locale-observer.php');
+let observerInstalled = false;
 const record = (name, detail = {}) => report.cases.push({ name, status: 'PASS', ...detail });
 const setModule = enabled => php('PGR_Module_Registry::set_enabled("jalali_presentation",' + (enabled ? 'true' : 'false') + ');');
 const setSite = value => value ? wpcli(['option','update','WPLANG',value]) : wpcli(['option','delete','WPLANG']);
@@ -61,7 +63,9 @@ async function open(kind, id = fixture.id) {
   await page.locator('#' + editor + '-html').click();
   await textarea.waitFor({state:'visible'});
   const trigger = dropdown.locator('button[id^="mt-dropdown--trigger-"]');
-  return {textarea,dropdown,trigger};
+  const locales = await page.locator('meta[name="pgr12-effective-locales"]').getAttribute('content');
+  check(typeof locales === 'string' && /^[a-zA-Z_]+\/[a-zA-Z_]+$/.test(locales),'ADMIN_LOCALE_OBSERVATION');
+  return {textarea,dropdown,trigger,locales};
 }
 async function inventory(ui, list) {
   await ui.trigger.click();
@@ -123,6 +127,10 @@ function renderedValues(kind,text,source,t0,t1,expectedName) {
 }
 try {
   fixture = runtime('setup');
+  // Read-only observation of the actual admin request; no picker substitution.
+  fs.mkdirSync(path.dirname(observer),{recursive:true});
+  fs.writeFileSync(observer,"<?php\nadd_action('admin_head',static function(){if(!in_array((int)rgget('id'),array("+fixture.id+","+fixture.other+"),true)||!in_array(GFForms::get_page(),array('notification_edit','confirmation'),true))return;echo '<meta name=\"pgr12-effective-locales\" content=\"'.esc_attr(get_locale().'/'.determine_locale()).'\">';});\n",{flag:'wx'});
+  observerInstalled = true;
   report.form_id = fixture.id;
   report.other_form_id = fixture.other;
   browser = await chromium.launch({headless:true});
@@ -160,7 +168,7 @@ try {
     const editable = frame.locator('body');
     await editable.waitFor({state:'visible'});
     await editable.fill('LEFT xx RIGHT');
-    await editable.evaluate(el=>{ const range=el.ownerDocument.createRange();range.setStart(el.firstChild,5);range.setEnd(el.firstChild,7);const s=el.ownerDocument.getSelection();s.removeAllRanges();s.addRange(range); });
+    await editable.evaluate(el=>{ const range=el.ownerDocument.createRange();const node=el.ownerDocument.createTreeWalker(el,4).nextNode();range.setStart(node,5);range.setEnd(node,7);const s=el.ownerDocument.getSelection();s.removeAllRanges();s.addRange(range); });
     await choose(ui,expected[0][0],expected[0][1]);
     check((await editable.innerText()).trim() === 'LEFT '+expected[0][1]+' RIGHT','VISUAL_SELECTION');
     await save(kind,'LEFT '+expected[0][1]+' RIGHT','visual-save-'+kind);
@@ -197,18 +205,27 @@ try {
   // Observe that distinction in the real admin and fresh non-admin CLI requests.
   setUser('fa_IR'); setSite('en_US');
   check(php('echo get_locale();') === 'en_US','ENGLISH_RENDER_LOCALE');
-  await inventory(await open('notification'),[]);
-  await inventory(await open('default'),[]);
-  record('english-site-persian-admin');
+  for (const kind of ['notification','default']) {
+    const ui=await open(kind);
+    check(ui.locales==='en_US/fa_IR','MIXED_ADMIN_LOCALE');
+    await inventory(ui,[]);
+    record('english-site-persian-admin-'+kind,{locales:ui.locales});
+  }
   setUser('en_US');
-  await inventory(await open('notification'),[]);
-  await inventory(await open('default'),[]);
-  record('english-site-english-admin');
+  for (const kind of ['notification','default']) {
+    const ui=await open(kind);
+    check(ui.locales==='en_US/en_US','ENGLISH_ADMIN_LOCALE');
+    await inventory(ui,[]);
+    record('english-site-english-admin-'+kind,{locales:ui.locales});
+  }
   setSite('fa_IR');
   check(php('echo get_locale();') === 'fa_IR','PERSIAN_RENDER_LOCALE');
-  await inventory(await open('notification'),expected);
-  await inventory(await open('default'),expected);
-  record('persian-site-english-admin');
+  for (const kind of ['notification','default']) {
+    const ui=await open(kind);
+    check(ui.locales==='fa_IR/en_US','MIXED_PERSIAN_SITE_LOCALE');
+    await inventory(ui,expected);
+    record('persian-site-english-admin-'+kind,{locales:ui.locales});
+  }
   setUser(fixture.admin_locale);
   stage = 'SAVED_NATIVE_RENDER';
   const saved = runtime('read',fixture.id);
@@ -254,6 +271,7 @@ try {
 } finally {
   try {
     if(browser)await browser.close();
+    if(observerInstalled)fs.unlinkSync(observer);
     if(fixture) {
       setSite(fixture.site_locale);
       setUser(fixture.admin_locale);

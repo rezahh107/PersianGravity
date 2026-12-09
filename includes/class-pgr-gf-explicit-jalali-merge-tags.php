@@ -25,7 +25,7 @@ final class PGR_GF_Explicit_Jalali_Merge_Tags {
 			! class_exists( 'GFForms' ) ||
 			'3.1.1.1' !== GFForms::$version ||
 			'fa_IR' !== get_locale() ||
-			! current_user_can( 'gravityforms_edit_forms' ) ||
+			! GFCommon::current_user_can_any( 'gravityforms_edit_forms' ) ||
 			! in_array( GFForms::get_page(), array( 'notification_edit', 'confirmation' ), true ) ||
 			! wp_script_is( 'gform_gravityforms_admin', 'enqueued' )
 		) {
@@ -78,7 +78,10 @@ final class PGR_GF_Explicit_Jalali_Merge_Tags {
 		}
 
 		$catalog = wp_json_encode(
-			array( 'label' => 'تاریخ‌های جلالی', 'tags' => $tags ),
+			array(
+				'label' => 'تاریخ‌های جلالی',
+				'tags'  => $tags,
+			),
 			JSON_HEX_TAG | JSON_HEX_AMP | JSON_HEX_APOS | JSON_HEX_QUOT
 		);
 		if ( false === $catalog ) {
