@@ -74,8 +74,15 @@ async function inventory(ui, list) {
     await menu.getByText(group,{exact:true}).waitFor({state:'visible'});
     const actual = await menu.locator(selector).evaluateAll(els => els.filter(e => e.getAttribute('data-value').startsWith('{pgr_jdate_')).map(e => [e.innerText.trim(),e.getAttribute('data-value')]));
     check(JSON.stringify(actual) === JSON.stringify(list),'INVENTORY_LABEL_TOKEN_ORDER');
-    const owned = menu.locator('.gform-dropdown__group').filter({has:menu.getByText(group,{exact:true})});
-    check(await owned.count() === 1 && await owned.locator(selector).count() === list.length,'GROUP_MEMBERSHIP');
+    // Playwright evaluates has relative to each candidate group, not the
+    // document. A dropdown-scoped inner locator cannot match its own ancestor.
+    const owned = menu.locator('li.gform-dropdown__group').filter({
+      has: page.locator('span.gform-dropdown__group-text').filter({hasText:/^تاریخ‌های جلالی$/})
+    });
+    check(await owned.count() === 1,'GROUP_IDENTITY');
+    const ownedItems = await owned.locator(selector).evaluateAll(els => els.map(e => [e.innerText.trim(),e.getAttribute('data-value')]));
+    check(JSON.stringify(ownedItems) === JSON.stringify(list),'GROUP_MEMBERSHIP');
+    check(await owned.locator('span.gform-dropdown__group-text').isVisible(),'GROUP_LABEL_VISIBLE');
   } else {
     await menu.locator(selector).first().waitFor({state:'visible'});
     check(await menu.getByText(group,{exact:true}).count() === 0 && await menu.locator('button[data-value^="{pgr_jdate_"]').count() === 0,'INELIGIBLE_GROUP_LEAK');
@@ -161,6 +168,7 @@ try {
   for (const kind of records) {
     const ui = await open(kind);
     check(JSON.stringify(await inventory(ui,expected)) === JSON.stringify(baseline[kind]),'NATIVE_ORDER_CHANGE');
+    record('inventory-'+kind,{editor:kind,form_id:fixture.id,group,options:expected,native_count:baseline[kind].length});
     // Visual mode is a real editable iframe on this locked host.
     const visual = page.locator('#'+editor+'-tmce');
     await visual.click();
