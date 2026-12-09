@@ -1,0 +1,593 @@
+// PGR-12 candidate: real host picker -> native save -> independent GFAPI readback -> native consumption.
+import fs from 'node:fs';
+import path from 'node:path';
+import { execFileSync } from 'node:child_process';
+import { chromium } from 'playwright';
+
+const wp = process.env.WU008_WP_PATH;
+const cli = process.env.WU008_WP_CLI;
+const artifact = process.env.WU008_ARTIFACT_DIR;
+const head = process.env.WU008_PGR_SHA;
+const manifest = JSON.parse(fs.readFileSync(process.env.WU008_MANIFEST_PATH, 'utf8'));
+if (wp !== '/tmp/wu008-wordpress' || !cli || !artifact || !head ||
+    manifest.persiangravity_source_commit !== head || manifest.versions?.gravityforms !== '3.1.1.1') {
+  throw Error('PGR12_HOST');
+}
+const out = path.join(artifact, 'g011-native-picker.json');
+const report = { head, gf: manifest.versions.gravityforms, cases: [], cleanup: 'NOT_RUN', status: 'NOT_PROVEN' };
+const check = (condition, reason) => { if (!condition) throw Error(reason); };
+const wpcli = (args, env = {}) => execFileSync('php', [cli, '--path=' + wp, ...args], {
+  encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'], timeout: 60000, env: { ...process.env, ...env }
+}).trim();
+const php = code => wpcli(['eval', code]);
+const runtime = (mode, id = 0, kind = '') => JSON.parse(wpcli(['eval-file', path.resolve('tests/real-integration/g011-picker-runtime.php')], {
+  PGR12_MODE: mode, PGR12_FORM_ID: String(id), PGR12_RECORD_KIND: kind
+}));
+const editor = '_gform_setting_message';
+const group = 'تاریخ‌های جلالی';
+// Independent, fixed label/token mapping; do not read this from production.
+const system = [
+  ['تاریخ و ساعت ثبت','{pgr_jdate_created}'], ['تاریخ ثبت','{pgr_jdate_created_date}'], ['ساعت ثبت','{pgr_jdate_created_time}'],
+  ['تاریخ و ساعت آخرین ویرایش','{pgr_jdate_updated}'], ['تاریخ آخرین ویرایش','{pgr_jdate_updated_date}'], ['ساعت آخرین ویرایش','{pgr_jdate_updated_time}'],
+  ['تاریخ و ساعت پرداخت','{pgr_jdate_payment}'], ['تاریخ پرداخت','{pgr_jdate_payment_date}'], ['ساعت پرداخت','{pgr_jdate_payment_time}'],
+  ['تاریخ و ساعت فعلی','{pgr_jdate_today}'], ['تاریخ امروز','{pgr_jdate_today_date}'], ['ساعت فعلی','{pgr_jdate_today_time}']
+];
+const expected = [...system, ['تاریخ جلالی فیلد «Visit» (شناسه 2)','{pgr_jdate_field_2}'], ['تاریخ جلالی فیلد «Visit» (شناسه 4)','{pgr_jdate_field_4}']];
+const other = [...system, ['تاریخ جلالی فیلد «Other visit» (شناسه 7)','{pgr_jdate_field_7}']];
+const records = ['notification', 'default', 'conditional'];
+const localeScenarios = [
+  {name:'english-site-persian-admin',site:'en_US',user:'fa_IR',locale:'en_US/fa_IR',options:[]},
+  {name:'english-site-english-admin',site:'en_US',user:'en_US',locale:'en_US/en_US',options:[]},
+  {name:'persian-site-english-admin',site:'fa_IR',user:'en_US',locale:'fa_IR/en_US',options:expected}
+];
+const submissionScenarios = [{mode:'ordinary',name:'ordinary',kind:'default'},{mode:'ordinary',name:'special',kind:'conditional'},{mode:'ajax',name:'special',kind:'conditional'}];
+const requiredCases = [
+  ...records.flatMap(kind => [
+    'disabled-native-'+kind,'inventory-'+kind,'native-order-'+kind,'visual-save-'+kind,'visual-reopen-'+kind,
+    'rtl-'+kind,'text-setup-'+kind,...expected.map((_,i)=>'select-'+kind+'-'+i),
+    'native-final-insertion-'+kind,'text-save-'+kind,'text-reopen-'+kind,'saved-render-'+kind
+  ]),
+  'other-form-notification','other-form-default','form-switch-back',
+  'confirmation-type-default','confirmation-type-conditional',
+  ...localeScenarios.flatMap(s=>['locale-setup-'+s.name,s.name+'-notification',s.name+'-default']),
+  ...submissionScenarios.map(s=>'submit-'+s.mode+'-'+s.name)
+];
+report.required_cases = requiredCases;
+const native = '{Probe name:1}';
+const tokens = expected.map(x => x[1]).concat(native);
+const marker = kind => 'PGR12_' + kind.toUpperCase();
+const body = kind => marker(kind) + '|' + tokens.join('|') + '|END';
+const plain = async (page, html) => page.evaluate(s => new DOMParser().parseFromString(s,'text/html').body.textContent.trim(), html);
+let fixture, browser, page, context, stage = 'SETUP', failure = false;
+let operation = 'SETUP', detail = {};
+const outcomes = new Map();
+const observer = path.join(wp,'wp-content/mu-plugins/pgr12-picker-locale-observer.php');
+let observerInstalled = false;
+const record = (name, evidence = {}) => report.cases.push({ name, status: 'PASS', ...evidence });
+// Do not echo arbitrary Playwright messages, DOM, URLs, credentials or raw CLI output.
+// Record fixed operation names and bounded synthetic control observations instead.
+const reason = error => {
+  if (/^[A-Z0-9_]+$/.test(error.message)) return error.message;
+  if (error.name === 'TimeoutError') return 'TIMEOUT';
+  if (/strict mode violation/i.test(error.message)) return 'AMBIGUOUS_LOCATOR';
+  if (typeof error.status === 'number') return 'CLI_FAILURE';
+  return 'BROWSER_OR_FIXTURE_FAILURE';
+};
+const attempt = async (name, action, dependencies = []) => {
+  if (outcomes.has(name)) throw Error('DUPLICATE_CASE');
+  stage = name;
+  operation = 'START';
+  detail = {};
+  const missing = dependencies.filter(key => outcomes.get(key) !== 'PASS');
+  if (missing.length) {
+    outcomes.set(name,'BLOCKED');
+    report.cases.push({name,status:'BLOCKED',dependencies:missing});
+    failure = true;
+    return false;
+  }
+  try {
+    const evidence = await action();
+    outcomes.set(name,'PASS');
+    record(name,evidence || {});
+    return true;
+  } catch (error) {
+    const code = reason(error);
+    const status = /^[A-Z0-9_]+$/.test(error.message) ? 'FAIL' : 'NOT_PROVEN';
+    outcomes.set(name,status);
+    report.cases.push({name,status,operation,reason:code,...detail});
+    failure = true;
+    return false;
+  }
+};
+const setModule = enabled => php('PGR_Module_Registry::set_enabled("jalali_presentation",' + (enabled ? 'true' : 'false') + ');');
+const setSite = value => value && value !== 'en_US'
+  ? wpcli(['option','update','WPLANG',value])
+  : (php('echo false === get_option("WPLANG",false) ? "absent" : "present";') === 'absent'
+      ? '' : wpcli(['option','delete','WPLANG']));
+const setUser = value => wpcli(['user','meta','update',String(fixture.admin),'locale',value || '']);
+const selectText = async (textarea, start, end) => textarea.evaluate((el, bounds) => { el.focus(); el.setSelectionRange(bounds[0],bounds[1]); }, [start,end]);
+const selector = 'button[data-value]';
+const nativeValues = async dropdown => (await dropdown.locator(selector).evaluateAll(els => els.map(e => e.getAttribute('data-value')))).filter(v => !v.startsWith('{pgr_jdate_'));
+async function open(kind, id = fixture.id) {
+  const url = new URL('admin.php', manifest.admin_url);
+  url.search = new URLSearchParams({ page:'gf_edit_forms',view:'settings',subview:kind === 'notification' ? 'notification' : 'confirmation',
+    id:String(id), ...(kind === 'notification' ? {nid:'pgr12notify'} : {cid:kind === 'default' ? 'pgr12default' : 'pgr12conditional'}) }).toString();
+  const response = await page.goto(url.href,{waitUntil:'domcontentloaded'});
+  check(response?.ok() && new URL(page.url()).searchParams.get('id') === String(id), 'EDITOR_IDENTITY');
+  const textarea = page.locator('#' + editor);
+  const dropdown = page.locator('[data-js-input-id="' + editor + '"]');
+  await dropdown.waitFor({state:'attached'});
+  check(await dropdown.count() === 1,'EDITOR_DROPDOWN_IDENTITY');
+  await page.locator('#' + editor + '-html').click();
+  await textarea.waitFor({state:'visible'});
+  const trigger = dropdown.locator('button[id^="mt-dropdown--trigger-"]');
+  const locales = await page.locator('meta[name="pgr12-effective-locales"]').getAttribute('content');
+  check(typeof locales === 'string' && /^[a-zA-Z_]+\/[a-zA-Z_]+$/.test(locales),'ADMIN_LOCALE_OBSERVATION');
+  return {textarea,dropdown,trigger,locales};
+}
+async function inventory(ui, list) {
+  operation = 'INVENTORY_OPEN';
+  await ui.trigger.click();
+  const menu = ui.dropdown;
+  await menu.locator('input[id^="gform-dropdown-mt-search-"]').waitFor({state:'visible'});
+  if (list.length) {
+    await menu.getByText(group,{exact:true}).waitFor({state:'visible'});
+    const actual = await menu.locator(selector).evaluateAll(els => els.filter(e => e.getAttribute('data-value').startsWith('{pgr_jdate_')).map(e => [e.innerText.trim(),e.getAttribute('data-value')]));
+    check(JSON.stringify(actual) === JSON.stringify(list),'INVENTORY_LABEL_TOKEN_ORDER');
+    // Playwright evaluates has relative to each candidate group, not the
+    // document. A dropdown-scoped inner locator cannot match its own ancestor.
+    const owned = menu.locator('li.gform-dropdown__group').filter({
+      has: page.locator('span.gform-dropdown__group-text').filter({hasText:/^تاریخ‌های جلالی$/})
+    });
+    check(await owned.count() === 1,'GROUP_IDENTITY');
+    const ownedItems = await owned.locator(selector).evaluateAll(els => els.map(e => [e.innerText.trim(),e.getAttribute('data-value')]));
+    check(JSON.stringify(ownedItems) === JSON.stringify(list),'GROUP_MEMBERSHIP');
+    check(await owned.locator('span.gform-dropdown__group-text').isVisible(),'GROUP_LABEL_VISIBLE');
+  } else {
+    await menu.locator(selector).first().waitFor({state:'visible'});
+    check(await menu.getByText(group,{exact:true}).count() === 0 && await menu.locator('button[data-value^="{pgr_jdate_"]').count() === 0,'INELIGIBLE_GROUP_LEAK');
+  }
+  const values = await nativeValues(menu);
+  await ui.trigger.click();
+  await menu.locator('input[id^="gform-dropdown-mt-search-"]').waitFor({state:'hidden'});
+  return values;
+}
+async function choose(ui,label,token,keyboard = false) {
+  operation = 'OPEN_PICKER';
+  detail = {label,expected_token:token};
+  await ui.trigger.click();
+  const search = ui.dropdown.locator('input[id^="gform-dropdown-mt-search-"]');
+  await search.waitFor({state:'visible'});
+  operation = 'NATIVE_SEARCH';
+  // GF 3.1.1.1 binds basic filtering to keyup, not the input event.
+  // Fill the Persian query, then perform a genuine keyboard event.
+  await search.fill(label);
+  await search.press('End');
+  const owned = ui.dropdown.locator('li.gform-dropdown__group').filter({
+    has: page.locator('span.gform-dropdown__group-text').filter({hasText:/^تاریخ‌های جلالی$/})
+  });
+  const option = owned.getByRole('button',{name:label,exact:true});
+  const absent = expected.find(([otherLabel]) => !otherLabel.toLowerCase().includes(label.toLowerCase()));
+  // Require actual native filtering, not just a visible matching option.
+  if (absent) {
+    const nonmatch = owned.locator('button[data-value="'+absent[1]+'"]');
+    check(await nonmatch.count() === 1,'SEARCH_NEGATIVE_CONTROL_MISSING');
+    await nonmatch.waitFor({state:'hidden'});
+  }
+  operation = 'SEARCH_OPTION_IDENTITY';
+  detail.global_visible_label_count = await ui.dropdown.getByRole('button',{name:label,exact:true}).count();
+  detail.group_visible_label_count = await option.count();
+  check(detail.group_visible_label_count === 1,'SEARCH_LABEL_UNIQUENESS');
+  await option.waitFor({state:'visible'});
+  detail.actual_token = await option.getAttribute('data-value');
+  check(detail.actual_token === token,'SEARCH_LABEL_TOKEN');
+  operation = keyboard ? 'KEYBOARD_SELECT' : 'POINTER_SELECT';
+  if (keyboard) { await option.focus(); await option.press('Enter'); }
+  else await option.click();
+  await search.waitFor({state:'hidden'});
+}
+async function save(kind, expectedText) {
+  operation = 'NATIVE_SAVE';
+  const save = page.locator('#gform-settings-save');
+  await Promise.all([page.waitForNavigation({waitUntil:'domcontentloaded'}),save.click()]);
+  operation = 'GFAPI_READBACK';
+  const read = runtime('read',fixture.id);
+  check(read.id === fixture.id && await plain(page,read[kind]) === expectedText,'NATIVE_SAVE_READBACK');
+  check(read.notification_inactive && read.confirmation_type === 'message' && read.conditional_type === 'message','FIXTURE_RECORD_PRESERVATION');
+  check(read.conditional_logic?.rules?.[0]?.fieldId == 1 && read.conditional_logic?.rules?.[0]?.value === 'special','CONDITIONAL_LOGIC_PRESERVATION');
+  return {editor:kind,form_id:fixture.id,saved:expectedText};
+}
+const dateParts = (ms, dateOnly = false, zone = 'Asia/Tehran') => {
+  const options = {timeZone:zone,calendar:'persian',numberingSystem:'arabext',year:'numeric',month:'2-digit',day:'2-digit'};
+  if (!dateOnly) Object.assign(options,{hour:'2-digit',minute:'2-digit',hourCycle:'h23'});
+  const parts = Object.fromEntries(new Intl.DateTimeFormat('fa-IR',options).formatToParts(new Date(ms)).map(p=>[p.type,p.value]));
+  const d = parts.year + '/' + parts.month + '/' + parts.day;
+  return dateOnly ? [d] : [d+'، '+parts.hour+':'+parts.minute,d,parts.hour+':'+parts.minute];
+};
+const fixed = ['۱۴۰۵/۰۱/۰۱، ۰۱:۰۰','۱۴۰۵/۰۱/۰۱','۰۱:۰۰',
+  '۱۴۰۵/۰۱/۰۲، ۱۲:۳۰','۱۴۰۵/۰۱/۰۲','۱۲:۳۰',
+  '۱۴۰۵/۰۱/۰۳، ۱۳:۴۵','۱۴۰۵/۰۱/۰۳','۱۳:۴۵'];
+function renderedValues(kind,text,source,t0,t1,expectedName) {
+  const matches = text.match(new RegExp(marker(kind) + '\\|[^\\n]*?\\|END','g')) || [];
+  check(matches.length === 1,'RENDER_RECORD_IDENTITY');
+  const actual = matches[0].split('|').slice(1,-1);
+  check(actual.length === 15,'RENDER_VALUE_COUNT');
+  check(actual.slice(0,9).every((x,i)=>x===source[i]),'DISTINCT_SOURCE_VALUE');
+  const todayBefore = dateParts(t0), todayAfter = dateParts(t1);
+  check(actual.slice(9,12).every((x,i)=>x===todayBefore[i]||x===todayAfter[i]),'TODAY_BOUNDED_ORACLE');
+  check(actual[12] === '۱۴۰۴/۱۲/۲۹' && actual[13] === '۱۴۰۵/۰۱/۰۳' && actual[14] === expectedName,'FIELD_ID_AND_NATIVE_VALUE');
+  return actual;
+}
+try {
+  fixture = runtime('setup');
+  // Read-only observation of the actual admin request; no picker substitution.
+  fs.mkdirSync(path.dirname(observer),{recursive:true});
+  fs.writeFileSync(observer,"<?php\nadd_action('admin_head',static function(){if(!in_array((int)rgget('id'),array("+fixture.id+","+fixture.other+"),true)||!in_array(GFForms::get_page(),array('notification_edit','confirmation'),true))return;echo '<meta name=\"pgr12-effective-locales\" content=\"'.esc_attr(get_locale().'/'.determine_locale()).'\">';});\n",{flag:'wx'});
+  observerInstalled = true;
+  report.form_id = fixture.id;
+  report.other_form_id = fixture.other;
+  browser = await chromium.launch({headless:true});
+  report.chromium = browser.version();
+  context = await browser.newContext({viewport:{width:1280,height:900}});
+  page = await context.newPage();
+  page.setDefaultTimeout(15000);
+  await page.goto(manifest.login_url,{waitUntil:'domcontentloaded'});
+  await page.locator('#user_login').fill('runtime_admin');
+  await page.locator('#user_pass').fill(process.env.WU008_ADMIN_PASSWORD);
+  await Promise.all([page.waitForNavigation({waitUntil:'domcontentloaded'}),page.locator('#wp-submit').click()]);
+  const baseline = {};
+  // Independent editor cases continue after a failure. State transitions
+  // remain fail-fast because subsequent observations would be invalid.
+  stage = 'DISABLE_MODULE';
+  setModule(false);
+  for (const kind of records) {
+    await attempt('disabled-native-'+kind,async()=>{
+      operation = 'DISABLED_EDITOR';
+      const ui = await open(kind);
+      baseline[kind] = await inventory(ui,[]);
+      check(baseline[kind].includes(native),'NATIVE_BASELINE');
+      await ui.textarea.fill('LEFT xx RIGHT');
+      await selectText(ui.textarea,5,7);
+      await ui.trigger.click();
+      await ui.dropdown.locator('button[data-value="' + native + '"]').click();
+      check(await ui.textarea.inputValue() === 'LEFT '+native+' RIGHT','NATIVE_SELECTION');
+      return {editor:kind,native_count:baseline[kind].length};
+    });
+  }
+  stage = 'ENABLE_MODULE';
+  setModule(true);
+  for (const kind of records) {
+    await attempt('inventory-'+kind,async()=>{
+      operation = 'OPEN_EDITOR';
+      const ui = await open(kind);
+      const values = await inventory(ui,expected);
+      return {editor:kind,form_id:fixture.id,group,options:expected,native_count:values.length,native_values:values};
+    });
+    await attempt('native-order-'+kind,async()=>{
+      const witness = report.cases.find(c=>c.name==='inventory-'+kind && c.status==='PASS');
+      check(JSON.stringify(witness.native_values) === JSON.stringify(baseline[kind]),'NATIVE_ORDER_CHANGE');
+      return {editor:kind,native_count:baseline[kind].length};
+    },['inventory-'+kind,'disabled-native-'+kind]);
+    await attempt('rtl-'+kind,async()=>{
+      operation='RTL_NATIVE_MENU';
+      const ui=await open(kind);
+      check(ui.locales==='fa_IR/fa_IR','RTL_ADMIN_LOCALE');
+      await ui.trigger.click();
+      const owned=ui.dropdown.locator('li.gform-dropdown__group').filter({
+        has:page.locator('span.gform-dropdown__group-text').filter({hasText:/^تاریخ‌های جلالی$/})
+      });
+      await owned.waitFor({state:'visible'});
+      const witness=await owned.evaluate(el=>{
+        const groupLabel=el.querySelector('.gform-dropdown__group-text');
+        const items=[groupLabel,...el.querySelectorAll('button[data-value]')];
+        return {
+          document_direction:getComputedStyle(document.documentElement).direction,
+          group_direction:getComputedStyle(el).direction,
+          labels:items.map(node=>{
+            const style=getComputedStyle(node),rect=node.getBoundingClientRect();
+            return {text:node.innerText.trim(),direction:style.direction,font_size:parseFloat(style.fontSize),
+              width:Math.round(rect.width),height:Math.round(rect.height),
+              clipped:node.scrollWidth>node.clientWidth+1 || node.scrollHeight>node.clientHeight+1};
+          })
+        };
+      });
+      detail.rtl=witness;
+      // The native host owns document direction; keep it as evidence only.
+      // The addendum requires readable RTL labels in the Jalali group.
+      check(witness.group_direction==='rtl','RTL_DIRECTION');
+      check(JSON.stringify(witness.labels.map(x=>x.text))===JSON.stringify([group,...expected.map(x=>x[0])]),'RTL_LABEL_IDENTITY_ORDER');
+      check(witness.labels.every(x=>x.direction==='rtl' &&
+        Number.isFinite(x.font_size) && x.font_size>0 &&
+        Number.isFinite(x.width) && x.width>0 &&
+        Number.isFinite(x.height) && x.height>0 && x.clipped===false),'RTL_LABEL_GEOMETRY');
+      await ui.trigger.click();
+      return {editor:kind,rtl:witness};
+    });
+    await attempt('visual-save-'+kind,async()=>{
+      operation = 'OPEN_VISUAL_EDITOR';
+      const ui = await open(kind);
+      await page.locator('#'+editor+'-tmce').click();
+      const editable = page.frameLocator('#'+editor+'_ifr').locator('body');
+      await editable.waitFor({state:'visible'});
+      await editable.fill('LEFT xx RIGHT');
+      await editable.evaluate(el=>{ const range=el.ownerDocument.createRange();const node=el.ownerDocument.createTreeWalker(el,4).nextNode();range.setStart(node,5);range.setEnd(node,7);const s=el.ownerDocument.getSelection();s.removeAllRanges();s.addRange(range); });
+      await choose(ui,expected[0][0],expected[0][1]);
+      operation = 'VISUAL_SELECTION';
+      check((await editable.innerText()).trim() === 'LEFT '+expected[0][1]+' RIGHT','VISUAL_SELECTION');
+      return await save(kind,'LEFT '+expected[0][1]+' RIGHT');
+    });
+    await attempt('visual-reopen-'+kind,async()=>{
+      operation = 'REOPEN_VISUAL_SAVE';
+      const textUI = await open(kind);
+      check(await plain(page,await textUI.textarea.inputValue()) === 'LEFT '+expected[0][1]+' RIGHT','VISUAL_REOPEN');
+      return {editor:kind};
+    },['visual-save-'+kind]);
+    let textUI, value, joined = false;
+    const init = await attempt('text-setup-'+kind,async()=>{
+      operation = 'OPEN_TEXT_EDITOR';
+      textUI = await open(kind);
+      value = marker(kind)+'|'+Array(tokens.length).fill('xx').join('|')+'|END';
+      await textUI.textarea.fill(value);
+      joined = true;
+      return {editor:kind};
+    });
+    const selectionNames = [];
+    for (let i=0;i<expected.length;i++) {
+      const [label,token]=expected[i];
+      const name='select-'+kind+'-'+i;
+      selectionNames.push(name);
+      const ok = await attempt(name,async()=>{
+        // If an earlier selection failed, re-open a clean native editor.
+        // Subsequent token checks are still useful, but must never be
+        // misrepresented as a completed combined saved message.
+        if (!joined) {
+          operation = 'INDEPENDENT_SELECTION_SETUP';
+          textUI=await open(kind);
+          value='LEFT xx RIGHT';
+          await textUI.textarea.fill(value);
+        }
+        const before=value, start=value.indexOf('xx');
+        check(start>=0,'SELECTION_PLACEHOLDER');
+        await selectText(textUI.textarea,start,start+2);
+        await choose(textUI,label,token,i===1);
+        operation='TEXT_SELECTION';
+        const want=before.slice(0,start)+token+before.slice(start+2);
+        const actual=await textUI.textarea.inputValue();
+        detail.expected_text=want;
+        detail.actual_matches=actual===want;
+        check(actual===want,'TEXT_SELECTION');
+        value=actual;
+        return {editor:kind,label,token,mode:joined?'JOINED':'ISOLATED',actual_matches:true};
+      });
+      if (!ok) joined=false;
+    }
+    await attempt('native-final-insertion-'+kind,async()=>{
+      operation = 'NATIVE_FINAL_INSERTION';
+      check(init && joined,'COMBINED_SELECTION_UNAVAILABLE');
+      const start=value.indexOf('xx');
+      await selectText(textUI.textarea,start,start+2);
+      await textUI.trigger.click();
+      // Reset native search with its actual keyup lifecycle before selecting
+      // the native item; previous Persian search may still filter the list.
+      const search=textUI.dropdown.locator('input[id^="gform-dropdown-mt-search-"]');
+      await search.fill('');
+      await search.press('End');
+      await textUI.dropdown.locator('button[data-value="' + native + '"]').click();
+      check(await textUI.textarea.inputValue() === body(kind),'NATIVE_FINAL_INSERTION');
+      return {editor:kind};
+    },['text-setup-'+kind,...selectionNames]);
+    await attempt('text-save-'+kind,async()=>await save(kind,body(kind)),['native-final-insertion-'+kind]);
+    await attempt('text-reopen-'+kind,async()=>{
+      operation='TEXT_REOPEN';
+      const reopened=await open(kind);
+      check(await plain(page,await reopened.textarea.inputValue()) === body(kind),'TEXT_REOPEN');
+      return {editor:kind};
+    },['text-save-'+kind]);
+  }
+  for (const kind of ['notification','default']) {
+    await attempt('other-form-'+kind,async()=>{
+      operation='FORM_SWITCH';
+      await inventory(await open(kind,fixture.other),other);
+      return {editor:kind,form_id:fixture.other};
+    });
+  }
+  await attempt('form-switch-back',async()=>{
+    await inventory(await open('notification'),expected);
+    return {form_id:fixture.id};
+  });
+  // The actual native type control must hide the message picker on Page/
+  // Redirect, keep the Query String picker native, and restore the Text group
+  // with no cross-wiring or persisted mutation. This case never saves.
+  for(const kind of ['default','conditional']) {
+    await attempt('confirmation-type-'+kind,async()=>{
+      operation='TYPE_INITIAL_TEXT';
+      const before=runtime('read',fixture.id);
+      const ui=await open(kind);
+      const initial=await ui.textarea.inputValue();
+      const type=value=>page.locator('input[type="radio"][name="_gform_setting_type"][value="'+value+'"]');
+      // GF Settings Text uses the field name as its id; WP rich Textarea
+      // instead prefixes its editor id. Bind to the actual input identity.
+      const queryInput=page.locator('input#queryString[name="_gform_setting_queryString"]');
+      check(await queryInput.count()===1,'QUERY_STRING_INPUT_IDENTITY');
+      const query=page.locator('[data-js-input-id="queryString"]');
+      const queryTrigger=query.locator('button[id^="mt-dropdown--trigger-"]');
+      check(await type('message').isChecked(),'INITIAL_CONFIRMATION_TYPE');
+      for(const value of ['page','redirect']) {
+        detail={type:value};
+        operation='TYPE_SELECT';
+        await type(value).check();
+        check(await type(value).isChecked(),'TYPE_RADIO_SELECTION');
+        operation='TYPE_MESSAGE_HIDDEN';
+        await ui.textarea.waitFor({state:'hidden'});
+        await ui.trigger.waitFor({state:'hidden'});
+        operation='TYPE_QUERY_VISIBLE';
+        await queryInput.waitFor({state:'visible'});
+        detail.query_picker_count=await query.count();
+        await queryTrigger.waitFor({state:'visible'});
+        operation='TYPE_QUERY_NATIVE_MENU';
+        await queryTrigger.click();
+        await query.locator('button[data-value]').first().waitFor({state:'visible'});
+        check(await query.locator('button[data-value^="{pgr_jdate_"]').count()===0,'QUERY_STRING_PICKER_SCOPE');
+        check(await query.getByText(group,{exact:true}).count()===0,'QUERY_STRING_GROUP_LEAK');
+        check(await query.locator('button[data-value="'+native+'"]').isVisible(),'QUERY_STRING_NATIVE_OPTION');
+        await queryTrigger.click();
+      }
+      operation='TYPE_RESTORE_TEXT';
+      await type('message').check();
+      await ui.trigger.waitFor({state:'visible'});
+      await inventory(ui,expected);
+      check(await ui.textarea.inputValue()===initial,'TYPE_SWITCH_MESSAGE_MUTATION');
+      const after=runtime('read',fixture.id);
+      check(JSON.stringify(before)===JSON.stringify(after),'TYPE_SWITCH_PERSISTED_MUTATION');
+      return {editor:kind,types:['message','page','redirect','message'],stored_unchanged:true};
+    });
+  }
+  stage='LOCALE_SETUP';
+  // Keep site/user transitions separate from individual checks.
+  for (const scenario of localeScenarios) {
+    const setup='locale-setup-'+scenario.name;
+    await attempt(setup,async()=>{
+      operation='SET_SITE_AND_USER_LOCALE';
+      setSite(scenario.site);
+      setUser(scenario.user);
+      const observed=JSON.parse(php('echo wp_json_encode(array("site"=>get_locale(),"option"=>get_option("WPLANG",false),"user"=>get_user_meta('+fixture.admin+',"locale",true)));'));
+      detail.observed=observed;
+      check(observed.site===scenario.site && observed.user===scenario.user,'RENDER_LOCALE');
+      return {site:scenario.site,user:scenario.user,observed};
+    });
+    for(const kind of ['notification','default']) {
+      await attempt(scenario.name+'-'+kind,async()=>{
+        operation='ADMIN_LOCALE_OBSERVATION';
+        const ui=await open(kind);
+        detail.locales=ui.locales;
+        check(ui.locales===scenario.locale,'ADMIN_LOCALE_MISMATCH');
+        const values=await inventory(ui,scenario.options);
+        check(values.includes(native),'LOCALE_NATIVE_MENU');
+        await ui.textarea.fill('LEFT xx RIGHT');
+        await selectText(ui.textarea,5,7);
+        await ui.trigger.click();
+        await ui.dropdown.locator('button[data-value="'+native+'"]').click();
+        check(await ui.textarea.inputValue()==='LEFT '+native+' RIGHT','LOCALE_NATIVE_INSERTION');
+        return {editor:kind,locales:ui.locales,native_count:values.length};
+      },[setup]);
+    }
+  }
+  stage='RESTORE_LOCALE_BEFORE_RENDER';
+  setSite(fixture.site_locale);
+  setUser(fixture.admin_locale);
+  check(php('echo get_locale();')==='fa_IR','RESTORE_PERSIAN_RENDER_LOCALE');
+  const savedKinds=records.filter(kind=>outcomes.get('text-reopen-'+kind)==='PASS');
+  // Every available saved record gets its own joined proof with distinct
+  // persisted sources, even when a sibling editor was unable to save.
+  for (const kind of records) {
+    await attempt('saved-render-'+kind,async()=>{
+      operation='SAVED_RECORD_STABILITY';
+      const saved=runtime('read',fixture.id);
+      check(await plain(page,saved[kind]) === body(kind),'SAVED_RECORD_STABILITY');
+      operation='NATIVE_RUNTIME_RENDER';
+      const t0=Date.now();
+      const rendered=runtime('render',fixture.id,kind);
+      const t1=Date.now();
+      check(rendered.kind===kind && rendered.locale==='fa_IR' && rendered.timezone==='Asia/Tehran' &&
+        rendered.aborted===(kind==='notification'?1:0) && rendered.unchanged,'RENDER_HOST_AND_STATE');
+      operation='RENDER_OUTPUT_ORACLE';
+      const name=kind==='conditional'?'special':'ordinary';
+      const actual=renderedValues(kind,await plain(page,rendered.output),fixed,t0,t1,name);
+      operation='MANUAL_CONTROL_ORACLE';
+      const manual=renderedValues(kind,await plain(page,rendered.manual_output),fixed,t0,t1,name);
+      // Today may cross a minute boundary between the two actual renders.
+      // Every today component has its own clock oracle; all other components
+      // must also be identical between picker-created and literal controls.
+      check(actual.every((v,i)=>i>=9&&i<=11 || v===manual[i]),'MANUAL_FIXED_VALUE_PARITY');
+      check(rendered.manual_invalid==='Invalid={pgr_jdate_updated}|Date={pgr_jdate_field_2}|Missing=[]','MANUAL_FALLBACK_ORACLE');
+      return {editor:kind,entry_id:rendered.entry_id,expected_fixed:fixed,actual,manual,manual_invalid:rendered.manual_invalid,stored_unchanged:true,aborted:rendered.aborted};
+    },['text-reopen-'+kind]);
+  }
+  for (const scenario of submissionScenarios) {
+    await attempt('submit-'+scenario.mode+'-'+scenario.name,async()=>{
+      operation='NO_OUTBOUND_MAIL';
+      check(runtime('read',fixture.id).notification_inactive,'NO_OUTBOUND_MAIL');
+      const publicPage=await browser.newPage();
+      try {
+        operation='PUBLIC_FORM';
+        await publicPage.goto(fixture.pages[scenario.mode].url,{waitUntil:'domcontentloaded'});
+        const id=fixture.id;
+        await publicPage.locator('#input_'+id+'_1').fill(scenario.name);
+        await publicPage.locator('#input_'+id+'_2').fill('03/20/2026');
+        await publicPage.locator('#input_'+id+'_4').fill('03/23/2026');
+        const before=runtime('entries',id).map(e=>Number(e.id));
+        const start=Date.now();
+        operation='PUBLIC_SUBMISSION';
+        await publicPage.locator('#gform_submit_button_'+id).click();
+        const confirmation=publicPage.locator('#gform_confirmation_message_'+id);
+        await confirmation.waitFor({timeout:30000});
+        const end=Date.now(),text=await confirmation.innerText();
+        operation='SUBMISSION_READBACK';
+        const entries=runtime('entries',id);
+        const created=entries.filter(e=>!before.includes(Number(e.id)));
+        // Exact readback of the newly submitted synthetic entry, not merely
+        // the first result of a host sorting operation.
+        detail.new_entry_count=created.length;
+        check(created.length===1,'SUBMISSION_NEW_ENTRY_IDENTITY');
+        const latest=created[0];
+        detail.persisted=latest;
+        check(Number(latest.form_id)===id && latest['1']===scenario.name,'SUBMISSION_ENTRY_IDENTITY');
+        check(latest['2']==='2026-03-20' && latest['4']==='2026-03-23','SUBMISSION_CANONICAL_DATE_STORAGE');
+        check(latest.payment_date===null || latest.payment_date==='' || latest.payment_date===undefined,'SUBMISSION_PAYMENT_ABSENT');
+        check(/^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}$/.test(latest.date_created) &&
+          /^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}$/.test(latest.date_updated),'SUBMISSION_TIMESTAMP_FORMAT');
+        const instant=raw=>dateParts(Date.parse(raw.replace(' ','T')+'Z'));
+        const source=[...instant(latest.date_created),...instant(latest.date_updated),'','',''];
+        operation='SUBMISSION_OUTPUT_ORACLE';
+        const actual=renderedValues(scenario.kind,text,source,start,end,scenario.name);
+        check(!text.includes(marker(scenario.kind==='default'?'conditional':'default')),'WRONG_CONFIRMATION');
+        return {entry_id:latest.id,persisted:latest,actual};
+      } finally { await publicPage.close(); }
+    },['text-reopen-'+scenario.kind]);
+  }
+  // A failed isolated check can never be hidden by a later successful case.
+  report.saved_kinds=savedKinds;
+  report.status= failure ? 'NOT_PROVEN' : 'PASS';
+
+} catch (error) {
+  failure=true;
+  report.status='NOT_PROVEN';
+  report.cases.push({name:stage,status:'NOT_PROVEN',operation,reason:reason(error),...detail});
+} finally {
+  try {
+    if(browser)await browser.close();
+    if(observerInstalled)fs.unlinkSync(observer);
+    check(!!fixture,'CLEANUP_FIXTURE_IDENTITY');
+    if(fixture) {
+      setSite(fixture.site_locale);
+      setUser(fixture.admin_locale);
+      setModule(true);
+      for (const p of Object.values(fixture.pages)) wpcli(['post','delete',String(p.id),'--force']);
+      for (const id of [fixture.id,fixture.other]) {
+        php('$r=GFAPI::delete_form('+id+');if(is_wp_error($r)||!$r)throw new Exception("PGR12_CLEANUP");');
+        check(php('echo GFAPI::get_form('+id+') ? "present" : "absent";')==='absent','CLEANUP_FORM_READBACK');
+      }
+      const restored=JSON.parse(php('echo wp_json_encode(array("locale"=>get_locale(),"module"=>PGR_Module_Registry::is_enabled("jalali_presentation"),"admin_locale"=>get_user_meta('+fixture.admin+',"locale",true)));'));
+      check(restored.locale==='fa_IR' && restored.module===true && restored.admin_locale===fixture.admin_locale,'CLEANUP_STATE_RESTORE');
+      check(!fs.existsSync(observer),'CLEANUP_OBSERVER');
+    }
+    report.cleanup='PASS';
+  } catch {
+    report.cleanup='NOT_PROVEN';report.status='NOT_PROVEN';failure=true;
+    report.cases.push({name:'cleanup',status:'NOT_PROVEN',reason:'CLEANUP_OR_RESTORE_FAILURE'});
+  }
+  for(const name of requiredCases) {
+    if(!outcomes.has(name)) {
+      report.cases.push({name,status:'NOT_RUN',reason:'UNEXECUTED_REQUIRED_CASE'});
+      failure=true;
+    }
+  }
+  const observed=report.cases.map(c=>c.name);
+  if(new Set(observed).size!==observed.length ||
+     observed.length!==requiredCases.length || report.cases.some(c=>c.status!=='PASS')) failure=true;
+  if(failure) report.status='NOT_PROVEN';
+  fs.writeFileSync(out,JSON.stringify(report,null,2));
+}
+console.log('PGR12 native picker: '+report.status+'; completed cases='+report.cases.filter(x=>x.status==='PASS').length+'; cleanup='+report.cleanup);
+for(const c of report.cases.filter(x=>x.status!=='PASS')) console.log('PGR12 case '+c.name+' '+c.status+' '+(c.operation||'DEPENDENCY')+' '+(c.reason||'BLOCKED'));
+if(failure || report.status!=='PASS')process.exitCode=1;
