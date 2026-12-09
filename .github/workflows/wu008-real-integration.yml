@@ -519,13 +519,26 @@ jobs:
           test -s "$WU008_ARTIFACT_DIR/g011-explicit-browser.json"
 
       - name: Qualify native G011 picker save and consumption in Chromium
+        id: g011_picker
         shell: bash
         run: |
           set -euo pipefail
           php -l tests/real-integration/g011-picker-runtime.php
           node --check tests/real-integration/g011-native-picker.mjs
-          node tests/real-integration/g011-native-picker.mjs
+          picker_exit=0
+          node tests/real-integration/g011-native-picker.mjs || picker_exit=$?
           test -s "$WU008_ARTIFACT_DIR/g011-native-picker.json"
+          # Continue existing independent regressions only after confirmed cleanup.
+          # A separate mandatory gate below retains any picker non-PASS as failure.
+          PGR12_PICKER_EXIT="$picker_exit" node --input-type=module <<'PGR12_PICKER_RESULT'
+          import fs from 'node:fs';
+          import path from 'node:path';
+          const report = JSON.parse(fs.readFileSync(path.join(process.env.WU008_ARTIFACT_DIR, 'g011-native-picker.json'), 'utf8'));
+          if (report.head !== process.env.WU008_PGR_SHA || report.gf !== '3.1.1.1' || report.cleanup !== 'PASS') throw Error('PGR12 exact evidence or cleanup invalid');
+          const pass = process.env.PGR12_PICKER_EXIT === '0' && report.status === 'PASS' &&
+            Array.isArray(report.cases) && report.cases.length > 0 && report.cases.every(c => c.status === 'PASS');
+          fs.appendFileSync(process.env.GITHUB_OUTPUT, 'qualification=' + (pass ? 'PASS' : 'NOT_PROVEN') + '\n');
+          PGR12_PICKER_RESULT
 
       - name: Verify enabled G011 Page/Redirect actual browser destinations
         shell: bash
@@ -1190,6 +1203,12 @@ jobs:
           restore_decision_fixture
           trap - EXIT
           node tests/real-integration/module-disable-decision-summary.mjs
+
+      - name: Require native G011 picker qualification after independent regressions
+        env:
+          PGR12_PICKER_QUALIFICATION: ${{ steps.g011_picker.outputs.qualification }}
+        shell: bash
+        run: test "$PGR12_PICKER_QUALIFICATION" = PASS
 
       - name: Stage privacy-checked bounded evidence for upload
         if: always()

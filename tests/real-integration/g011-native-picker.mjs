@@ -20,8 +20,8 @@ const wpcli = (args, env = {}) => execFileSync('php', [cli, '--path=' + wp, ...a
   encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'], timeout: 60000, env: { ...process.env, ...env }
 }).trim();
 const php = code => wpcli(['eval', code]);
-const runtime = (mode, id = 0) => JSON.parse(wpcli(['eval-file', path.resolve('tests/real-integration/g011-picker-runtime.php')], {
-  PGR12_MODE: mode, PGR12_FORM_ID: String(id)
+const runtime = (mode, id = 0, kind = '') => JSON.parse(wpcli(['eval-file', path.resolve('tests/real-integration/g011-picker-runtime.php')], {
+  PGR12_MODE: mode, PGR12_FORM_ID: String(id), PGR12_RECORD_KIND: kind
 }));
 const editor = '_gform_setting_message';
 const group = 'تاریخ‌های جلالی';
@@ -370,30 +370,24 @@ try {
   setUser(fixture.admin_locale);
   check(php('echo get_locale();')==='fa_IR','RESTORE_PERSIAN_RENDER_LOCALE');
   const savedKinds=records.filter(kind=>outcomes.get('text-reopen-'+kind)==='PASS');
-  // The fixed-entry joint test consumes actual saved records only.
-  // Independent real submissions below remain runnable for saved confirmations.
-  let rendered;
-  await attempt('saved-native-render',async()=>{
-    operation='SAVED_RECORD_STABILITY';
-    const saved=runtime('read',fixture.id);
-    for (const kind of records) check(await plain(page,saved[kind]) === body(kind),'SAVED_RECORD_STABILITY');
-    operation='NATIVE_RUNTIME_RENDER';
-    const t0=Date.now();
-    rendered=runtime('render',fixture.id);
-    const t1=Date.now();
-    check(rendered.locale === 'fa_IR' && rendered.timezone === 'Asia/Tehran' && rendered.aborted === 1 && rendered.unchanged,'RENDER_HOST_AND_STATE');
-    for(const kind of records) {
-      await attempt('saved-render-'+kind,async()=>{
-        operation='RENDER_OUTPUT_ORACLE';
-        const name=kind==='conditional'?'special':'ordinary';
-        const actual=renderedValues(kind,await plain(page,rendered[kind]),fixed,t0,t1,name);
-        return {entry_id:rendered.entry_id,expected_fixed:fixed,actual,stored_unchanged:true};
-      });
-    }
-    return {entry_id:rendered.entry_id,aborted:rendered.aborted,unchanged:rendered.unchanged};
-  },records.map(kind=>'text-reopen-'+kind));
-  for(const kind of records) {
-    if(!outcomes.has('saved-render-'+kind)) await attempt('saved-render-'+kind,async()=>{throw Error('MISSING_RENDER_WITNESS');},['saved-native-render']);
+  // Every available saved record gets its own joined proof with distinct
+  // persisted sources, even when a sibling editor was unable to save.
+  for (const kind of records) {
+    await attempt('saved-render-'+kind,async()=>{
+      operation='SAVED_RECORD_STABILITY';
+      const saved=runtime('read',fixture.id);
+      check(await plain(page,saved[kind]) === body(kind),'SAVED_RECORD_STABILITY');
+      operation='NATIVE_RUNTIME_RENDER';
+      const t0=Date.now();
+      const rendered=runtime('render',fixture.id,kind);
+      const t1=Date.now();
+      check(rendered.kind===kind && rendered.locale==='fa_IR' && rendered.timezone==='Asia/Tehran' &&
+        rendered.aborted===(kind==='notification'?1:0) && rendered.unchanged,'RENDER_HOST_AND_STATE');
+      operation='RENDER_OUTPUT_ORACLE';
+      const name=kind==='conditional'?'special':'ordinary';
+      const actual=renderedValues(kind,await plain(page,rendered.output),fixed,t0,t1,name);
+      return {editor:kind,entry_id:rendered.entry_id,expected_fixed:fixed,actual,stored_unchanged:true,aborted:rendered.aborted};
+    },['text-reopen-'+kind]);
   }
   for (const scenario of [{mode:'ordinary',name:'ordinary',kind:'default'},{mode:'ordinary',name:'special',kind:'conditional'},{mode:'ajax',name:'special',kind:'conditional'}]) {
     await attempt('submit-'+scenario.mode+'-'+scenario.name,async()=>{
@@ -438,16 +432,21 @@ try {
   try {
     if(browser)await browser.close();
     if(observerInstalled)fs.unlinkSync(observer);
+    check(!!fixture,'CLEANUP_FIXTURE_IDENTITY');
     if(fixture) {
       setSite(fixture.site_locale);
       setUser(fixture.admin_locale);
       setModule(true);
       for (const p of Object.values(fixture.pages)) wpcli(['post','delete',String(p.id),'--force']);
-      for (const id of [fixture.id,fixture.other]) php('$r=GFAPI::delete_form('+id+');if(is_wp_error($r)||!$r)throw new Exception("PGR12_CLEANUP");');
+      for (const id of [fixture.id,fixture.other]) php('$r=GFAPI::delete_form('+id+');if(is_wp_error($r)||!$r||GFAPI::get_form('+id+'))throw new Exception("PGR12_CLEANUP");');
+      const restored=JSON.parse(php('echo wp_json_encode(array("locale"=>get_locale(),"module"=>PGR_Module_Registry::is_enabled("jalali_presentation"),"admin_locale"=>get_user_meta('+fixture.admin+',"locale",true)));'));
+      check(restored.locale==='fa_IR' && restored.module===true && restored.admin_locale===fixture.admin_locale,'CLEANUP_STATE_RESTORE');
+      check(!fs.existsSync(observer),'CLEANUP_OBSERVER');
     }
     report.cleanup='PASS';
   } catch {
     report.cleanup='NOT_PROVEN';report.status='NOT_PROVEN';failure=true;
+    report.cases.push({name:'cleanup',status:'NOT_PROVEN',reason:'CLEANUP_OR_RESTORE_FAILURE'});
   }
   fs.writeFileSync(out,JSON.stringify(report,null,2));
 }

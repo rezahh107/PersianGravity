@@ -97,6 +97,8 @@ if ( 'entries' === $mode ) {
 	return;
 }
 $fail( 'render' === $mode, 'PGR12_MODE' );
+$kind = getenv( 'PGR12_RECORD_KIND' );
+$fail( in_array( $kind, array( 'notification', 'default', 'conditional' ), true ), 'PGR12_RECORD_KIND' );
 // Distinct fixed UTC sources and Gregorian field values. These are input fixtures,
 // not values derived from the picker or the production date converter.
 $entry_id = GFAPI::add_entry( array(
@@ -104,7 +106,7 @@ $entry_id = GFAPI::add_entry( array(
 	'date_created' => '2026-03-20 21:30:00',
 	'date_updated' => '2026-03-22 09:00:00',
 	'payment_date' => '2026-03-23 10:15:00',
-	'1' => 'ordinary', '2' => '03/20/2026', '4' => '03/23/2026',
+	'1' => 'conditional' === $kind ? 'special' : 'ordinary', '2' => '03/20/2026', '4' => '03/23/2026',
 ) );
 $fail( is_int( $entry_id ) && $entry_id > 0, 'PGR12_ENTRY' );
 $entry = GFAPI::get_entry( $entry_id );
@@ -114,36 +116,39 @@ foreach ( array( 'date_created' => '2026-03-20 21:30:00', 'date_updated' => '202
 }
 $before_form = GFAPI::get_form( $id );
 $before_entry = $entry;
-$copy = $form;
-$default = GFFormDisplay::handle_confirmation( $copy, $entry, false );
-// Native confirmation selection on the same saved form; browser submissions
-// separately exercise conditional selection using an actual persisted new entry.
-$entry_variant = $entry;
-$entry_variant['1'] = 'special';
-$copy = $form;
-$conditional = GFFormDisplay::handle_confirmation( $copy, $entry_variant, false );
+$fail( ( 'conditional' === $kind ? 'special' : 'ordinary' ) === $entry['1'], 'PGR12_PERSISTED_RECORD_SELECTOR' );
 $captured = array();
-$abort = static function ( $email ) use ( &$captured ) {
-	$captured[] = $email['message'] ?? '';
-	$email['abort_email'] = true;
-	return $email;
-};
-$block = static function () { return true; };
-$sync = static function () { return false; };
-add_filter( 'gform_pre_send_email', $abort, 1, 1 );
-add_filter( 'pre_wp_mail', $block, 1, 1 );
-add_filter( 'gform_is_asynchronous_notifications_enabled', $sync, 999, 1 );
-try {
-	GFAPI::send_notification( $form['notifications']['pgr12notify'], $form, $entry );
-} finally {
-	remove_filter( 'gform_pre_send_email', $abort, 1 );
-	remove_filter( 'pre_wp_mail', $block, 1 );
-	remove_filter( 'gform_is_asynchronous_notifications_enabled', $sync, 999 );
+if ( 'notification' === $kind ) {
+	$fail( isset( $form['notifications']['pgr12notify'] ) && empty( $form['notifications']['pgr12notify']['isActive'] ), 'PGR12_NO_OUTBOUND_MAIL' );
+	$abort = static function ( $email ) use ( &$captured ) {
+		$captured[] = $email['message'] ?? '';
+		$email['abort_email'] = true;
+		return $email;
+	};
+	$block = static function () { return true; };
+	$sync = static function () { return false; };
+	add_filter( 'gform_pre_send_email', $abort, 1, 1 );
+	add_filter( 'pre_wp_mail', $block, 1, 1 );
+	add_filter( 'gform_is_asynchronous_notifications_enabled', $sync, 999, 1 );
+	try {
+		GFAPI::send_notification( $form['notifications']['pgr12notify'], $form, $entry );
+	} finally {
+		remove_filter( 'gform_pre_send_email', $abort, 1, 1 );
+		remove_filter( 'pre_wp_mail', $block, 1, 1 );
+		remove_filter( 'gform_is_asynchronous_notifications_enabled', $sync, 999, 1 );
+	}
+	$fail( 1 === count( $captured ), 'PGR12_NOTIFICATION_CAPTURE' );
+	$output = $captured[0];
+} else {
+	$copy = $form;
+	$output = GFFormDisplay::handle_confirmation( $copy, $entry, false );
+	$expected_confirmation = 'conditional' === $kind ? 'pgr12conditional' : 'pgr12default';
+	$fail( $expected_confirmation === ( $copy['confirmation']['id'] ?? null ), 'PGR12_NATIVE_CONFIRMATION_ID' );
 }
-$fail( 1 === count( $captured ), 'PGR12_NOTIFICATION_CAPTURE' );
+$fail( is_string( $output ), 'PGR12_OUTPUT_TYPE' );
 $fail( $before_form === GFAPI::get_form( $id ) && $before_entry === GFAPI::get_entry( $entry_id ), 'PGR12_RENDER_MUTATION' );
 echo wp_json_encode( array(
-	'entry_id' => $entry_id, 'default' => $default, 'conditional' => $conditional,
-	'notification' => $captured[0], 'aborted' => 1, 'unchanged' => true,
+	'entry_id' => $entry_id, 'kind' => $kind, 'output' => $output,
+	'aborted' => count( $captured ), 'unchanged' => true,
 	'locale' => get_locale(), 'timezone' => wp_timezone_string(),
 ) );
