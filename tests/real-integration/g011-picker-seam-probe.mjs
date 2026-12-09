@@ -77,6 +77,7 @@ try {
         const actual = await textarea.inputValue();
         check(actual.includes('{Probe field:1}') && actual.includes('LEFT') && actual.includes('RIGHT'), 'NATIVE_INSERTION');
         c.insertion = actual === 'LEFT {Probe field:1} RIGHT' ? 'REPLACED_SELECTION' : 'NATIVE_OTHER';
+        c.normalized_value = actual.replace('{Probe field:1}', '<SELECTED>');
       } else {
         const header = dropdown.getByText(group, { exact: true });
         await header.waitFor({ state: 'visible' });
@@ -89,7 +90,8 @@ try {
         check(actual.includes(token) && actual.includes('LEFT') && actual.includes('RIGHT'), 'PROBE_INSERTION');
         c.insertion = actual === 'LEFT ' + token + ' RIGHT' ? 'REPLACED_SELECTION' : 'NATIVE_OTHER';
         const baseline = report.cases.find(x => x.phase === 'baseline' && x.editor === kind);
-        check(baseline?.status === 'PASS' && baseline.insertion === c.insertion, 'NATIVE_SELECTION_PARITY');
+        check(baseline?.status === 'PASS' && baseline.normalized_value === actual.replace(token, '<SELECTED>'), 'NATIVE_SELECTION_PARITY');
+        c.normalized_value = actual.replace(token, '<SELECTED>');
         c.selected_token = token;
         c.group_visible = true;
         c.search_visible_result = true;
