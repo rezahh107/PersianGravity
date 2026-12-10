@@ -191,10 +191,11 @@ $manual = 'PGR12_' . strtoupper( $kind ) . '|{pgr_jdate_created}|{pgr_jdate_crea
 	. '{pgr_jdate_today}|{pgr_jdate_today_date}|{pgr_jdate_today_time}|'
 	. '{pgr_jdate_field_2}|{pgr_jdate_field_4}|{Probe name:1}|END';
 $variant = getenv( 'PGR12_RENDER_VARIANT' );
-if ( 0 === strpos( $variant, 'rich:' ) ) {
-	$style = substr( $variant, 5 );
+if ( 0 === strpos( $variant, 'rich:' ) || 0 === strpos( $variant, 'native-rich:' ) ) {
+	$native_rich = 0 === strpos( $variant, 'native-rich:' );
+	$style       = substr( $variant, $native_rich ? 12 : 5 );
 	$fail( in_array( $style, array( 'n', 'b', 'i', 'x' ), true ), 'PGR12_RICH_STYLE' );
-	$literal = '{pgr_jdate_created}';
+	$literal = $native_rich ? '{Probe name:1}' : '{pgr_jdate_created}';
 	if ( 'b' === $style || 'x' === $style ) {
 		$literal = '<strong>' . $literal . '</strong>';
 	}

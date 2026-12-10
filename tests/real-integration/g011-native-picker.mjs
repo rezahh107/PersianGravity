@@ -2,7 +2,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { createHash, randomUUID } from 'node:crypto';
-import { keyboardPicker, richProjection, expectedRich, visualSelection, focusIdentity } from './g011-picker-observations.mjs';
+import { keyboardPicker, richProjection, expectedRich, visualSelection, focusIdentity, boundedSaveBody, messagePostValue } from './g011-picker-observations.mjs';
 import { execFileSync } from 'node:child_process';
 import { chromium } from 'playwright';
 
@@ -16,7 +16,7 @@ if (wp !== '/tmp/wu008-wordpress' || !cli || !artifact || !head ||
   throw Error('PGR12_HOST');
 }
 const out = path.join(artifact, 'g011-native-picker.json');
-const report = { head, gf: manifest.versions.gravityforms, run_id:process.env.GITHUB_RUN_ID ?? null, run_attempt:process.env.GITHUB_RUN_ATTEMPT ?? null, cases: [], cleanup: 'NOT_RUN', status: 'NOT_PROVEN' };
+const report = { head, gf: manifest.versions.gravityforms, run_id:process.env.GITHUB_RUN_ID ?? null, run_attempt:process.env.GITHUB_RUN_ATTEMPT ?? null, cases: [], visual_roundtrips: [], cleanup: 'NOT_RUN', status: 'NOT_PROVEN' };
 const check = (condition, reason) => { if (!condition) throw Error(reason); };
 const productCheck = (condition, reason) => { if (!condition) {const e=Error(reason);e.productObservation=true;throw e;} };
 const wpcli = (args, env = {}) => execFileSync('php', [cli, '--path=' + wp, ...args], {
@@ -228,6 +228,81 @@ async function save(kind, expectedText, expectedRich = null) {
   check(read.record_ids[kind]===recordId(kind),'SAVED_RECORD_ID');
   return {editor:kind,form_id:fixture.id,record_id:read.record_ids[kind],saved:actualText,saved_sha256:contentHash(read[kind])};
 }
+// One actual native save for each control. Read back and consume the SAME
+// owned record even when the old strict save predicate fails. The diagnostic
+// observations cannot turn a failed qualification predicate into PASS.
+async function visualRoundtrip(kind, ui, editable, token, style, which) {
+  const trace={editor:kind,form_id:fixture.id,record_id:recordId(kind),which,token,style,module:which==='jalali',status:'NOT_PROVEN',requests:[]};
+  report.visual_roundtrips.push(trace);
+  const snapshot=async value=>typeof value==='string'?{sha256:contentHash(value),bytes:Buffer.byteLength(value,'utf8'),...await boundedSaveBody(page,value,kind)}:{status:'UNAVAILABLE',reason:'BODY_NOT_STRING'};
+  const observe=async(name,action)=>{try{trace[name]=await action();return true;}catch(e){trace[name]={status:'NOT_PROVEN',reason:reason(e)};return false;}};
+  const validRead=read=>read?.id===fixture.id&&read.record_ids?.[kind]===recordId(kind)&&read.notification_inactive===true&&read.confirmation_type==='message'&&read.conditional_type==='message'&&read.conditional_logic?.rules?.[0]?.fieldId==1&&read.conditional_logic?.rules?.[0]?.value==='special';
+  let read, reopened, rendered;
+  operation='VISUAL_PRE_SAVE_OBSERVATION';
+  await observe('previous_storage',async()=>{const before=runtime('read',fixture.id);check(validRead(before),'PRE_SAVE_RECORD_ID');return snapshot(before[kind]);});
+  await observe('editor_dom',async()=>snapshot(await editable.innerHTML()));
+  await observe('textarea',async()=>snapshot(await ui.textarea.inputValue()));
+  let action={name:null,action:null},target=null;const current=new URL(page.url());
+  try{action=await ui.textarea.evaluate(el=>({name:el.name,action:el.form?.action??null}));target=action.action?new URL(action.action,page.url()):null;}
+  catch{trace.request_observation='FORM_ACTION_UNAVAILABLE';}
+  trace.request_scope=target&&target.origin===current.origin&&['_gform_setting_message','message'].includes(action.name)?'OWNED_MESSAGE_FORM':'UNAVAILABLE';
+  const observed=[];let postCount=0;
+  // Observe normal request/response events, not intercept/modify the request.
+  // Store only the exact message value temporarily in process memory.
+  const onRequest=req=>{
+    try{
+      if(req.method()!=='POST'||req.frame()!==page.mainFrame())return;
+      const url=new URL(req.url());
+      if(url.origin!==current.origin||!target||target.origin!==current.origin||url.pathname!==target.pathname)return;
+      postCount++;
+      if(observed.length>=4)return;
+      observed.push({req,response_status:null,navigation_request:req.isNavigationRequest(),exact_action:url.pathname===target.pathname&&url.search===target.search});
+    }catch{ /* observation unavailable; never interfere with the save */ }
+  };
+  const onResponse=res=>{const item=observed.find(x=>x.req===res.request());if(item)item.response_status=res.status();};
+  page.on('request',onRequest);page.on('response',onResponse);
+  operation='NATIVE_SAVE';
+  try{
+    const response=await Promise.all([page.waitForNavigation({waitUntil:'domcontentloaded'}),page.locator('#gform-settings-save').click()]);
+    trace.navigation={status:response[0]?.ok()?'OBSERVED':'NOT_PROVEN',http_status:response[0]?.status()??null};
+  }catch(e){trace.navigation={status:'NOT_PROVEN',reason:reason(e)};}
+  finally{page.off('request',onRequest);page.off('response',onResponse);}
+  trace.post_count=postCount;
+  for(const item of observed){
+    const identity={response_status:item.response_status,navigation_request:item.navigation_request,exact_action:item.exact_action};
+    try{
+      const {status,reason:why,value}=await messagePostValue(item.req.headers()['content-type'],item.req.postDataBuffer(),action.name);
+      trace.requests.push({status,reason:why??null,...identity,body:status==='OBSERVED'?await snapshot(value):null});
+    }catch(e){trace.requests.push({status:'NOT_PROVEN',reason:reason(e),...identity});}
+  }
+  operation='GFAPI_READBACK';
+  await observe('stored',async()=>{
+    read=runtime('read',fixture.id);check(validRead(read),'VISUAL_READ_RECORD_ID');
+    return {identity:true,form_id:read.id,record_id:read.record_ids[kind],body:await snapshot(read[kind])};
+  });
+  if(validRead(read)&&typeof read[kind]==='string'){
+    const hash=contentHash(read[kind]);
+    operation='REOPEN_VISUAL_SAVE';
+    await observe('reopen',async()=>{
+      const textUI=await open(kind);const text=await snapshot(await textUI.textarea.inputValue());
+      await page.locator('#'+editor+'-tmce').click();const body=page.frameLocator('#'+editor+'_ifr').locator('body');await body.waitFor({state:'visible'});
+      const visual=await snapshot(await body.innerHTML()),after=runtime('read',fixture.id);
+      reopened={text,visual,identity:validRead(after),stored_sha256:contentHash(after[kind])};
+      return reopened;
+    });
+    operation='VISUAL_SAME_STATE_RENDER';
+    await observe('render',async()=>{
+      const before=runtime('read',fixture.id);check(validRead(before)&&contentHash(before[kind])===hash,'VISUAL_TRACE_SAME_STATE');
+      const result=runtime('render',fixture.id,kind,(which==='native'?'native-rich:':'rich:')+style);
+      rendered={form_id:result.form_id,record_id:result.record_id,entry_id:result.entry_id,saved_sha256:result.saved_sha256,
+        locale:result.locale,timezone:result.timezone,aborted:result.aborted,unchanged:result.unchanged,
+        actual:await snapshot(result.output),manual:await snapshot(result.manual_output)};
+      return rendered;
+    });
+    trace.status=trace.navigation.status==='OBSERVED'&&trace.stored?.identity===true&&reopened?.identity===true&&reopened.stored_sha256===hash&&rendered?.form_id===fixture.id&&rendered.record_id===recordId(kind)&&rendered.saved_sha256===hash&&rendered.unchanged===true&&rendered.locale==='fa_IR'&&rendered.timezone==='Asia/Tehran'&&rendered.aborted===(kind==='notification'?1:0)?'OBSERVED':'NOT_PROVEN';
+  }
+  return trace;
+}
 const dateParts = (ms, dateOnly = false, zone = 'Asia/Tehran') => {
   const options = {timeZone:zone,calendar:'persian',numberingSystem:'arabext',year:'numeric',month:'2-digit',day:'2-digit'};
   if (!dateOnly) Object.assign(options,{hour:'2-digit',minute:'2-digit',hourCycle:'h23'});
@@ -365,10 +440,6 @@ try {
       return {ui,editable,before,selection};
     };
     let nativeStyle;
-    const richCheck=async(html,value)=>{
-      const observed=await richProjection(page,html);detail.rich=observed;
-      productCheck(same(observed,expectedRich(kind,value,nativeStyle)),'RICH_SEMANTICS');return observed;
-    };
     // Actual module-off native pointer comparator in each exact editor context.
     stage='VISUAL_NATIVE_MODULE_OFF';setModule(false);
     try{
@@ -384,9 +455,12 @@ try {
         detail.native={before,selection,after,caret,style};
         check(typeof style==='string'&&/^(n+|b+|i+|x+)$/.test(style)&&same(after,expectedRich(kind,native,style[0]))&&same(caret,{start:5+native.length,end:5+native.length}),'NATIVE_RICH_CONTROL');
         nativeStyle=style[0];
+        const trace=await visualRoundtrip(kind,ui,editable,native,nativeStyle,'native');
+        detail.native_roundtrip_status=trace.status;
         return {editor:kind,form_id:fixture.id,record_id:recordId(kind),module:false,token:native,before,selection,after,caret,style:nativeStyle};
       });
     }finally{stage='VISUAL_NATIVE_MODULE_RESTORE';setModule(true);}
+    let jalaliTrace;
     await attempt('visual-save-'+kind,async()=>{
       operation='OPEN_RICH_VISUAL_EDITOR';const {ui,editable,before,selection}=await visualFixture();
       await choose(ui,expected[0][0],expected[0][1]);operation='VISUAL_SEMANTICS';
@@ -396,26 +470,28 @@ try {
       productCheck(same(after,expectedRich(kind,expected[0][1],nativeStyle)),'RICH_SEMANTICS');
       productCheck(same(caret,{start:5+expected[0][1].length,end:5+expected[0][1].length}),'VISUAL_POINTER_CARET');
       const want=expectedRich(kind,expected[0][1],nativeStyle);
-      const witness=await save(kind,want.text,want),saved=runtime('read',fixture.id);
-      return {...witness,before,selection,after,caret,style:nativeStyle,rich:await richCheck(saved[kind],expected[0][1])};
+      jalaliTrace=await visualRoundtrip(kind,ui,editable,expected[0][1],nativeStyle,'jalali');
+      detail.visual_roundtrip_status=jalaliTrace.status;
+      // Retain the original strict storage predicate. The actual diagnostic
+      // reopen and render have already happened before any Text overwrite.
+      operation='GFAPI_READBACK';const stored=jalaliTrace.stored;
+      check(jalaliTrace.navigation?.status==='OBSERVED'&&stored?.identity===true&&stored.body?.projection?.text===want.text,'NATIVE_SAVE_READBACK');
+      check(same(stored.body.projection,want),'NATIVE_SAVE_RICH_READBACK');
+      return {editor:kind,form_id:fixture.id,record_id:stored.record_id,saved:want.text,saved_sha256:stored.body.sha256,before,selection,after,caret,style:nativeStyle,rich:stored.body.projection};
     });
     await attempt('visual-reopen-'+kind,async()=>{
-      operation='REOPEN_VISUAL_SAVE';const textUI=await open(kind);
-      const rich=await richCheck(await textUI.textarea.inputValue(),expected[0][1]);
-      await page.locator('#'+editor+'-tmce').click();
-      const editable=page.frameLocator('#'+editor+'_ifr').locator('body');await editable.waitFor({state:'visible'});
-      const reopenedVisual=await richCheck(await editable.innerHTML(),expected[0][1]);
-      const read=runtime('read',fixture.id),hash=contentHash(read[kind]);
-      check(hash===report.cases.find(c=>c.name==='visual-save-'+kind).saved_sha256,'VISUAL_SAVED_IDENTITY');
-      return {editor:kind,form_id:fixture.id,record_id:read.record_ids[kind],saved_sha256:hash,rich,reopenedVisual};
+      operation='REOPEN_VISUAL_SAVE';const observed=jalaliTrace?.reopen,want=expectedRich(kind,expected[0][1],nativeStyle);
+      check(observed?.identity===true&&observed.stored_sha256===report.cases.find(c=>c.name==='visual-save-'+kind).saved_sha256,'VISUAL_SAVED_IDENTITY');
+      productCheck(same(observed.text?.projection,want)&&same(observed.visual?.projection,want),'RICH_SEMANTICS');
+      return {editor:kind,form_id:fixture.id,record_id:recordId(kind),saved_sha256:observed.stored_sha256,rich:observed.text.projection,reopenedVisual:observed.visual.projection};
     },['visual-save-'+kind]);
     await attempt('visual-render-'+kind,async()=>{
-      operation='VISUAL_SAME_STATE_RENDER';const rendered=runtime('render',fixture.id,kind,'rich:'+nativeStyle);
-      detail.entry_id=rendered.entry_id;
-      check(rendered.form_id===fixture.id&&rendered.record_id===recordId(kind)&&rendered.saved_sha256===report.cases.find(c=>c.name==='visual-reopen-'+kind).saved_sha256&&rendered.unchanged&&rendered.locale==='fa_IR'&&rendered.timezone==='Asia/Tehran'&&rendered.aborted===(kind==='notification'?1:0),'VISUAL_RENDER_IDENTITY');
-      const actual=await richCheck(rendered.output,fixed[0]);detail.actual=actual;
-      const manual=await richCheck(rendered.manual_output,fixed[0]);detail.manual=manual;
-      return {editor:kind,form_id:fixture.id,record_id:rendered.record_id,saved_sha256:rendered.saved_sha256,entry_id:rendered.entry_id,actual,manual,aborted:rendered.aborted,stored_unchanged:rendered.unchanged};
+      operation='VISUAL_SAME_STATE_RENDER';const rendered=jalaliTrace?.render,want=expectedRich(kind,fixed[0],nativeStyle);
+      detail.entry_id=rendered?.entry_id;
+      check(rendered?.form_id===fixture.id&&rendered.record_id===recordId(kind)&&rendered.saved_sha256===report.cases.find(c=>c.name==='visual-reopen-'+kind).saved_sha256&&rendered.unchanged&&rendered.locale==='fa_IR'&&rendered.timezone==='Asia/Tehran'&&rendered.aborted===(kind==='notification'?1:0),'VISUAL_RENDER_IDENTITY');
+      detail.actual=rendered.actual?.projection;detail.manual=rendered.manual?.projection;
+      productCheck(same(detail.actual,want)&&same(detail.manual,want),'RICH_SEMANTICS');
+      return {editor:kind,form_id:fixture.id,record_id:rendered.record_id,saved_sha256:rendered.saved_sha256,entry_id:rendered.entry_id,actual:detail.actual,manual:detail.manual,aborted:rendered.aborted,stored_unchanged:rendered.unchanged};
     },['visual-reopen-'+kind]);
     for(const [mode,which] of [['text','native'],['text','jalali'],['text','affected'],['visual','native'],['visual','jalali']]){
       const nativeOnly=which==='native';
@@ -699,6 +775,7 @@ try {
   }
   // A failed isolated check can never be hidden by a later successful case.
   report.saved_kinds=savedKinds;
+  if(report.visual_roundtrips.length!==6||report.visual_roundtrips.some(t=>t.status!=='OBSERVED'))failure=true;
   report.status= failure ? 'NOT_PROVEN' : 'PASS';
 
 } catch (error) {

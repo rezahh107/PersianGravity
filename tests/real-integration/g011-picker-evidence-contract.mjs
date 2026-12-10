@@ -28,6 +28,16 @@ const richOK=(k,value,style,projection)=>{
  projection.styles[0].slice(0,5)==='bbbbb'&&projection.styles[0].slice(5,5+value.length)===style.repeat(value.length)&&
  projection.styles[0].slice(5+value.length)==='iiiiii'&&projection.styles[1]==='n'.repeat(last.length);
 };
+// Require exact same-record native control and Jalali roundtrip observations;
+// a native failure or missing observation never licenses weaker rich semantics.
+function visualTraceOK(t,k,which,formId,style){
+ const value=which==='native'?native:tokens[0],result=which==='native'?(k==='conditional'?'special':'ordinary'):fixed[0];
+ const bodyOK=(b,v)=>b?.status==='OBSERVED'&&hash(b.sha256)&&Number.isInteger(b.bytes)&&b.bytes>0&&b.text_safe===true&&richOK(k,v,style,b.projection);
+ const stored=t?.stored,open=t?.reopen,render=t?.render,saved=stored?.body?.sha256;
+ return t?.editor===k&&t.form_id===formId&&t.record_id===records[k]&&t.which===which&&t.token===value&&t.style===style&&t.module===(which==='jalali')&&t.status==='OBSERVED'&&t.navigation?.status==='OBSERVED'&&
+  bodyOK(t.editor_dom,value)&&stored?.identity===true&&stored.form_id===formId&&stored.record_id===records[k]&&bodyOK(stored.body,value)&&open?.identity===true&&open.stored_sha256===saved&&bodyOK(open.text,value)&&bodyOK(open.visual,value)&&
+  render?.form_id===formId&&render.record_id===records[k]&&id(render.entry_id)&&render.saved_sha256===saved&&render.locale==='fa_IR'&&render.timezone==='Asia/Tehran'&&render.aborted===(k==='notification'?1:0)&&render.unchanged===true&&bodyOK(render.actual,result)&&bodyOK(render.manual,result);
+}
 const selectionOK=(s,start,end)=>s?.start===start&&s?.end===end;
 const nativeText='LEFT '+native+' RIGHT';
 const exactNames=a=>Array.isArray(a)&&a.length===requiredObservations.length&&new Set(a).size===a.length&&requiredObservations.every(n=>a.includes(n));
@@ -56,7 +66,8 @@ export function checkCleanup(r){
  const valid=a=>Array.isArray(a)&&a.length>0&&new Set(a.map(c=>c?.name)).size===a.length&&a.every(c=>typeof c?.name==='string'&&c.status==='PASS');
  const names=new Set(Array.isArray(inner)?inner.map(c=>c?.name):[]);
  const known=[r?.form_id,r?.other_form_id].filter(id).every(i=>names.has('form-'+i)&&names.has('entries-discover-'+i)&&names.has('entries-empty-'+i))&&[r?.page_ids?.ordinary,r?.page_ids?.ajax].filter(id).every(i=>names.has('page-'+i))&&(Array.isArray(r?.cases)?r.cases:[]).filter(c=>id(c?.entry_id)).every(c=>names.has('entry-'+c.entry_id));
- return known&& r?.cleanup==='PASS'&&valid(checks)&&checks.length===required.length&&required.every(n=>checks.some(c=>c.name===n))&&valid(inner)&&['discover-forms','discover-pages','pages-absent','forms-absent','baseline-identity','restore-site','restore-user','restore-module'].every(n=>inner.some(c=>c.name===n))&&r.baseline_state?.effective_locale==='fa_IR'&&r.baseline_state?.module===true&&eq(r.baseline_state,r.restored_state);
+ const traceKnown=(Array.isArray(r?.visual_roundtrips)?r.visual_roundtrips:[]).filter(t=>id(t?.render?.entry_id)).every(t=>names.has('entry-'+t.render.entry_id));
+ return known&&traceKnown&& r?.cleanup==='PASS'&&valid(checks)&&checks.length===required.length&&required.every(n=>checks.some(c=>c.name===n))&&valid(inner)&&['discover-forms','discover-pages','pages-absent','forms-absent','baseline-identity','restore-site','restore-user','restore-module'].every(n=>inner.some(c=>c.name===n))&&r.baseline_state?.effective_locale==='fa_IR'&&r.baseline_state?.module===true&&eq(r.baseline_state,r.restored_state);
 }
 export function checkQualification(r,head,producerExit,runId,runAttempt){
  const issues=[];const req=(ok,code)=>{if(!ok)issues.push(code);};
@@ -68,6 +79,8 @@ export function checkQualification(r,head,producerExit,runId,runAttempt){
  req(cases.every(c=>c?.status==='PASS'&&typeof c.operation==='string'&&c.operation.length>0),'CASE_STATUS_OR_PHASE');
  req(id(r?.form_id)&&id(r?.other_form_id)&&r.form_id!==r.other_form_id&&id(r?.page_ids?.ordinary)&&id(r?.page_ids?.ajax)&&r.page_ids.ordinary!==r.page_ids.ajax,'FIXTURE_IDENTITY');
  const formRecord=(c,k)=>c?.editor===k&&c?.form_id===r.form_id&&c?.record_id===records[k];
+ const traces=Array.isArray(r?.visual_roundtrips)?r.visual_roundtrips:[];
+ req(traces.length===6&&new Set(traces.map(t=>t?.editor+':'+t?.which)).size===6,'VISUAL_TRACE_COVERAGE');
  const seenEntries=[];
  const entry=c=>{if(id(c?.entry_id))seenEntries.push(Number(c.entry_id));else req(false,'ENTRY_IDENTITY');};
  for(const k of kinds){
@@ -78,6 +91,10 @@ export function checkQualification(r,head,producerExit,runId,runAttempt){
   req(rtl?.editor===k&&rtl.rtl?.group_direction==='rtl'&&eq(rtl.rtl?.labels?.map(x=>x.text),['تاریخ‌های جلالی',...labels])&&rtl.rtl.labels.every(x=>x.direction==='rtl'&&x.clipped===false&&x.width>0&&x.height>0&&x.font_size>0),'RTL:'+k);
   const n=by.get('visual-native-'+k),v=by.get('visual-save-'+k),vr=by.get('visual-reopen-'+k),vc=by.get('visual-render-'+k),style=n?.style;
   req(formRecord(n,k)&&n.module===false&&n.token===native&&richOK(k,'xx','n',n.before)&&selectionOK(n.selection,5,7)&&richOK(k,native,style,n.after)&&selectionOK(n.caret,5+native.length,5+native.length),'NATIVE_VISUAL_CONTROL:'+k);
+  const nt=traces.find(t=>t?.editor===k&&t.which==='native'),jt=traces.find(t=>t?.editor===k&&t.which==='jalali');
+  req(visualTraceOK(nt,k,'native',r.form_id,style),'NATIVE_VISUAL_ROUNDTRIP:'+k);
+  req(visualTraceOK(jt,k,'jalali',r.form_id,style)&&jt?.stored?.body?.sha256===v?.saved_sha256&&jt?.render?.entry_id===vc?.entry_id,'JALALI_VISUAL_ROUNDTRIP:'+k);
+  entry(nt?.render);
   req(formRecord(v,k)&&hash(v.saved_sha256)&&v.style===style&&richOK(k,'xx','n',v.before)&&selectionOK(v.selection,5,7)&&richOK(k,tokens[0],style,v.after)&&selectionOK(v.caret,5+tokens[0].length,5+tokens[0].length)&&richOK(k,tokens[0],style,v.rich)&&v.saved==='LEFT '+tokens[0]+' RIGHTTAIL-'+k,'VISUAL_SAVE:'+k);
   req(formRecord(vr,k)&&hash(vr.saved_sha256)&&vr.saved_sha256===v?.saved_sha256&&richOK(k,tokens[0],style,vr.rich)&&richOK(k,tokens[0],style,vr.reopenedVisual),'VISUAL_REOPEN:'+k);
   req(formRecord(vc,k)&&hash(vc.saved_sha256)&&vc.saved_sha256===vr?.saved_sha256&&richOK(k,fixed[0],style,vc.actual)&&richOK(k,fixed[0],style,vc.manual)&&vc.stored_unchanged===true&&vc.aborted===(k==='notification'?1:0),'VISUAL_CONSUMPTION:'+k);entry(vc);
@@ -115,7 +132,7 @@ export function checkQualification(r,head,producerExit,runId,runAttempt){
  for(const k of ['default','conditional']){const c=by.get('confirmation-type-'+k);req(c?.editor===k&&c.stored_unchanged===true&&eq(c.types,['message','page','redirect','message']),'CONFIRMATION_TYPE:'+k);}
  for(const [s,loc] of Object.entries(locales)){const c=by.get('locale-setup-'+s),[site,user]=loc.split('/');req(c?.site===site&&c.user===user&&c.observed?.site===site&&c.observed?.user===user,'LOCALE_SETUP:'+s);for(const k of ['notification','default']){const w=by.get(s+'-'+k);req(w?.editor===k&&w.locales===loc&&w.actual_text===nativeText&&eq(w.options,site==='fa_IR'?pairs:[]),'LOCALE_EDITOR:'+s+':'+k);}}
  for(const [name,k,student] of [['submit-ordinary-ordinary','default','ordinary'],['submit-ordinary-special','conditional','special'],['submit-ajax-special','conditional','special']]){const c=by.get(name),e=c?.persisted;let first=[];const valid=e&&Number(e.id)===Number(c.entry_id)&&Number(e.form_id)===r.form_id&&e['1']===student&&e['2']==='2026-03-20'&&e['4']==='2026-03-23'&&(e.payment_date==null||e.payment_date==='')&&[e.date_created,e.date_updated].every(x=>typeof x==='string'&&/^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}$/.test(x)&&Number.isFinite(Date.parse(x.replace(' ','T')+'Z')));if(valid)first=[...dateParts(Date.parse(e.date_created.replace(' ','T')+'Z')),...dateParts(Date.parse(e.date_updated.replace(' ','T')+'Z')),'','',''];req(formRecord(c,k)&&hash(c.saved_sha256)&&c.saved_sha256===by.get('text-reopen-'+k)?.saved_sha256&&valid&&outputOK(k,c.actual,c.full_actual,first,c.clock,student),'SUBMISSION:'+name);entry(c);}
- req(new Set(seenEntries).size===seenEntries.length&&seenEntries.length===9,'DISTINCT_ENTRIES');
+ req(new Set(seenEntries).size===seenEntries.length&&seenEntries.length===12,'DISTINCT_ENTRIES');
  const clean=new Set((r?.fixture_cleanup??[]).filter(c=>c.status==='PASS').map(c=>c.name));
  req([r?.form_id,r?.other_form_id].every(i=>clean.has('form-'+i)&&clean.has('entries-discover-'+i)&&clean.has('entries-empty-'+i))&&[r?.page_ids?.ordinary,r?.page_ids?.ajax].every(i=>clean.has('page-'+i))&&seenEntries.every(i=>clean.has('entry-'+i)),'CLEANUP_RESOURCE_READBACK');
  return {status:issues.length?'NOT_PROVEN':'PASS',issues};

@@ -37,6 +37,52 @@ export async function richProjection(page, html) {
   },html);
 }
 
+// Diagnostic-only snapshots of the owned synthetic message. Never serialize
+// arbitrary HTML, attribute values, other inputs, URLs, nonces or request data.
+export async function boundedSaveBody(page, html, kind) {
+  if (typeof html !== 'string' || html.length > 8192 || !['notification','default','conditional'].includes(kind)) {
+    return {status:'UNAVAILABLE',reason:'BODY_TYPE_OR_LIMIT'};
+  }
+  const safe = await page.evaluate(({source,kind})=>{
+    const doc=new DOMParser().parseFromString(source,'text/html'),body=doc.body;
+    const known=['LEFT','RIGHT','TAIL-'+kind,'xx','{Probe name:1}','{pgr_jdate_created}',
+      'ordinary','special','۱۴۰۵/۰۱/۰۱، ۰۱:۰۰','Original '+kind];
+    const synthetic=t=>{for(const v of known)t=t.split(v).join('');return /^\s*$/.test(t.replaceAll('\u00a0',' '));};
+    const text=body.textContent;
+    // Keep literal HTML only when both markup and text belong to the small
+    // fixture language. Unknown markup/attributes get counts, never raw bytes.
+    const noTags=source.replace(/<\/?(?:p|strong|b|em|i|span|div|br)\s*\/?\s*>/gi,'');
+    const exactSafe=synthetic(noTags.replace(/&(?:nbsp|#160|#x[aA]0);/g,' '));
+    const count=tag=>body.querySelectorAll(tag).length;
+    const shape={paragraphs:count('p'),line_breaks:count('br'),bold:count('strong,b'),italic:count('em,i'),divs:count('div'),spans:count('span'),
+      elements:body.querySelectorAll('*').length,attributes:[...body.querySelectorAll('*')].reduce((n,e)=>n+e.attributes.length,0),
+      linefeeds:(source.match(/\n/g)||[]).length,head_elements:doc.head.children.length};
+    return {text_safe:synthetic(text),text:synthetic(text)?text:null,synthetic_html:exactSafe?source:null,shape,
+      sentinels:{left:text.includes('LEFT'),right:text.includes('RIGHT'),tail:text.includes('TAIL-'+kind),placeholder:text.includes('xx'),native:text.includes('{Probe name:1}'),jalali:text.includes('{pgr_jdate_created}')}};
+  },{source:html,kind});
+  const projection=safe.text_safe?await richProjection(page,html):null;
+  // Projection contains only fixture text after the whole-document allowlist.
+  return {status:'OBSERVED',...safe,projection};
+}
+
+// Only the actual message field of a bounded native form POST. Both normal
+// browser encodings are supported; no other parameters or raw body escape.
+export async function messagePostValue(contentType, body, name) {
+  if (!['_gform_setting_message','message'].includes(name)) return {status:'UNAVAILABLE',reason:'MESSAGE_FIELD_IDENTITY'};
+  if (!(typeof body==='string'||body instanceof Uint8Array)||body.length>1024*1024) return {status:'UNAVAILABLE',reason:'POST_BODY_LIMIT_OR_ABSENT'};
+  let values;
+  try {
+    if (/^application\/x-www-form-urlencoded(?:;|$)/i.test(contentType||'')) {
+      const value=typeof body==='string'?body:new TextDecoder('utf-8',{fatal:true}).decode(body);
+      values=new URLSearchParams(value).getAll(name);
+    } else if (/^multipart\/form-data(?:;|$)/i.test(contentType||'')) {
+      values=(await new Response(body,{headers:{'Content-Type':contentType}}).formData()).getAll(name);
+    } else return {status:'UNAVAILABLE',reason:'POST_ENCODING'};
+  } catch { return {status:'UNAVAILABLE',reason:'POST_PARSE'}; }
+  if(values.length!==1)return {status:'UNAVAILABLE',reason:values.length?'DUPLICATE_MESSAGE_FIELD':'NO_MESSAGE_FIELD'};
+  return typeof values[0]==='string'?{status:'OBSERVED',value:values[0]}:{status:'UNAVAILABLE',reason:'MESSAGE_NOT_TEXT'};
+}
+
 // A fixed fixture expectation. Only the inserted token style is a measured
 // native-control parameter; surrounding styles and content never come from it.
 export function expectedRich(kind,value,style){
