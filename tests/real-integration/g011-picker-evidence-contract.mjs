@@ -10,10 +10,10 @@ const locales={'english-site-persian-admin':'en_US/fa_IR','english-site-english-
 const records={notification:'pgr12notify',default:'pgr12default',conditional:'pgr12conditional'};
 const pairs=labels.map((l,i)=>[l,tokens[i]]);
 export const requiredObservations=[...kinds.flatMap(k=>[
- ...['disabled-native','inventory','native-order','visual-save','visual-reopen','rtl','visual-render','keyboard-text-native','keyboard-text-jalali','keyboard-visual-native','keyboard-visual-jalali','text-setup'].map(p=>`${p}-${k}`),
+ ...['disabled-native','inventory','native-order','visual-save','visual-reopen','rtl','visual-render','visual-native','keyboard-text-native','keyboard-text-jalali','keyboard-text-affected','keyboard-visual-native','keyboard-visual-jalali','text-setup'].map(p=>`${p}-${k}`),
  ...Array.from({length:14},(_,i)=>`select-${k}-${i}`),
  ...['native-final-insertion','text-save','text-reopen','saved-render'].map(p=>`${p}-${k}`)
-]),'other-form-notification','other-form-default','label-probe-notification','label-probe-default','form-switch-back','confirmation-type-default','confirmation-type-conditional',
+]),'other-native-notification','other-native-default','other-form-notification','other-form-default','label-probe-notification','label-probe-default','form-switch-back','confirmation-type-default','confirmation-type-conditional',
  ...Object.keys(locales).flatMap(s=>[`locale-setup-${s}`,`${s}-notification`,`${s}-default`]),'submit-ordinary-ordinary','submit-ordinary-special','submit-ajax-special'];
 const eq=(a,b)=>JSON.stringify(a)===JSON.stringify(b);
 const id=x=>Number.isSafeInteger(Number(x))&&Number(x)>0;
@@ -21,14 +21,34 @@ const hash=x=>typeof x==='string'&&/^[a-f0-9]{64}$/.test(x);
 const marker=k=>`PGR12_${k.toUpperCase()}`;
 const full=(k,v)=>`${marker(k)}|${v.join('|')}|END`;
 const body=k=>full(k,[...tokens,native]);
-const rich=(k,value)=>({paragraphs:['LEFT '+value+' RIGHT','TAIL-'+k],bold:['LEFT'],italic:['RIGHT'],text:'LEFT '+value+' RIGHTTAIL-'+k});
+const richOK=(k,value,style,projection)=>{
+ const first='LEFT '+value+' RIGHT',last='TAIL-'+k;
+ return ['n','b','i','x'].includes(style)&&eq(projection?.paragraphs,[first,last])&&projection?.text===first+last&&eq(projection?.invalid,[])&&
+ Array.isArray(projection?.styles)&&projection.styles.length===2&&projection.styles[0]?.length===first.length&&
+ projection.styles[0].slice(0,5)==='bbbbb'&&projection.styles[0].slice(5,5+value.length)===style.repeat(value.length)&&
+ projection.styles[0].slice(5+value.length)==='iiiiii'&&projection.styles[1]==='n'.repeat(last.length);
+};
+const selectionOK=(s,start,end)=>s?.start===start&&s?.end===end;
 const nativeText='LEFT '+native+' RIGHT';
 const exactNames=a=>Array.isArray(a)&&a.length===requiredObservations.length&&new Set(a).size===a.length&&requiredObservations.every(n=>a.includes(n));
 const validCatalog=a=>Array.isArray(a)&&a.length>0&&a.every(x=>x&&typeof x.value==='string'&&typeof x.label==='string'&&typeof x.group==='string')&&a.some(x=>x.value===native);
 function dateParts(t){const p=Object.fromEntries(new Intl.DateTimeFormat('fa-IR',{timeZone:'Asia/Tehran',calendar:'persian',numberingSystem:'arabext',year:'numeric',month:'2-digit',day:'2-digit',hour:'2-digit',minute:'2-digit',hourCycle:'h23'}).formatToParts(new Date(t)).map(x=>[x.type,x.value]));const d=`${p.year}/${p.month}/${p.day}`,h=`${p.hour}:${p.minute}`;return [`${d}، ${h}`,d,h];}
 function clockOK(values,window){if(!Array.isArray(window)||window.length!==2||!window.every(Number.isSafeInteger)||window[0]>window[1]||window[1]-window[0]>120000)return false;const c=[];for(let t=Math.floor(window[0]/60000)*60000;t<=window[1];t+=60000)c.push(dateParts(t));return values.every((v,i)=>c.some(x=>x[i]===v));}
 function outputOK(k,actual,text,first,window,name){return Array.isArray(actual)&&actual.length===15&&eq(actual.slice(0,9),first)&&clockOK(actual.slice(9,12),window)&&eq(actual.slice(12),['۱۴۰۴/۱۲/۲۹','۱۴۰۵/۰۱/۰۳',name])&&text===full(k,actual);}
-function keyboardOK(c,k,mode,which){const token=which==='native'?native:tokens[0],label=which==='native'?'Probe name':labels[0],start={text:'LEFT xx RIGHT',start:5,end:7},caret=5+token.length;const trace=a=>Array.isArray(a)&&a.length>0&&a.every(x=>x&&typeof x.key==='string'&&['editor','trigger','search','option','other'].includes(x.focus));return c?.mode===mode&&c?.which===which&&eq(c.cancel_start,start)&&eq(c.select_start,start)&&eq(c.cancel_after,start)&&c.cancel_edit?.text==='LEFT ! RIGHT'&&c.search_value===label&&c.option_token===token&&typeof c.option_label==='string'&&c.option_label.includes(label)&&eq(c.select_after,{text:'LEFT '+token+' RIGHT',start:caret,end:caret})&&c.select_edit?.text==='LEFT '+token+'! RIGHT'&&trace(c.phase?.cancel)&&trace(c.phase?.select)&&c.phase.cancel.some(x=>x.focus==='trigger')&&c.phase.cancel.some(x=>x.focus==='search')&&c.phase.cancel.some(x=>x.key==='Escape')&&c.phase.select.some(x=>x.focus==='trigger')&&c.phase.select.some(x=>x.focus==='option')&&c.phase.select.some(x=>x.key==='type-search')&&c.phase.select.some(x=>x.key==='Enter')&&c.phase.cancel.at(-1).focus==='editor'&&c.phase.select.at(-1).focus==='editor';}
+function keyboardOK(c,k,mode,which){
+ const idx=which==='affected'?1:0,token=which==='native'?native:tokens[idx],label=which==='native'?'Probe name':labels[idx],start={text:'LEFT xx RIGHT',start:5,end:7},caret=5+token.length;
+ const identity=x=>x&&['document','editor-frame'].includes(x.owner)&&typeof x.tag==='string'&&Number.isInteger(x.ordinal)&&typeof x.id==='string';
+ const eventOK=x=>x?.key==='type-search'?eq(x.observed_keys,[]):Array.isArray(x?.observed_keys)&&x.observed_keys.some(e=>e.trusted===true&&['document','editor-frame'].includes(e.owner)&&typeof e.key==='string'&&e.key.toLowerCase()===x.key.split('+').at(-1).toLowerCase());
+ const focusOK=x=>x.focus==='editor'?x.identity.owner===(mode==='visual'?'editor-frame':'document')&&x.identity.tag===(mode==='visual'?'BODY':'TEXTAREA'):['trigger','option'].includes(x.focus)?x.identity.owner==='document'&&x.identity.tag==='BUTTON':x.focus==='search'?x.identity.owner==='document'&&x.identity.tag==='INPUT':x.focus==='other';
+ const trace=a=>Array.isArray(a)&&a.length>0&&a.every(x=>x&&typeof x.key==='string'&&identity(x.identity)&&focusOK(x)&&eventOK(x));
+ const routes=c?.phase?.exploration;
+ return c?.mode===mode&&c?.which===which&&c.module===(which!=='native')&&c.native_only===(which==='native')&&eq(c.cancel_start,start)&&eq(c.select_start,start)&&eq(c.cancel_after,start)&&c.cancel_edit?.text==='LEFT ! RIGHT'&&selectionOK(c.cancel_edit,6,6)&&
+ c.search_value===label&&c.option_token===token&&c.option_label===label&&eq(c.select_after,{text:'LEFT '+token+' RIGHT',start:caret,end:caret})&&c.select_edit?.text==='LEFT '+token+'! RIGHT'&&selectionOK(c.select_edit,caret+1,caret+1)&&
+ c.before_enter?.focus==='option'&&identity(c.before_enter.identity)&&eq(c.before_enter.selection,start)&&identity(c.after_enter?.identity)&&typeof c.after_enter.menu_visible==='boolean'&&c.menu_closed===true&&
+ ['editor','trigger','search','option','other'].includes(c.cancel_immediate_focus)&&['editor','trigger','search','option','other'].includes(c.select_immediate_focus)&&
+ Array.isArray(routes)&&routes.filter(x=>x?.reached===true).length===2&&routes.every(x=>Array.isArray(x.route)&&x.route.length===2&&trace(x.trace)&&typeof x.reached==='boolean'&&(!x.reached||x.trace.at(-1).focus==='trigger'))&&
+ trace(c.phase?.cancel)&&trace(c.phase?.select)&&c.phase.cancel.some(x=>x.focus==='trigger')&&c.phase.cancel.some(x=>x.focus==='search')&&c.phase.cancel.some(x=>x.key==='Escape')&&c.phase.select.some(x=>x.focus==='trigger')&&c.phase.select.some(x=>x.focus==='option')&&c.phase.select.some(x=>x.key==='type-search')&&c.phase.select.some(x=>x.key==='Enter')&&c.phase.cancel.at(-1).focus==='editor'&&c.phase.select.at(-1).focus==='editor';
+}
 export function checkCleanup(r){
  const required=['browser-close','observer-absent','owned-resources-and-state','fresh-state-readback'];
  const checks=r?.cleanup_checks;
@@ -42,7 +62,8 @@ export function checkQualification(r,head,producerExit,runId,runAttempt){
  const issues=[];const req=(ok,code)=>{if(!ok)issues.push(code);};
  const cases=Array.isArray(r?.cases)?r.cases:[];const by=new Map(cases.map(c=>[c?.name,c]));
  req(r?.head===head&&r?.gf==='3.1.1.1'&&r?.run_id===runId&&r?.run_attempt===runAttempt&&typeof r?.chromium==='string'&&r.chromium.length>0,'RUN_IDENTITY');
- req(r?.status==='PASS'&&producerExit===0&&checkCleanup(r),'PRODUCER_CLEANUP');
+ req(r?.status==='PASS'&&producerExit===0,'PRODUCER_STATUS_OR_EXIT');
+ req(checkCleanup(r),'CLEANUP_STATUS');
  req(exactNames(r?.required_cases)&&exactNames(cases.map(c=>c?.name)),'INDEPENDENT_COVERAGE');
  req(cases.every(c=>c?.status==='PASS'&&typeof c.operation==='string'&&c.operation.length>0),'CASE_STATUS_OR_PHASE');
  req(id(r?.form_id)&&id(r?.other_form_id)&&r.form_id!==r.other_form_id&&id(r?.page_ids?.ordinary)&&id(r?.page_ids?.ajax)&&r.page_ids.ordinary!==r.page_ids.ajax,'FIXTURE_IDENTITY');
@@ -55,11 +76,12 @@ export function checkQualification(r,head,producerExit,runId,runAttempt){
   req(inv?.editor===k&&inv.form_id===r.form_id&&inv.group==='تاریخ‌های جلالی'&&eq(inv.options,pairs)&&validCatalog(inv.native_catalog),'INVENTORY:'+k);
   req(order?.editor===k&&validCatalog(order.before)&&eq(order.before,disabled?.native_catalog)&&eq(order.after,inv?.native_catalog)&&eq(order.before,order.after),'NATIVE_CATALOG:'+k);
   req(rtl?.editor===k&&rtl.rtl?.group_direction==='rtl'&&eq(rtl.rtl?.labels?.map(x=>x.text),['تاریخ‌های جلالی',...labels])&&rtl.rtl.labels.every(x=>x.direction==='rtl'&&x.clipped===false&&x.width>0&&x.height>0&&x.font_size>0),'RTL:'+k);
-  const v=by.get('visual-save-'+k),vr=by.get('visual-reopen-'+k),vc=by.get('visual-render-'+k);
-  req(formRecord(v,k)&&hash(v.saved_sha256)&&eq(v.rich,rich(k,tokens[0]))&&v.saved===rich(k,tokens[0]).text,'VISUAL_SAVE:'+k);
-  req(formRecord(vr,k)&&hash(vr.saved_sha256)&&vr.saved_sha256===v?.saved_sha256&&eq(vr.rich,rich(k,tokens[0])),'VISUAL_REOPEN:'+k);
-  req(formRecord(vc,k)&&hash(vc.saved_sha256)&&vc.saved_sha256===vr?.saved_sha256&&eq(vc.actual,rich(k,fixed[0]))&&eq(vc.manual,rich(k,fixed[0]))&&vc.stored_unchanged===true&&vc.aborted===(k==='notification'?1:0),'VISUAL_CONSUMPTION:'+k);entry(vc);
-  for(const mode of ['text','visual'])for(const which of ['native','jalali']){const c=by.get(`keyboard-${mode}-${which}-${k}`);req(formRecord(c,k)&&keyboardOK(c,k,mode,which),'KEYBOARD:'+mode+':'+which+':'+k);}
+  const n=by.get('visual-native-'+k),v=by.get('visual-save-'+k),vr=by.get('visual-reopen-'+k),vc=by.get('visual-render-'+k),style=n?.style;
+  req(formRecord(n,k)&&n.module===false&&n.token===native&&richOK(k,'xx','n',n.before)&&selectionOK(n.selection,5,7)&&richOK(k,native,style,n.after)&&selectionOK(n.caret,5+native.length,5+native.length),'NATIVE_VISUAL_CONTROL:'+k);
+  req(formRecord(v,k)&&hash(v.saved_sha256)&&v.style===style&&richOK(k,'xx','n',v.before)&&selectionOK(v.selection,5,7)&&richOK(k,tokens[0],style,v.after)&&selectionOK(v.caret,5+tokens[0].length,5+tokens[0].length)&&richOK(k,tokens[0],style,v.rich)&&v.saved==='LEFT '+tokens[0]+' RIGHTTAIL-'+k,'VISUAL_SAVE:'+k);
+  req(formRecord(vr,k)&&hash(vr.saved_sha256)&&vr.saved_sha256===v?.saved_sha256&&richOK(k,tokens[0],style,vr.rich)&&richOK(k,tokens[0],style,vr.reopenedVisual),'VISUAL_REOPEN:'+k);
+  req(formRecord(vc,k)&&hash(vc.saved_sha256)&&vc.saved_sha256===vr?.saved_sha256&&richOK(k,fixed[0],style,vc.actual)&&richOK(k,fixed[0],style,vc.manual)&&vc.stored_unchanged===true&&vc.aborted===(k==='notification'?1:0),'VISUAL_CONSUMPTION:'+k);entry(vc);
+  for(const [mode,which] of [['text','native'],['text','jalali'],['text','affected'],['visual','native'],['visual','jalali']]){const c=by.get(`keyboard-${mode}-${which}-${k}`);req(formRecord(c,k)&&keyboardOK(c,k,mode,which),'KEYBOARD:'+mode+':'+which+':'+k);}
   let before=full(k,Array(15).fill('xx'));
   const setup=by.get('text-setup-'+k);req(formRecord(setup,k)&&setup.actual_text===before,'TEXT_SETUP:'+k);
   for(let i=0;i<14;i++){const c=by.get(`select-${k}-${i}`),start=before.indexOf('xx'),want=before.slice(0,start)+tokens[i]+before.slice(start+2);req(c?.editor===k&&c.mode==='JOINED'&&c.label===labels[i]&&c.token===tokens[i]&&c.before===before&&c.start===start&&c.actual_text===want&&c.actual_matches===true,'SELECTION:'+k+':'+i);before=want;}
@@ -70,10 +92,25 @@ export function checkQualification(r,head,producerExit,runId,runAttempt){
   req(formRecord(render,k)&&hash(render.saved_sha256)&&render.saved_sha256===reopen?.saved_sha256&&render.stored_unchanged===true&&render.aborted===(k==='notification'?1:0)&&render.manual_invalid==='Invalid={pgr_jdate_updated}|Date={pgr_jdate_field_2}|Missing=[]','TEXT_RENDER_IDENTITY:'+k);
   req(outputOK(k,render?.actual,render?.full_actual,fixed,render?.clock,k==='conditional'?'special':'ordinary')&&outputOK(k,render?.manual,render?.full_manual,fixed,render?.clock,k==='conditional'?'special':'ordinary'),'FULL_RENDER:'+k);entry(render);
  }
- const fields=r?.other_fields;const validFields=Array.isArray(fields)&&eq(fields.map(f=>f.id),[7,8,9])&&fields[0].label==='Other visit'&&['مسیر A\\B','مسیر AB'].includes(fields[1].label)&&fields[2].label==='مسیر AB';
+ const fields=r?.other_fields;
+ const fixtureLabels=['Other visit','مسیر A\\B','مسیر AB','زمان / تاریخ',`R&D "Q" 'A'`,'C\\\\D','<b>Literal</b>'];
+ const validFields=Array.isArray(fields)&&eq(fields.map(f=>f.id),[7,8,9,10,11,12,13])&&fields.every((f,i)=>f.label===fixtureLabels[i]||(f.id===13&&f.label==='Literal'));
  req(validFields,'PERSISTED_LABEL_IDENTITY');
- const other=validFields?[...pairs.slice(0,12),...fields.map(f=>[`تاریخ جلالی فیلد «${f.label}» (شناسه ${f.id})`,`{pgr_jdate_field_${f.id}}`])]:[];
- for(const k of ['notification','default']){const c=by.get('other-form-'+k),l=by.get('label-probe-'+k);req(c?.editor===k&&c.form_id===r.other_form_id&&eq(c.fields,fields)&&eq(c.options,other)&&eq(c.catalog,other)&&validCatalog(c.native_catalog)&&[8,9].every(i=>c.native_catalog.some(x=>x.value.endsWith(':'+i+'}'))),'OTHER_CATALOG:'+k);req(l?.editor===k&&l.form_id===r.other_form_id&&eq(l.fields,fields)&&eq(l.witnesses,other.slice(-2).map(([label,token])=>({label,token,actual:'LEFT '+token+' RIGHT'}))),'LABEL_SEARCH:'+k);}
+ const logical=fixtureLabels.map((v,i)=>i===6?'Literal':v);
+ const other=[...pairs.slice(0,12),...logical.map((label,i)=>[`تاریخ جلالی فیلد «${label}» (شناسه ${i+7})`,`{pgr_jdate_field_${i+7}}`])];
+ // Decode only the expected literal slash-pair transport representation.
+ const decoded=values=>Array.isArray(values)?values.map(x=>Array.isArray(x)&&typeof x[0]==='string'?[x[0].replace(/\\\\/g,'\\'),x[1]]:null):null;
+ const transport=other.map(([label,token])=>[label.split('\\').join('\\\\'),token]);
+ for(const k of ['notification','default']){
+  const c=by.get('other-form-'+k),l=by.get('label-probe-'+k),n=by.get('other-native-'+k);
+  req(n?.editor===k&&n.form_id===r.other_form_id&&validCatalog(n.native_catalog),'OTHER_NATIVE_CONTROL:'+k);
+  req(c?.editor===k&&c.form_id===r.other_form_id&&eq(c.fields,fields)&&eq(c.options,other)&&eq(c.catalog,transport)&&eq(decoded(c.catalog),other)&&eq(c.logical_catalog,other)&&validCatalog(c.native_catalog)&&eq(c.native_catalog,n?.native_catalog)&&[7,8,9,10,11,12,13].every(i=>c.native_catalog.some(x=>x.value.endsWith(':'+i+'}'))),'OTHER_CATALOG:'+k);
+  const witnesses=l?.witnesses;
+  req(l?.editor===k&&l.form_id===r.other_form_id&&eq(l.fields,fields)&&eq(l.readback,fields)&&Array.isArray(witnesses)&&witnesses.length===logical.length&&other.slice(12).every(([label,token],i)=>{
+    const w=witnesses[i],sibling=i===1?'{pgr_jdate_field_9}':i===2?'{pgr_jdate_field_8}':null;
+    return w?.status==='PASS'&&w.label===label&&w.token===token&&w.display===label&&w.search===logical[i]&&w.actual==='LEFT '+token+' RIGHT'&&w.menu_closed===true&&w.negative_hidden===true&&w.negative!==token&&other.some(([l,t])=>t===w.negative&&!l.toLowerCase().includes(logical[i].toLowerCase()))&&(!sibling||w.negative===sibling);
+  }),'LABEL_SEARCH:'+k);
+ }
  req(by.get('form-switch-back')?.form_id===r?.form_id&&eq(by.get('form-switch-back')?.options,pairs),'FORM_SWITCH');
  for(const k of ['default','conditional']){const c=by.get('confirmation-type-'+k);req(c?.editor===k&&c.stored_unchanged===true&&eq(c.types,['message','page','redirect','message']),'CONFIRMATION_TYPE:'+k);}
  for(const [s,loc] of Object.entries(locales)){const c=by.get('locale-setup-'+s),[site,user]=loc.split('/');req(c?.site===site&&c.user===user&&c.observed?.site===site&&c.observed?.user===user,'LOCALE_SETUP:'+s);for(const k of ['notification','default']){const w=by.get(s+'-'+k);req(w?.editor===k&&w.locales===loc&&w.actual_text===nativeText&&eq(w.options,site==='fa_IR'?pairs:[]),'LOCALE_EDITOR:'+s+':'+k);}}

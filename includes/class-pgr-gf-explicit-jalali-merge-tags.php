@@ -71,6 +71,9 @@ final class PGR_GF_Explicit_Jalali_Merge_Tags {
 			}
 			$seen[ $id ] = true;
 			$label       = trim( wp_strip_all_tags( (string) $field->label ) );
+			// GF 3.1.1.1 normalizes each catalog label through stripSlashes.
+			// Preserve literal backslashes at this owned transport boundary only.
+			$label       = str_replace( '\\', '\\\\', $label );
 			$tags[]      = array(
 				'tag'   => '{pgr_jdate_field_' . $id . '}',
 				'label' => 'تاریخ جلالی فیلد «' . ( '' === $label ? 'بدون عنوان' : $label ) . '» (شناسه ' . $id . ')',

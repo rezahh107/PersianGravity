@@ -3,18 +3,69 @@ const assert = (value, reason, observed = false) => { if (!value) {const e=Error
 
 export async function richProjection(page, html) {
   return page.evaluate(source => {
-    const body = new DOMParser().parseFromString(source, 'text/html').body;
-    const normalize = text => text.replaceAll('\u00a0', ' ').trim();
+    const doc = new DOMParser().parseFromString(source, 'text/html'),body=doc.body;
+    const norm = t => t.replaceAll('\u00a0', ' ');
+    // Restrict to the fixture's meaningful content. Accept harmless span/div
+    // wrappers, but not unrelated content, links, objects or extra styling.
+    const invalid=[];
+    if(doc.head.children.length||doc.body.attributes.length||doc.documentElement.attributes.length)invalid.push('EXTRA_DOCUMENT_MARKUP');
+    for (const e of body.querySelectorAll('*')) {
+      if (!['P','STRONG','B','EM','I','SPAN','DIV'].includes(e.tagName)) invalid.push('EXTRA_ELEMENT');
+      // Native confirmation wrappers can carry known host identity attributes.
+      const wrapper=e.tagName==='DIV'&&/^gform_confirmation_(message|wrapper)_\d+$/.test(e.id);
+      for(const a of e.attributes){
+        const style=a.name==='style'&&/^(?:(?:font-weight:\s*(?:bold|700)|font-style:\s*italic)\s*;?\s*)+$/i.test(a.value);
+        const host=wrapper&&(a.name==='id'||(a.name==='class'&&a.value.split(/\s+/).every(c=>/^gform_confirmation_(message|wrapper)(_\d+)?$/.test(c))));
+        if(!style&&!host)invalid.push('EXTRA_ATTRIBUTE');
+      }
+    }
     const outside = [];
     const walker = body.ownerDocument.createTreeWalker(body, 4);
-    for (let node; (node=walker.nextNode());) {
-      if (!node.parentElement.closest('p') && normalize(node.nodeValue)) outside.push(normalize(node.nodeValue));
+    for (let node; (node=walker.nextNode());) if (!node.parentElement.closest('p') && norm(node.nodeValue).trim()) outside.push(norm(node.nodeValue));
+    if (outside.length || body.querySelector('p p')) invalid.push('EXTRA_CONTENT');
+    const paragraphs=[],styles=[];
+    for(const p of body.querySelectorAll('p')){
+      let text='',style='';const w=body.ownerDocument.createTreeWalker(p,4);
+      for(let node;(node=w.nextNode());){
+        const t=norm(node.nodeValue);let b=false,i=false;
+        for(let e=node.parentElement;e&&e!==body;e=e.parentElement){b ||= ['B','STRONG'].includes(e.tagName)||['bold','700'].includes(e.style.fontWeight);i ||= ['I','EM'].includes(e.tagName)||e.style.fontStyle==='italic';}
+        text+=t;style+=(b?(i?'x':'b'):(i?'i':'n')).repeat(t.length);
+      }
+      paragraphs.push(text);styles.push(style);
     }
-    const paragraphs = [...body.querySelectorAll('p')].map(p=>normalize(p.textContent));
-    if (outside.length || body.querySelector('img,video,a,table,ul,ol,hr,script,style,iframe')) throw Error('RICH_EXTRA_CONTENT');
-    return {paragraphs,bold:[...body.querySelectorAll('strong,b')].map(e=>normalize(e.textContent)),
-      italic:[...body.querySelectorAll('em,i')].map(e=>normalize(e.textContent)),text:paragraphs.join('')};
+    return {paragraphs,styles,text:paragraphs.join(''),invalid:[...new Set(invalid)]};
   },html);
+}
+
+// A fixed fixture expectation. Only the inserted token style is a measured
+// native-control parameter; surrounding styles and content never come from it.
+export function expectedRich(kind,value,style){
+  if(!['n','b','i','x'].includes(style))throw Error('RICH_TOKEN_STYLE');
+  const paragraphs=['LEFT '+value+' RIGHT','TAIL-'+kind];
+  return {paragraphs,styles:['b'.repeat(5)+style.repeat(value.length)+'i'.repeat(6),'n'.repeat(paragraphs[1].length)],text:paragraphs.join(''),invalid:[]};
+}
+export async function visualSelection(editable){
+  return editable.evaluate(el=>{
+    const doc=el.ownerDocument,s=doc.getSelection();
+    if(!s||!s.rangeCount||!el.contains(s.anchorNode)||!el.contains(s.focusNode))return {start:null,end:null};
+    const offset=(n,v)=>{const r=doc.createRange();r.selectNodeContents(el);r.setEnd(n,v);return r.toString().length;};
+    const a=offset(s.anchorNode,s.anchorOffset),b=offset(s.focusNode,s.focusOffset);
+    return {start:Math.min(a,b),end:Math.max(a,b)};
+  });
+}
+// Bounded active-element identity, never arbitrary text, URLs or values.
+export async function focusIdentity(page,editorId){
+  return page.evaluate(id=>{
+    const describe=(el,doc,owner)=>{
+      if(!el)return {owner,tag:'NONE',ordinal:-1,id:''};
+      const raw=el.id||'';
+      const safe=[id,id+'-html',id+'-tmce',id+'_ifr'].includes(raw)||/^(mt-dropdown--trigger-|gform-dropdown-mt-search-|mceu_)\d+$/.test(raw)?raw:'';
+      return {owner,tag:el.tagName,ordinal:[...doc.querySelectorAll('*')].indexOf(el),id:safe,role:({button:'button',textbox:'textbox',toolbar:'toolbar',menuitem:'menuitem',tab:'tab'})[el.getAttribute('role')]||''};
+    };
+    const el=document.activeElement,frame=document.getElementById(id+'_ifr');
+    if(el===frame&&frame?.contentDocument)return describe(frame.contentDocument.activeElement,frame.contentDocument,'editor-frame');
+    return describe(el,document,'document');
+  },editorId);
 }
 
 // The start editor/selection is prepared outside the measured path. From then
@@ -56,39 +107,73 @@ export async function keyboardPicker(page,ui,editorId,mode,[label,token],progres
     return initial;
   };
   const focus=async()=>await editorActive()?'editor':await active(ui.trigger)?'trigger':await active(search)?'search':await active(option)?'option':'other';
-  const phase={cancel:[],select:[]};
+  const phase={cancel:[],select:[],exploration:[]};
   let events=phase.cancel;
-  const key=async value=>{await page.keyboard.press(value);events.push({key:value,focus:await focus()});progress({phase,...observed});};
-  const observed={};
-  // Determine natural tab direction using the actual native DOM order.
-  const triggerBefore=await ui.trigger.evaluate((trigger,selector)=>{
-    const editor=trigger.ownerDocument.querySelector(selector);
-    if(!editor)throw Error('KEYBOARD_EDITOR_IDENTITY');
-    return !!(trigger.compareDocumentPosition(editor)&Node.DOCUMENT_POSITION_FOLLOWING);
-  },mode==='text'?'#'+editorId:'#'+editorId+'_ifr');
-  const toTrigger=triggerBefore?'Shift+Tab':'Tab';
-  const fromTrigger=triggerBefore?'Tab':'Shift+Tab';
-  const reach=async(target,keyName,limit=30)=>{
-    for(let i=0;i<=limit;i++){
-      if(await focus()===target)return;
-      if(i<limit)await key(keyName);
-    }
-    throw Error('KEYBOARD_'+target.toUpperCase()+'_NOT_REACHED');
+  // Observe trusted real keyboard events in the exact document/frame. Only
+  // fixed navigation key identities are retained; never arbitrary typed text.
+  const documents=[page.locator('html'),...(mode==='visual'?[editable]:[])];
+  for(const root of documents)await root.evaluate(el=>{
+    const doc=el.ownerDocument,events=[];
+    const listener=e=>{if(events.length<32){const k=['Tab','Alt','F10','Control','Meta','Shift','Enter','Escape','End','a','A','!'].includes(e.key)?e.key:'OTHER';events.push({key:k,trusted:e.isTrusted,alt:e.altKey,shift:e.shiftKey,ctrl:e.ctrlKey,meta:e.metaKey});}};
+    doc.addEventListener('keydown',listener,true);doc.__pgr12KeyboardWitness={events,listener};
+  });
+  const readKeys=async(clear=false)=>{
+    const seen=[];for(let i=0;i<documents.length;i++){
+      const values=await documents[i].evaluate((el,clear)=>{const a=el.ownerDocument.__pgr12KeyboardWitness.events.slice();if(clear)el.ownerDocument.__pgr12KeyboardWitness.events.length=0;return a;},clear);
+      seen.push(...values.map(v=>({...v,owner:i===0?'document':'editor-frame'})));
+    }return seen;
   };
+  const trace=async(keyName,observedKeys=[])=>({key:keyName,focus:await focus(),identity:await focusIdentity(page,editorId),observed_keys:observedKeys});
+  const key=async value=>{
+    await readKeys(true);await page.keyboard.press(value);const keys=await readKeys(true);
+    events.push(await trace(value,keys));progress({phase,...observed});
+    const expected=value.split('+').at(-1).toLowerCase();
+    assert(keys.some(k=>k.trusted===true&&k.key.toLowerCase()===expected),'KEYBOARD_EVENT_NOT_OBSERVED');
+  };
+  const observed={};
+  const reach=async(target,keyName,limit=40)=>{
+    const seen=new Set();
+    for(let i=0;i<limit;i++){
+      if(await focus()===target)return true;
+      const identity=JSON.stringify(await focusIdentity(page,editorId));
+      if(seen.has(identity))return false; // actual focus cycle or stationary control
+      seen.add(identity);await key(keyName);
+    }
+    return await focus()===target;
+  };
+  let route;
   const open=async()=>{
-    // TinyMCE may consume ordinary Tab inside its editor. Its native keyboard
-    // toolbar shortcut is a measured keyboard action, not a focus injection.
-    if(mode==='visual')await key('Alt+F10');
-    await reach('trigger',toTrigger);
-    await key('Enter');
-    await search.waitFor({state:'visible'});
-    await reach('search','Tab',12);
+    // Real focus-driven route discovery, with fresh identical selection for
+    // each candidate. No picker focus injection or inferred DOM tab order.
+    const routes=route?[route]:mode==='visual'?
+      [['Alt+F10','Tab'],['Alt+F10','Shift+Tab'],['Shift+Tab','Shift+Tab'],['Tab','Tab']]:
+      [['Shift+Tab','Shift+Tab'],['Tab','Tab']];
+    const measured=events;
+    for(const candidate of routes){
+      const trial=[];events=trial;
+      await prepare();await key(candidate[0]);
+      const reached=await reach('trigger',candidate[1]);
+      phase.exploration.push({route:candidate,trace:trial,reached});
+      progress({phase,...observed});
+      if(!reached)continue;
+      route=candidate;events=measured;events.push(...trial);
+      await key('Enter');await search.waitFor({state:'visible'});
+      observed.native_only=(await ui.dropdown.locator('button[data-value^="{pgr_jdate_"]').count())===0;
+      assert(observed.native_only===!token.startsWith('{pgr_jdate_'),'KEYBOARD_NATIVE_CONTROL');
+      assert(await reach('search','Tab',12),'KEYBOARD_SEARCH_NOT_REACHED');
+      return;
+    }
+    events=measured;throw Error('KEYBOARD_TRIGGER_NOT_REACHED');
   };
   const returnEditor=async()=>{
     const immediate=await focus();
-    if(immediate!=='editor')await reach('editor',fromTrigger);
+    if(immediate!=='editor'){
+      const back=route?.[1]==='Tab'?'Shift+Tab':'Tab';
+      assert(await reach('editor',back)||await reach('editor',back==='Tab'?'Shift+Tab':'Tab'),'KEYBOARD_EDITOR_NOT_REACHED');
+    }
     return immediate;
   };
+  try {
   observed.cancel_start=await prepare();
   await open();
   await key('Escape');
@@ -104,17 +189,20 @@ export async function keyboardPicker(page,ui,editorId,mode,[label,token],progres
   await open();
   await key('ControlOrMeta+a');
   await page.keyboard.type(label);
-  events.push({key:'type-search',focus:await focus()});
+  events.push(await trace('type-search'));
   await key('End');
   observed.search_value=await search.inputValue();
   assert(observed.search_value===label,'KEYBOARD_SEARCH_INPUT');
   await option.waitFor({state:'visible'});
   observed.option_label=(await option.innerText()).trim();
   observed.option_token=await option.getAttribute('data-value');
-  assert(observed.option_token===token && observed.option_label.includes(label),'KEYBOARD_OPTION_IDENTITY');
-  await reach('option','Tab');
+  assert(observed.option_token===token && observed.option_label===label,'KEYBOARD_OPTION_IDENTITY');
+  assert(await reach('option','Tab'),'KEYBOARD_OPTION_NOT_REACHED');
+  observed.before_enter={focus:await focus(),identity:await focusIdentity(page,editorId),selection:await state()};progress({phase,...observed});
   await key('Enter');
+  observed.after_enter={focus:await focus(),identity:await focusIdentity(page,editorId),menu_visible:await search.isVisible(),selection:await state()};progress({phase,...observed});
   await search.waitFor({state:'hidden'});
+  observed.menu_closed=true;
   observed.select_immediate_focus=await returnEditor();
   observed.select_after=await state();progress({phase,...observed});
   const caret=5+token.length;
@@ -123,4 +211,7 @@ export async function keyboardPicker(page,ui,editorId,mode,[label,token],progres
   observed.select_edit=await state();progress({phase,...observed});
   assert(observed.select_edit.text==='LEFT '+token+'! RIGHT','KEYBOARD_SELECT_CONTINUATION',true);
   return {phase,...observed};
+  }finally{
+    for(const root of documents)await root.evaluate(el=>{const doc=el.ownerDocument,w=doc.__pgr12KeyboardWitness;if(w){doc.removeEventListener('keydown',w.listener,true);delete doc.__pgr12KeyboardWitness;}});
+  }
 }

@@ -46,6 +46,10 @@ if ( 'setup' === $mode ) {
 		array( 'id' => 7, 'type' => 'date', 'label' => 'Other visit', 'dateType' => 'datepicker', 'dateFormat' => 'mdy' ),
 		array( 'id' => 8, 'type' => 'date', 'label' => 'مسیر A\\B', 'dateType' => 'datepicker', 'dateFormat' => 'mdy' ),
 		array( 'id' => 9, 'type' => 'date', 'label' => 'مسیر AB', 'dateType' => 'datepicker', 'dateFormat' => 'mdy' ),
+		array( 'id' => 10, 'type' => 'date', 'label' => 'زمان / تاریخ', 'dateType' => 'datepicker', 'dateFormat' => 'mdy' ),
+		array( 'id' => 11, 'type' => 'date', 'label' => 'R&D "Q" \'A\'', 'dateType' => 'datepicker', 'dateFormat' => 'mdy' ),
+		array( 'id' => 12, 'type' => 'date', 'label' => 'C\\\\D', 'dateType' => 'datepicker', 'dateFormat' => 'mdy' ),
+		array( 'id' => 13, 'type' => 'date', 'label' => '<b>Literal</b>', 'dateType' => 'datepicker', 'dateFormat' => 'mdy' ),
 	) ) );
 	$fail( is_int( $other ) && $other > 0, 'PGR12_OTHER_FORM' );
 	$fail( pgr12_fixture_title( $token, 'other form' ) === ( GFAPI::get_form( $other )['title'] ?? null ), 'PGR12_OTHER_FORM_OWNERSHIP' );
@@ -186,8 +190,18 @@ $manual = 'PGR12_' . strtoupper( $kind ) . '|{pgr_jdate_created}|{pgr_jdate_crea
 	. '{pgr_jdate_payment}|{pgr_jdate_payment_date}|{pgr_jdate_payment_time}|'
 	. '{pgr_jdate_today}|{pgr_jdate_today_date}|{pgr_jdate_today_time}|'
 	. '{pgr_jdate_field_2}|{pgr_jdate_field_4}|{Probe name:1}|END';
-if ( 'rich' === getenv( 'PGR12_RENDER_VARIANT' ) ) {
-	$manual = '<p><strong>LEFT </strong>{pgr_jdate_created}<em> RIGHT</em></p><p>TAIL-' . $kind . '</p>';
+$variant = getenv( 'PGR12_RENDER_VARIANT' );
+if ( 0 === strpos( $variant, 'rich:' ) ) {
+	$style = substr( $variant, 5 );
+	$fail( in_array( $style, array( 'n', 'b', 'i', 'x' ), true ), 'PGR12_RICH_STYLE' );
+	$literal = '{pgr_jdate_created}';
+	if ( 'b' === $style || 'x' === $style ) {
+		$literal = '<strong>' . $literal . '</strong>';
+	}
+	if ( 'i' === $style || 'x' === $style ) {
+		$literal = '<em>' . $literal . '</em>';
+	}
+	$manual = '<p><strong>LEFT </strong>' . $literal . '<em> RIGHT</em></p><p>TAIL-' . $kind . '</p>';
 }
 $manual_output = GFCommon::replace_variables( $manual, $form, $entry );
 $invalid = array_replace( $entry, array( 'date_updated' => '2026-02-30 12:00:00', '2' => '02/30/2026', 'payment_date' => null ) );

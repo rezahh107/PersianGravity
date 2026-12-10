@@ -2,7 +2,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { createHash, randomUUID } from 'node:crypto';
-import { keyboardPicker, richProjection } from './g011-picker-observations.mjs';
+import { keyboardPicker, richProjection, expectedRich, visualSelection, focusIdentity } from './g011-picker-observations.mjs';
 import { execFileSync } from 'node:child_process';
 import { chromium } from 'playwright';
 
@@ -41,6 +41,13 @@ const system = [
 const expected = [...system, ['تاریخ جلالی فیلد «Visit» (شناسه 2)','{pgr_jdate_field_2}'], ['تاریخ جلالی فیلد «Visit» (شناسه 4)','{pgr_jdate_field_4}']];
 let other;
 let otherFields;
+const otherFixture=[{id:7,label:'Other visit'},{id:8,label:'مسیر A\\B'},{id:9,label:'مسیر AB'},
+  {id:10,label:'زمان / تاریخ'},{id:11,label:`R&D "Q" 'A'`},{id:12,label:'C\\\\D'},{id:13,label:'<b>Literal</b>'}];
+const otherLogical=otherFixture.map(f=>({...f,label:f.id===13?'Literal':f.label}));
+const same=(a,b)=>JSON.stringify(a)===JSON.stringify(b);
+// Independently specified logical display values, distinct from encoded catalog.
+const otherPairs=()=>[...system,...otherLogical.map(f=>['تاریخ جلالی فیلد «'+f.label+'» (شناسه '+f.id+')','{pgr_jdate_field_'+f.id+'}'])];
+const decodeCatalog=entries=>entries.map(([label,token])=>[label.replace(/\\\\/g,'\\'),token]);
 const records = ['notification', 'default', 'conditional'];
 const localeScenarios = [
   {name:'english-site-persian-admin',site:'en_US',user:'fa_IR',locale:'en_US/fa_IR',options:[]},
@@ -51,11 +58,11 @@ const submissionScenarios = [{mode:'ordinary',name:'ordinary',kind:'default'},{m
 const requiredCases = [
   ...records.flatMap(kind => [
     'disabled-native-'+kind,'inventory-'+kind,'native-order-'+kind,'visual-save-'+kind,'visual-reopen-'+kind,
-    'rtl-'+kind,'visual-render-'+kind,'keyboard-text-native-'+kind,'keyboard-text-jalali-'+kind,
+    'rtl-'+kind,'visual-render-'+kind,'visual-native-'+kind,'keyboard-text-native-'+kind,'keyboard-text-jalali-'+kind,'keyboard-text-affected-'+kind,
     'keyboard-visual-native-'+kind,'keyboard-visual-jalali-'+kind,'text-setup-'+kind,...expected.map((_,i)=>'select-'+kind+'-'+i),
     'native-final-insertion-'+kind,'text-save-'+kind,'text-reopen-'+kind,'saved-render-'+kind
   ]),
-  'other-form-notification','other-form-default','label-probe-notification','label-probe-default','form-switch-back',
+  'other-native-notification','other-native-default','other-form-notification','other-form-default','label-probe-notification','label-probe-default','form-switch-back',
   'confirmation-type-default','confirmation-type-conditional',
   ...localeScenarios.flatMap(s=>['locale-setup-'+s.name,s.name+'-notification',s.name+'-default']),
   ...submissionScenarios.map(s=>'submit-'+s.mode+'-'+s.name)
@@ -104,7 +111,7 @@ const attempt = async (name, action, dependencies = []) => {
     const code = reason(error);
     // A harness/identity/setup error is not an observed product defect.
     const status = error.productObservation === true ? 'FAIL' : 'NOT_PROVEN';
-    const category = error.productObservation === true ? 'OBSERVED_PRODUCT_MISMATCH' : code === 'TIMEOUT' || code === 'AMBIGUOUS_LOCATOR' ? 'OBSERVATION_INCOMPLETE' : 'HARNESS_OR_CONTRACT_UNRESOLVED';
+    const category = error.productObservation === true ? 'OBSERVED_PREDICATE_MISMATCH' : code === 'TIMEOUT' || code === 'AMBIGUOUS_LOCATOR' ? 'OBSERVATION_INCOMPLETE' : 'HARNESS_OR_CONTRACT_UNRESOLVED';
     outcomes.set(name,status);
     report.cases.push({name,status,operation,category,reason:code,...detail});
     failure = true;
@@ -145,7 +152,7 @@ async function inventory(ui, list) {
   if (list.length) {
     await menu.getByText(group,{exact:true}).waitFor({state:'visible'});
     const actual = await menu.locator(selector).evaluateAll(els => els.filter(e => e.getAttribute('data-value').startsWith('{pgr_jdate_')).map(e => [e.innerText.trim(),e.getAttribute('data-value')]));
-    detail.actual_options=actual;
+    detail.actual_options=actual;detail.native_catalog=await nativeCatalog(menu);
     productCheck(JSON.stringify(actual) === JSON.stringify(list),'INVENTORY_LABEL_TOKEN_ORDER');
     // Playwright evaluates has relative to each candidate group, not the
     // document. A dropdown-scoped inner locator cannot match its own ancestor.
@@ -167,39 +174,45 @@ async function inventory(ui, list) {
   await menu.locator('input[id^="gform-dropdown-mt-search-"]').waitFor({state:'hidden'});
   return values;
 }
-async function choose(ui,label,token,keyboard = false) {
+async function choose(ui,label,token,query=label,negativeToken=null) {
   operation = 'OPEN_PICKER';
-  detail = {label,expected_token:token};
+  detail = {...detail,label,expected_token:token,query};
   await ui.trigger.click();
   const search = ui.dropdown.locator('input[id^="gform-dropdown-mt-search-"]');
   await search.waitFor({state:'visible'});
   operation = 'NATIVE_SEARCH';
   // GF 3.1.1.1 binds basic filtering to keyup, not the input event.
   // Fill the Persian query, then perform a genuine keyboard event.
-  await search.fill(label);
+  await search.fill(query);
   await search.press('End');
   const owned = ui.dropdown.locator('li.gform-dropdown__group').filter({
     has: page.locator('span.gform-dropdown__group-text').filter({hasText:/^تاریخ‌های جلالی$/})
   });
   const option = owned.getByRole('button',{name:label,exact:true});
-  const absent = expected.find(([otherLabel]) => !otherLabel.toLowerCase().includes(label.toLowerCase()));
+  const candidates=other?.some(x=>x[1]===token)?other:expected;
+  const absent = candidates.find(([otherLabel,otherToken]) => otherToken!==token && (negativeToken?otherToken===negativeToken:!otherLabel.toLowerCase().includes(query.toLowerCase())));
+  check(absent,'SEARCH_NEGATIVE_IDENTITY');
   // Require actual native filtering, not just a visible matching option.
   if (absent) {
     const nonmatch = owned.locator('button[data-value="'+absent[1]+'"]');
     check(await nonmatch.count() === 1,'SEARCH_NEGATIVE_CONTROL_MISSING');
     await nonmatch.waitFor({state:'hidden'});
+    detail.nonmatch_token=absent[1];detail.nonmatch_hidden=!(await nonmatch.isVisible());
   }
+  detail.search_value=await search.inputValue();
   operation = 'SEARCH_OPTION_IDENTITY';
   detail.global_visible_label_count = await ui.dropdown.getByRole('button',{name:label,exact:true}).count();
   detail.group_visible_label_count = await option.count();
   check(detail.group_visible_label_count === 1,'SEARCH_LABEL_UNIQUENESS');
   await option.waitFor({state:'visible'});
   detail.actual_token = await option.getAttribute('data-value');
+  detail.actual_label = (await option.innerText()).trim();
   check(detail.actual_token === token,'SEARCH_LABEL_TOKEN');
-  operation = keyboard ? 'KEYBOARD_SELECT' : 'POINTER_SELECT';
-  if (keyboard) { await option.focus(); await option.press('Enter'); }
-  else await option.click();
+  check(detail.search_value===query&&detail.actual_label===label,'SEARCH_VISIBLE_LABEL');
+  operation = 'POINTER_SELECT';
+  await option.click();
   await search.waitFor({state:'hidden'});
+  detail.menu_closed=true;
 }
 async function save(kind, expectedText, expectedRich = null) {
   operation = 'NATIVE_SAVE';
@@ -243,9 +256,9 @@ try {
   check(sharedBaseline.effective_locale==='fa_IR' && sharedBaseline.module===true,'BASELINE_STATE');
   fixture = runtime('setup');
   otherFields=runtime('fields',fixture.other);
-  check(JSON.stringify(otherFields.map(f=>f.id))==='[7,8,9]' && otherFields[0].label==='Other visit','OTHER_FIELDS_IDENTITY');
-  other=[...system,...otherFields.map(f=>['تاریخ جلالی فیلد «'+f.label+'» (شناسه '+f.id+')','{pgr_jdate_field_'+f.id+'}'])];
   report.other_fields=otherFields;
+  check(same(otherFields.map(f=>f.id),otherFixture.map(f=>f.id)),'OTHER_FIELD_IDS');
+  other=otherPairs();
   // Read-only observation of the actual admin request; no picker substitution.
   fs.mkdirSync(path.dirname(observer),{recursive:true});
   check(!fs.existsSync(observer),'OBSERVER_COLLISION');
@@ -333,59 +346,88 @@ try {
       await ui.trigger.click();
       return {editor:kind,rtl:witness};
     });
-    const richText = value => ({paragraphs:['LEFT '+value+' RIGHT','TAIL-'+kind],bold:['LEFT'],italic:['RIGHT'],text:'LEFT '+value+' RIGHTTAIL-'+kind});
-    const richCheck = async (html,value) => {
-      const observed=await richProjection(page,html);
-      detail.rich=observed;
-      productCheck(JSON.stringify(observed)===JSON.stringify(richText(value)),'RICH_SEMANTICS');
-      return observed;
-    };
-    await attempt('visual-save-'+kind,async()=>{
-      operation = 'OPEN_RICH_VISUAL_EDITOR';
-      const ui = await open(kind);
+    const visualFixture=async()=>{
+      const ui=await open(kind);
       await ui.textarea.fill('<p><strong>LEFT </strong>xx<em> RIGHT</em></p><p>TAIL-'+kind+'</p>');
       await page.locator('#'+editor+'-tmce').click();
-      const editable = page.frameLocator('#'+editor+'_ifr').locator('body');
+      const editable=page.frameLocator('#'+editor+'_ifr').locator('body');
       await editable.waitFor({state:'visible'});
       await editable.evaluate(el=>{
         const walker=el.ownerDocument.createTreeWalker(el,4);let node;
-        while((node=walker.nextNode()) && node.nodeValue!=='xx'){}
+        while((node=walker.nextNode())&&node.nodeValue!=='xx'){}
         if(!node)throw Error('RICH_SENTINEL_MISSING');
-        const range=el.ownerDocument.createRange();range.selectNodeContents(node);
-        const s=el.ownerDocument.getSelection();s.removeAllRanges();s.addRange(range);
+        el.focus();const range=el.ownerDocument.createRange();range.selectNodeContents(node);
+        const sel=el.ownerDocument.getSelection();sel.removeAllRanges();sel.addRange(range);
       });
-      await choose(ui,expected[0][0],expected[0][1]);
-      operation='VISUAL_SEMANTICS';
-      await richCheck(await editable.innerHTML(),expected[0][1]);
-      const witness=await save(kind,richText(expected[0][1]).text,richText(expected[0][1]));
-      const saved=runtime('read',fixture.id);
-      return {...witness,rich:await richCheck(saved[kind],expected[0][1])};
+      const before=await richProjection(page,await editable.innerHTML()),selection=await visualSelection(editable);
+      detail.initial={before,selection};
+      check(same(before,expectedRich(kind,'xx','n'))&&same(selection,{start:5,end:7}),'RICH_INITIAL_FIXTURE');
+      return {ui,editable,before,selection};
+    };
+    let nativeStyle;
+    const richCheck=async(html,value)=>{
+      const observed=await richProjection(page,html);detail.rich=observed;
+      productCheck(same(observed,expectedRich(kind,value,nativeStyle)),'RICH_SEMANTICS');return observed;
+    };
+    // Actual module-off native pointer comparator in each exact editor context.
+    stage='VISUAL_NATIVE_MODULE_OFF';setModule(false);
+    try{
+      await attempt('visual-native-'+kind,async()=>{
+        operation='NATIVE_VISUAL_CONTROL';const {ui,editable,before,selection}=await visualFixture();
+        await ui.trigger.click();const search=ui.dropdown.locator('input[id^="gform-dropdown-mt-search-"]');
+        await search.waitFor({state:'visible'});
+        check(await ui.dropdown.locator('button[data-value^="{pgr_jdate_"]').count()===0,'NATIVE_CONTROL_MODULE');
+        const option=ui.dropdown.locator('button[data-value="'+native+'"]');
+        check(await option.count()===1,'NATIVE_CONTROL_ID');await option.click();await search.waitFor({state:'hidden'});
+        const after=await richProjection(page,await editable.innerHTML()),caret=await visualSelection(editable);
+        const style=after.styles[0]?.slice(5,5+native.length);
+        detail.native={before,selection,after,caret,style};
+        check(typeof style==='string'&&/^(n+|b+|i+|x+)$/.test(style)&&same(after,expectedRich(kind,native,style[0]))&&same(caret,{start:5+native.length,end:5+native.length}),'NATIVE_RICH_CONTROL');
+        nativeStyle=style[0];
+        return {editor:kind,form_id:fixture.id,record_id:recordId(kind),module:false,token:native,before,selection,after,caret,style:nativeStyle};
+      });
+    }finally{stage='VISUAL_NATIVE_MODULE_RESTORE';setModule(true);}
+    await attempt('visual-save-'+kind,async()=>{
+      operation='OPEN_RICH_VISUAL_EDITOR';const {ui,editable,before,selection}=await visualFixture();
+      await choose(ui,expected[0][0],expected[0][1]);operation='VISUAL_SEMANTICS';
+      const caret=await visualSelection(editable),after=await richProjection(page,await editable.innerHTML());
+      detail.visual={before,selection,caret,after,style:nativeStyle??null};
+      check(nativeStyle,'NATIVE_CONTROL_UNAVAILABLE');
+      productCheck(same(after,expectedRich(kind,expected[0][1],nativeStyle)),'RICH_SEMANTICS');
+      productCheck(same(caret,{start:5+expected[0][1].length,end:5+expected[0][1].length}),'VISUAL_POINTER_CARET');
+      const want=expectedRich(kind,expected[0][1],nativeStyle);
+      const witness=await save(kind,want.text,want),saved=runtime('read',fixture.id);
+      return {...witness,before,selection,after,caret,style:nativeStyle,rich:await richCheck(saved[kind],expected[0][1])};
     });
     await attempt('visual-reopen-'+kind,async()=>{
-      operation = 'REOPEN_VISUAL_SAVE';
-      const textUI = await open(kind);
+      operation='REOPEN_VISUAL_SAVE';const textUI=await open(kind);
       const rich=await richCheck(await textUI.textarea.inputValue(),expected[0][1]);
-      const read=runtime('read',fixture.id);
-      const hash=contentHash(read[kind]);
+      await page.locator('#'+editor+'-tmce').click();
+      const editable=page.frameLocator('#'+editor+'_ifr').locator('body');await editable.waitFor({state:'visible'});
+      const reopenedVisual=await richCheck(await editable.innerHTML(),expected[0][1]);
+      const read=runtime('read',fixture.id),hash=contentHash(read[kind]);
       check(hash===report.cases.find(c=>c.name==='visual-save-'+kind).saved_sha256,'VISUAL_SAVED_IDENTITY');
-      return {editor:kind,form_id:fixture.id,record_id:read.record_ids[kind],saved_sha256:hash,rich};
+      return {editor:kind,form_id:fixture.id,record_id:read.record_ids[kind],saved_sha256:hash,rich,reopenedVisual};
     },['visual-save-'+kind]);
     await attempt('visual-render-'+kind,async()=>{
-      operation='VISUAL_SAME_STATE_RENDER';
-      const rendered=runtime('render',fixture.id,kind,'rich');
-      check(rendered.form_id===fixture.id && rendered.record_id===recordId(kind) && rendered.saved_sha256===report.cases.find(c=>c.name==='visual-reopen-'+kind).saved_sha256 && rendered.unchanged && rendered.locale==='fa_IR' && rendered.timezone==='Asia/Tehran' && rendered.aborted===(kind==='notification'?1:0),'VISUAL_RENDER_IDENTITY');
-      const actual=await richCheck(rendered.output,fixed[0]);
-      const manual=await richCheck(rendered.manual_output,fixed[0]);
+      operation='VISUAL_SAME_STATE_RENDER';const rendered=runtime('render',fixture.id,kind,'rich:'+nativeStyle);
+      detail.entry_id=rendered.entry_id;
+      check(rendered.form_id===fixture.id&&rendered.record_id===recordId(kind)&&rendered.saved_sha256===report.cases.find(c=>c.name==='visual-reopen-'+kind).saved_sha256&&rendered.unchanged&&rendered.locale==='fa_IR'&&rendered.timezone==='Asia/Tehran'&&rendered.aborted===(kind==='notification'?1:0),'VISUAL_RENDER_IDENTITY');
+      const actual=await richCheck(rendered.output,fixed[0]);detail.actual=actual;
+      const manual=await richCheck(rendered.manual_output,fixed[0]);detail.manual=manual;
       return {editor:kind,form_id:fixture.id,record_id:rendered.record_id,saved_sha256:rendered.saved_sha256,entry_id:rendered.entry_id,actual,manual,aborted:rendered.aborted,stored_unchanged:rendered.unchanged};
     },['visual-reopen-'+kind]);
-    for(const mode of ['text','visual']) for(const which of ['native','jalali']) {
-      await attempt('keyboard-'+mode+'-'+which+'-'+kind,async()=>{
-        operation='KEYBOARD_PATH';
-        const ui=await open(kind);
-        const pair=which==='native'?['Probe name',native]:expected[0];
-        const witness=await keyboardPicker(page,ui,editor,mode,pair,progress=>{detail.keyboard=progress;});
-        return {editor:kind,form_id:fixture.id,record_id:recordId(kind),mode,which,...witness};
-      });
+    for(const [mode,which] of [['text','native'],['text','jalali'],['text','affected'],['visual','native'],['visual','jalali']]){
+      const nativeOnly=which==='native';
+      if(nativeOnly){stage='KEYBOARD_NATIVE_MODULE_OFF';setModule(false);}
+      try{
+        await attempt('keyboard-'+mode+'-'+which+'-'+kind,async()=>{
+          operation='KEYBOARD_PATH';const ui=await open(kind);
+          const pair=nativeOnly?['Probe name',native]:expected[which==='affected'?1:0];
+          const witness=await keyboardPicker(page,ui,editor,mode,pair,progress=>{detail.keyboard=progress;});
+          return {editor:kind,form_id:fixture.id,record_id:recordId(kind),mode,which,module:!nativeOnly,...witness};
+        });
+      }finally{if(nativeOnly){stage='KEYBOARD_NATIVE_MODULE_RESTORE';setModule(true);}}
     }
     let textUI, value, joined = false;
     const init = await attempt('text-setup-'+kind,async()=>{
@@ -414,7 +456,7 @@ try {
         const before=value, start=value.indexOf('xx');
         check(start>=0,'SELECTION_PLACEHOLDER');
         await selectText(textUI.textarea,start,start+2);
-        await choose(textUI,label,token,i===1);
+        await choose(textUI,label,token);
         operation='TEXT_SELECTION';
         const want=before.slice(0,start)+token+before.slice(start+2);
         const actual=await textUI.textarea.inputValue();
@@ -453,30 +495,47 @@ try {
     },['text-save-'+kind]);
   }
   for (const kind of ['notification','default']) {
+    let otherNativeBefore;stage='OTHER_FORM_NATIVE_MODULE_OFF';setModule(false);
+    try{
+      await attempt('other-native-'+kind,async()=>{
+        const ui=await open(kind,fixture.other);await inventory(ui,[]);otherNativeBefore=ui.nativeCatalog;
+        return {editor:kind,form_id:fixture.other,native_catalog:otherNativeBefore};
+      });
+    }finally{stage='OTHER_FORM_NATIVE_MODULE_RESTORE';setModule(true);}
     await attempt('other-form-'+kind,async()=>{
       operation='FORM_SWITCH';
       const ui=await open(kind,fixture.other);
       const catalog=await page.locator('script').evaluateAll(scripts=>{const prefix='groups.pgr_jalali_dates=';const matches=scripts.flatMap(s=>{const t=s.textContent;const i=t.indexOf(prefix);if(i<0)return [];const start=i+prefix.length,end=t.indexOf(';}',start);return end>start?[JSON.parse(t.slice(start,end))]:[];});if(matches.length!==1)throw Error('PGR12_CATALOG_IDENTITY');return matches[0];});
       const catalogOptions=catalog.tags.map(t=>[t.label,t.tag]);
       detail.catalog=catalogOptions;
-      check(catalog.label===group && JSON.stringify(catalogOptions)===JSON.stringify(other),'PGR12_EMITTED_CATALOG');
-      await inventory(ui,other);
-      return {editor:kind,form_id:fixture.other,options:other,fields:otherFields,catalog:catalogOptions,native_catalog:ui.nativeCatalog};
+      const logicalCatalog=decodeCatalog(catalogOptions);detail.logical_catalog=logicalCatalog;
+      const values=await inventory(ui,other);
+      check(catalog.label===group&&same(logicalCatalog,other)&&values.length>0,'PGR12_EMITTED_CATALOG');
+      check(same(ui.nativeCatalog,otherNativeBefore),'OTHER_NATIVE_CATALOG_CHANGED');
+      return {editor:kind,form_id:fixture.other,options:detail.actual_options,fields:otherFields,catalog:catalogOptions,logical_catalog:logicalCatalog,native_catalog:ui.nativeCatalog};
     });
     await attempt('label-probe-'+kind,async()=>{
-      operation='PERSISTED_LABEL_SEARCH';
-      const witnesses=[];
-      for(const [label,token] of other.slice(-2)) {
-        const ui=await open(kind,fixture.other);
-        await ui.textarea.fill('LEFT xx RIGHT');
-        await selectText(ui.textarea,5,7);
-        await choose(ui,label,token);
-        const actual=await ui.textarea.inputValue();
-        check(actual==='LEFT '+token+' RIGHT','LABEL_TOKEN_INSERTION');
-        witnesses.push({label,token,actual});
+      const witnesses=[];let ok=true;
+      for(const [label,token] of other.slice(12)){
+        operation='PERSISTED_LABEL_SEARCH';detail={witnesses};
+        try{
+          const ui=await open(kind,fixture.other);await ui.textarea.fill('LEFT xx RIGHT');
+          const field=otherLogical.find(f=>token==='{pgr_jdate_field_'+f.id+'}');
+          const sibling=field.id===8?'{pgr_jdate_field_9}':field.id===9?'{pgr_jdate_field_8}':null;
+          await selectText(ui.textarea,5,7);await choose(ui,label,token,field.label,sibling);
+          const actual=await ui.textarea.inputValue();
+          check(actual==='LEFT '+token+' RIGHT','LABEL_TOKEN_INSERTION');
+          // Explicit sibling negative, not merely a dissimilar system label.
+          witnesses.push({label,token,actual,search:detail.search_value,display:detail.actual_label,
+            negative:detail.nonmatch_token,negative_hidden:detail.nonmatch_hidden,menu_closed:detail.menu_closed,status:'PASS'});
+        }catch(error){ok=false;witnesses.push({label,token,status:'NOT_PROVEN',reason:reason(error),query:detail.query??null,observed:detail.actual_label??null,observed_token:detail.actual_token??null,search:detail.search_value??null,negative:detail.nonmatch_token??null,negative_hidden:detail.nonmatch_hidden??null,menu_closed:detail.menu_closed??null});}
       }
-      return {editor:kind,form_id:fixture.other,fields:otherFields,witnesses};
-    },['other-form-'+kind]);
+      const readback=runtime('fields',fixture.other);detail={witnesses,fields:readback};
+      check(same(readback,otherFields),'PERSISTED_LABEL_MUTATION');
+      check(otherFields.every((f,i)=>f.label===otherFixture[i].label||(f.id===13&&f.label==='Literal')),'PERSISTED_LABEL_IDENTITY');
+      check(ok,'LABEL_SEARCH_OR_INSERTION');
+      return {editor:kind,form_id:fixture.other,fields:otherFields,readback,witnesses};
+    });
   }
   await attempt('form-switch-back',async()=>{
     await inventory(await open('notification'),expected);
