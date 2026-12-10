@@ -524,7 +524,10 @@ jobs:
         run: |
           set -euo pipefail
           php -l tests/real-integration/g011-picker-runtime.php
+          php -l tests/real-integration/g011-picker-fixture-ownership.php
           node --check tests/real-integration/g011-native-picker.mjs
+          node --check tests/real-integration/g011-picker-observations.mjs
+          node --check tests/real-integration/g011-picker-evidence-contract.mjs
           picker_exit=0
           node tests/real-integration/g011-native-picker.mjs || picker_exit=$?
           test -s "$WU008_ARTIFACT_DIR/g011-native-picker.json"
@@ -533,16 +536,12 @@ jobs:
           PGR12_PICKER_EXIT="$picker_exit" node --input-type=module <<'PGR12_PICKER_RESULT'
           import fs from 'node:fs';
           import path from 'node:path';
+          import {checkCleanup,checkQualification} from './tests/real-integration/g011-picker-evidence-contract.mjs';
           const report = JSON.parse(fs.readFileSync(path.join(process.env.WU008_ARTIFACT_DIR, 'g011-native-picker.json'), 'utf8'));
-          if (report.head !== process.env.WU008_PGR_SHA || report.gf !== '3.1.1.1' || report.cleanup !== 'PASS') throw Error('PGR12 exact evidence or cleanup invalid');
-          const expected = report.required_cases;
-          const observed = Array.isArray(report.cases) ? report.cases.map(c => c.name) : [];
-          const complete = Array.isArray(expected) && expected.length > 0 &&
-            new Set(expected).size === expected.length && new Set(observed).size === observed.length &&
-            observed.length === expected.length && expected.every(name => observed.includes(name));
-          const pass = process.env.PGR12_PICKER_EXIT === '0' && report.status === 'PASS' &&
-            complete && report.cases.every(c => c.status === 'PASS');
-          fs.appendFileSync(process.env.GITHUB_OUTPUT, 'qualification=' + (pass ? 'PASS' : 'NOT_PROVEN') + '\n');
+          if (report.head !== process.env.WU008_PGR_SHA || report.gf !== '3.1.1.1' || report.run_id !== process.env.GITHUB_RUN_ID || report.run_attempt !== process.env.GITHUB_RUN_ATTEMPT || !checkCleanup(report)) throw Error('PGR12 exact evidence or cleanup invalid');
+          const result = checkQualification(report, process.env.WU008_PGR_SHA, Number(process.env.PGR12_PICKER_EXIT), process.env.GITHUB_RUN_ID, process.env.GITHUB_RUN_ATTEMPT);
+          for (const issue of result.issues) console.log('PGR12 qualification: ' + issue);
+          fs.appendFileSync(process.env.GITHUB_OUTPUT, 'qualification=' + result.status + '\n');
           PGR12_PICKER_RESULT
 
       - name: Verify enabled G011 Page/Redirect actual browser destinations

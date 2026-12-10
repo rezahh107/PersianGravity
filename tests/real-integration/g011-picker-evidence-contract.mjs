@@ -1,0 +1,85 @@
+// Independent required observations for the approved G-011 Addendum + D10.
+// The producer's declared case list and status cannot define sufficiency.
+const kinds=['notification','default','conditional'];
+const labels=['تاریخ و ساعت ثبت','تاریخ ثبت','ساعت ثبت','تاریخ و ساعت آخرین ویرایش','تاریخ آخرین ویرایش','ساعت آخرین ویرایش','تاریخ و ساعت پرداخت','تاریخ پرداخت','ساعت پرداخت','تاریخ و ساعت فعلی','تاریخ امروز','ساعت فعلی','تاریخ جلالی فیلد «Visit» (شناسه 2)','تاریخ جلالی فیلد «Visit» (شناسه 4)'];
+const suffixes=['created','created_date','created_time','updated','updated_date','updated_time','payment','payment_date','payment_time','today','today_date','today_time','field_2','field_4'];
+const tokens=suffixes.map(s=>`{pgr_jdate_${s}}`);
+const native='{Probe name:1}';
+const fixed=['۱۴۰۵/۰۱/۰۱، ۰۱:۰۰','۱۴۰۵/۰۱/۰۱','۰۱:۰۰','۱۴۰۵/۰۱/۰۲، ۱۲:۳۰','۱۴۰۵/۰۱/۰۲','۱۲:۳۰','۱۴۰۵/۰۱/۰۳، ۱۳:۴۵','۱۴۰۵/۰۱/۰۳','۱۳:۴۵'];
+const locales={'english-site-persian-admin':'en_US/fa_IR','english-site-english-admin':'en_US/en_US','persian-site-english-admin':'fa_IR/en_US'};
+const records={notification:'pgr12notify',default:'pgr12default',conditional:'pgr12conditional'};
+const pairs=labels.map((l,i)=>[l,tokens[i]]);
+export const requiredObservations=[...kinds.flatMap(k=>[
+ ...['disabled-native','inventory','native-order','visual-save','visual-reopen','rtl','visual-render','keyboard-text-native','keyboard-text-jalali','keyboard-visual-native','keyboard-visual-jalali','text-setup'].map(p=>`${p}-${k}`),
+ ...Array.from({length:14},(_,i)=>`select-${k}-${i}`),
+ ...['native-final-insertion','text-save','text-reopen','saved-render'].map(p=>`${p}-${k}`)
+]),'other-form-notification','other-form-default','label-probe-notification','label-probe-default','form-switch-back','confirmation-type-default','confirmation-type-conditional',
+ ...Object.keys(locales).flatMap(s=>[`locale-setup-${s}`,`${s}-notification`,`${s}-default`]),'submit-ordinary-ordinary','submit-ordinary-special','submit-ajax-special'];
+const eq=(a,b)=>JSON.stringify(a)===JSON.stringify(b);
+const id=x=>Number.isSafeInteger(Number(x))&&Number(x)>0;
+const hash=x=>typeof x==='string'&&/^[a-f0-9]{64}$/.test(x);
+const marker=k=>`PGR12_${k.toUpperCase()}`;
+const full=(k,v)=>`${marker(k)}|${v.join('|')}|END`;
+const body=k=>full(k,[...tokens,native]);
+const rich=(k,value)=>({paragraphs:['LEFT '+value+' RIGHT','TAIL-'+k],bold:['LEFT'],italic:['RIGHT'],text:'LEFT '+value+' RIGHTTAIL-'+k});
+const nativeText='LEFT '+native+' RIGHT';
+const exactNames=a=>Array.isArray(a)&&a.length===requiredObservations.length&&new Set(a).size===a.length&&requiredObservations.every(n=>a.includes(n));
+const validCatalog=a=>Array.isArray(a)&&a.length>0&&a.every(x=>x&&typeof x.value==='string'&&typeof x.label==='string'&&typeof x.group==='string')&&a.some(x=>x.value===native);
+function dateParts(t){const p=Object.fromEntries(new Intl.DateTimeFormat('fa-IR',{timeZone:'Asia/Tehran',calendar:'persian',numberingSystem:'arabext',year:'numeric',month:'2-digit',day:'2-digit',hour:'2-digit',minute:'2-digit',hourCycle:'h23'}).formatToParts(new Date(t)).map(x=>[x.type,x.value]));const d=`${p.year}/${p.month}/${p.day}`,h=`${p.hour}:${p.minute}`;return [`${d}، ${h}`,d,h];}
+function clockOK(values,window){if(!Array.isArray(window)||window.length!==2||!window.every(Number.isSafeInteger)||window[0]>window[1]||window[1]-window[0]>120000)return false;const c=[];for(let t=Math.floor(window[0]/60000)*60000;t<=window[1];t+=60000)c.push(dateParts(t));return values.every((v,i)=>c.some(x=>x[i]===v));}
+function outputOK(k,actual,text,first,window,name){return Array.isArray(actual)&&actual.length===15&&eq(actual.slice(0,9),first)&&clockOK(actual.slice(9,12),window)&&eq(actual.slice(12),['۱۴۰۴/۱۲/۲۹','۱۴۰۵/۰۱/۰۳',name])&&text===full(k,actual);}
+function keyboardOK(c,k,mode,which){const token=which==='native'?native:tokens[0],label=which==='native'?'Probe name':labels[0],start={text:'LEFT xx RIGHT',start:5,end:7},caret=5+token.length;const trace=a=>Array.isArray(a)&&a.length>0&&a.every(x=>x&&typeof x.key==='string'&&['editor','trigger','search','option','other'].includes(x.focus));return c?.mode===mode&&c?.which===which&&eq(c.cancel_start,start)&&eq(c.select_start,start)&&eq(c.cancel_after,start)&&c.cancel_edit?.text==='LEFT ! RIGHT'&&c.search_value===label&&c.option_token===token&&typeof c.option_label==='string'&&c.option_label.includes(label)&&eq(c.select_after,{text:'LEFT '+token+' RIGHT',start:caret,end:caret})&&c.select_edit?.text==='LEFT '+token+'! RIGHT'&&trace(c.phase?.cancel)&&trace(c.phase?.select)&&c.phase.cancel.some(x=>x.focus==='trigger')&&c.phase.cancel.some(x=>x.focus==='search')&&c.phase.cancel.some(x=>x.key==='Escape')&&c.phase.select.some(x=>x.focus==='trigger')&&c.phase.select.some(x=>x.focus==='option')&&c.phase.select.some(x=>x.key==='type-search')&&c.phase.select.some(x=>x.key==='Enter')&&c.phase.cancel.at(-1).focus==='editor'&&c.phase.select.at(-1).focus==='editor';}
+export function checkCleanup(r){
+ const required=['browser-close','observer-absent','owned-resources-and-state','fresh-state-readback'];
+ const checks=r?.cleanup_checks;
+ const inner=r?.fixture_cleanup;
+ const valid=a=>Array.isArray(a)&&a.length>0&&new Set(a.map(c=>c?.name)).size===a.length&&a.every(c=>typeof c?.name==='string'&&c.status==='PASS');
+ const names=new Set(Array.isArray(inner)?inner.map(c=>c?.name):[]);
+ const known=[r?.form_id,r?.other_form_id].filter(id).every(i=>names.has('form-'+i)&&names.has('entries-discover-'+i)&&names.has('entries-empty-'+i))&&[r?.page_ids?.ordinary,r?.page_ids?.ajax].filter(id).every(i=>names.has('page-'+i))&&(Array.isArray(r?.cases)?r.cases:[]).filter(c=>id(c?.entry_id)).every(c=>names.has('entry-'+c.entry_id));
+ return known&& r?.cleanup==='PASS'&&valid(checks)&&checks.length===required.length&&required.every(n=>checks.some(c=>c.name===n))&&valid(inner)&&['discover-forms','discover-pages','pages-absent','forms-absent','baseline-identity','restore-site','restore-user','restore-module'].every(n=>inner.some(c=>c.name===n))&&r.baseline_state?.effective_locale==='fa_IR'&&r.baseline_state?.module===true&&eq(r.baseline_state,r.restored_state);
+}
+export function checkQualification(r,head,producerExit,runId,runAttempt){
+ const issues=[];const req=(ok,code)=>{if(!ok)issues.push(code);};
+ const cases=Array.isArray(r?.cases)?r.cases:[];const by=new Map(cases.map(c=>[c?.name,c]));
+ req(r?.head===head&&r?.gf==='3.1.1.1'&&r?.run_id===runId&&r?.run_attempt===runAttempt&&typeof r?.chromium==='string'&&r.chromium.length>0,'RUN_IDENTITY');
+ req(r?.status==='PASS'&&producerExit===0&&checkCleanup(r),'PRODUCER_CLEANUP');
+ req(exactNames(r?.required_cases)&&exactNames(cases.map(c=>c?.name)),'INDEPENDENT_COVERAGE');
+ req(cases.every(c=>c?.status==='PASS'&&typeof c.operation==='string'&&c.operation.length>0),'CASE_STATUS_OR_PHASE');
+ req(id(r?.form_id)&&id(r?.other_form_id)&&r.form_id!==r.other_form_id&&id(r?.page_ids?.ordinary)&&id(r?.page_ids?.ajax)&&r.page_ids.ordinary!==r.page_ids.ajax,'FIXTURE_IDENTITY');
+ const formRecord=(c,k)=>c?.editor===k&&c?.form_id===r.form_id&&c?.record_id===records[k];
+ const seenEntries=[];
+ const entry=c=>{if(id(c?.entry_id))seenEntries.push(Number(c.entry_id));else req(false,'ENTRY_IDENTITY');};
+ for(const k of kinds){
+  const disabled=by.get('disabled-native-'+k),inv=by.get('inventory-'+k),order=by.get('native-order-'+k),rtl=by.get('rtl-'+k);
+  req(disabled?.editor===k&&disabled.actual_text===nativeText&&validCatalog(disabled.native_catalog),'DISABLED_NATIVE:'+k);
+  req(inv?.editor===k&&inv.form_id===r.form_id&&inv.group==='تاریخ‌های جلالی'&&eq(inv.options,pairs)&&validCatalog(inv.native_catalog),'INVENTORY:'+k);
+  req(order?.editor===k&&validCatalog(order.before)&&eq(order.before,disabled?.native_catalog)&&eq(order.after,inv?.native_catalog)&&eq(order.before,order.after),'NATIVE_CATALOG:'+k);
+  req(rtl?.editor===k&&rtl.rtl?.group_direction==='rtl'&&eq(rtl.rtl?.labels?.map(x=>x.text),['تاریخ‌های جلالی',...labels])&&rtl.rtl.labels.every(x=>x.direction==='rtl'&&x.clipped===false&&x.width>0&&x.height>0&&x.font_size>0),'RTL:'+k);
+  const v=by.get('visual-save-'+k),vr=by.get('visual-reopen-'+k),vc=by.get('visual-render-'+k);
+  req(formRecord(v,k)&&hash(v.saved_sha256)&&eq(v.rich,rich(k,tokens[0]))&&v.saved===rich(k,tokens[0]).text,'VISUAL_SAVE:'+k);
+  req(formRecord(vr,k)&&hash(vr.saved_sha256)&&vr.saved_sha256===v?.saved_sha256&&eq(vr.rich,rich(k,tokens[0])),'VISUAL_REOPEN:'+k);
+  req(formRecord(vc,k)&&hash(vc.saved_sha256)&&vc.saved_sha256===vr?.saved_sha256&&eq(vc.actual,rich(k,fixed[0]))&&eq(vc.manual,rich(k,fixed[0]))&&vc.stored_unchanged===true&&vc.aborted===(k==='notification'?1:0),'VISUAL_CONSUMPTION:'+k);entry(vc);
+  for(const mode of ['text','visual'])for(const which of ['native','jalali']){const c=by.get(`keyboard-${mode}-${which}-${k}`);req(formRecord(c,k)&&keyboardOK(c,k,mode,which),'KEYBOARD:'+mode+':'+which+':'+k);}
+  let before=full(k,Array(15).fill('xx'));
+  const setup=by.get('text-setup-'+k);req(formRecord(setup,k)&&setup.actual_text===before,'TEXT_SETUP:'+k);
+  for(let i=0;i<14;i++){const c=by.get(`select-${k}-${i}`),start=before.indexOf('xx'),want=before.slice(0,start)+tokens[i]+before.slice(start+2);req(c?.editor===k&&c.mode==='JOINED'&&c.label===labels[i]&&c.token===tokens[i]&&c.before===before&&c.start===start&&c.actual_text===want&&c.actual_matches===true,'SELECTION:'+k+':'+i);before=want;}
+  const final=by.get('native-final-insertion-'+k),saved=by.get('text-save-'+k),reopen=by.get('text-reopen-'+k),render=by.get('saved-render-'+k);
+  req(formRecord(final,k)&&final.actual_text===body(k),'NATIVE_FINAL:'+k);
+  req(formRecord(saved,k)&&saved.saved===body(k)&&hash(saved.saved_sha256),'TEXT_SAVE:'+k);
+  req(formRecord(reopen,k)&&reopen.saved===body(k)&&hash(reopen.saved_sha256)&&reopen.saved_sha256===saved?.saved_sha256,'TEXT_REOPEN:'+k);
+  req(formRecord(render,k)&&hash(render.saved_sha256)&&render.saved_sha256===reopen?.saved_sha256&&render.stored_unchanged===true&&render.aborted===(k==='notification'?1:0)&&render.manual_invalid==='Invalid={pgr_jdate_updated}|Date={pgr_jdate_field_2}|Missing=[]','TEXT_RENDER_IDENTITY:'+k);
+  req(outputOK(k,render?.actual,render?.full_actual,fixed,render?.clock,k==='conditional'?'special':'ordinary')&&outputOK(k,render?.manual,render?.full_manual,fixed,render?.clock,k==='conditional'?'special':'ordinary'),'FULL_RENDER:'+k);entry(render);
+ }
+ const fields=r?.other_fields;const validFields=Array.isArray(fields)&&eq(fields.map(f=>f.id),[7,8,9])&&fields[0].label==='Other visit'&&['مسیر A\\B','مسیر AB'].includes(fields[1].label)&&fields[2].label==='مسیر AB';
+ req(validFields,'PERSISTED_LABEL_IDENTITY');
+ const other=validFields?[...pairs.slice(0,12),...fields.map(f=>[`تاریخ جلالی فیلد «${f.label}» (شناسه ${f.id})`,`{pgr_jdate_field_${f.id}}`])]:[];
+ for(const k of ['notification','default']){const c=by.get('other-form-'+k),l=by.get('label-probe-'+k);req(c?.editor===k&&c.form_id===r.other_form_id&&eq(c.fields,fields)&&eq(c.options,other)&&eq(c.catalog,other)&&validCatalog(c.native_catalog)&&[8,9].every(i=>c.native_catalog.some(x=>x.value.endsWith(':'+i+'}'))),'OTHER_CATALOG:'+k);req(l?.editor===k&&l.form_id===r.other_form_id&&eq(l.fields,fields)&&eq(l.witnesses,other.slice(-2).map(([label,token])=>({label,token,actual:'LEFT '+token+' RIGHT'}))),'LABEL_SEARCH:'+k);}
+ req(by.get('form-switch-back')?.form_id===r?.form_id&&eq(by.get('form-switch-back')?.options,pairs),'FORM_SWITCH');
+ for(const k of ['default','conditional']){const c=by.get('confirmation-type-'+k);req(c?.editor===k&&c.stored_unchanged===true&&eq(c.types,['message','page','redirect','message']),'CONFIRMATION_TYPE:'+k);}
+ for(const [s,loc] of Object.entries(locales)){const c=by.get('locale-setup-'+s),[site,user]=loc.split('/');req(c?.site===site&&c.user===user&&c.observed?.site===site&&c.observed?.user===user,'LOCALE_SETUP:'+s);for(const k of ['notification','default']){const w=by.get(s+'-'+k);req(w?.editor===k&&w.locales===loc&&w.actual_text===nativeText&&eq(w.options,site==='fa_IR'?pairs:[]),'LOCALE_EDITOR:'+s+':'+k);}}
+ for(const [name,k,student] of [['submit-ordinary-ordinary','default','ordinary'],['submit-ordinary-special','conditional','special'],['submit-ajax-special','conditional','special']]){const c=by.get(name),e=c?.persisted;let first=[];const valid=e&&Number(e.id)===Number(c.entry_id)&&Number(e.form_id)===r.form_id&&e['1']===student&&e['2']==='2026-03-20'&&e['4']==='2026-03-23'&&(e.payment_date==null||e.payment_date==='')&&[e.date_created,e.date_updated].every(x=>typeof x==='string'&&/^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}$/.test(x)&&Number.isFinite(Date.parse(x.replace(' ','T')+'Z')));if(valid)first=[...dateParts(Date.parse(e.date_created.replace(' ','T')+'Z')),...dateParts(Date.parse(e.date_updated.replace(' ','T')+'Z')),'','',''];req(formRecord(c,k)&&hash(c.saved_sha256)&&c.saved_sha256===by.get('text-reopen-'+k)?.saved_sha256&&valid&&outputOK(k,c.actual,c.full_actual,first,c.clock,student),'SUBMISSION:'+name);entry(c);}
+ req(new Set(seenEntries).size===seenEntries.length&&seenEntries.length===9,'DISTINCT_ENTRIES');
+ const clean=new Set((r?.fixture_cleanup??[]).filter(c=>c.status==='PASS').map(c=>c.name));
+ req([r?.form_id,r?.other_form_id].every(i=>clean.has('form-'+i)&&clean.has('entries-discover-'+i)&&clean.has('entries-empty-'+i))&&[r?.page_ids?.ordinary,r?.page_ids?.ajax].every(i=>clean.has('page-'+i))&&seenEntries.every(i=>clean.has('entry-'+i)),'CLEANUP_RESOURCE_READBACK');
+ return {status:issues.length?'NOT_PROVEN':'PASS',issues};
+}

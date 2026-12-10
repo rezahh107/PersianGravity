@@ -14,6 +14,22 @@ $fail = static function ( $ok, $code ) {
 		throw new RuntimeException( $code );
 	}
 };
+require_once __DIR__ . '/g011-picker-fixture-ownership.php';
+$token = pgr12_fixture_token( getenv( 'PGR12_FIXTURE_TOKEN' ) );
+if ( 'baseline' === $mode ) {
+	$fail( array() === pgr12_fixture_forms( $token ) && array() === pgr12_fixture_pages( $token ), 'PGR12_FIXTURE_COLLISION' );
+	echo wp_json_encode( pgr12_fixture_state() );
+	return;
+}
+if ( 'state' === $mode ) {
+	echo wp_json_encode( pgr12_fixture_state() );
+	return;
+}
+if ( 'cleanup' === $mode ) {
+	$baseline = json_decode( getenv( 'PGR12_BASELINE' ), true, 32, JSON_THROW_ON_ERROR );
+	echo wp_json_encode( pgr12_fixture_cleanup( $token, $baseline ) );
+	return;
+}
 if ( 'setup' === $mode ) {
 	$fail( 'fa_IR' === get_locale() && PGR_Module_Registry::is_enabled( 'jalali_presentation' ), 'PGR12_LOCALE_MODULE' );
 	$fields = array(
@@ -22,13 +38,17 @@ if ( 'setup' === $mode ) {
 		array( 'id' => 3, 'type' => 'pgr_jalali_date', 'label' => 'Already Jalali' ),
 		array( 'id' => 4, 'type' => 'date', 'label' => 'Visit', 'dateType' => 'datepicker', 'dateFormat' => 'mdy' ),
 	);
-	$id = GFAPI::add_form( array( 'title' => 'PGR12 synthetic picker', 'fields' => $fields ) );
+	$id = GFAPI::add_form( array( 'title' => pgr12_fixture_title( $token, 'picker' ), 'fields' => $fields ) );
 	$fail( is_int( $id ) && $id > 0, 'PGR12_FORM' );
-	$other = GFAPI::add_form( array( 'title' => 'PGR12 synthetic other form', 'fields' => array(
+	$fail( pgr12_fixture_title( $token, 'picker' ) === ( GFAPI::get_form( $id )['title'] ?? null ), 'PGR12_FORM_OWNERSHIP' );
+	$other = GFAPI::add_form( array( 'title' => pgr12_fixture_title( $token, 'other form' ), 'fields' => array(
 		array( 'id' => 1, 'type' => 'text', 'label' => 'Probe name' ),
 		array( 'id' => 7, 'type' => 'date', 'label' => 'Other visit', 'dateType' => 'datepicker', 'dateFormat' => 'mdy' ),
+		array( 'id' => 8, 'type' => 'date', 'label' => 'مسیر A\\B', 'dateType' => 'datepicker', 'dateFormat' => 'mdy' ),
+		array( 'id' => 9, 'type' => 'date', 'label' => 'مسیر AB', 'dateType' => 'datepicker', 'dateFormat' => 'mdy' ),
 	) ) );
 	$fail( is_int( $other ) && $other > 0, 'PGR12_OTHER_FORM' );
+	$fail( pgr12_fixture_title( $token, 'other form' ) === ( GFAPI::get_form( $other )['title'] ?? null ), 'PGR12_OTHER_FORM_OWNERSHIP' );
 	$configure = static function ( $form_id ) use ( $fail ) {
 		$form = GFAPI::get_form( $form_id );
 		$form['notifications'] = array(
@@ -58,10 +78,11 @@ if ( 'setup' === $mode ) {
 	$pages = array();
 	foreach ( array( 'ordinary' => 'false', 'ajax' => 'true' ) as $kind => $ajax ) {
 		$page_id = wp_insert_post( array(
-			'post_title' => 'PGR12 synthetic ' . $kind, 'post_status' => 'publish', 'post_type' => 'page',
+			'post_title' => pgr12_fixture_title( $token, $kind ), 'post_status' => 'publish', 'post_type' => 'page',
 			'post_content' => '[gravityform id="' . $id . '" title="false" description="false" ajax="' . $ajax . '"]',
 		) );
 		$fail( is_int( $page_id ) && $page_id > 0, 'PGR12_PAGE' );
+		$fail( pgr12_fixture_title( $token, $kind ) === get_post( $page_id )->post_title, 'PGR12_PAGE_OWNERSHIP' );
 		$pages[ $kind ] = array( 'id' => $page_id, 'url' => get_permalink( $page_id ) );
 	}
 	$admin = get_user_by( 'login', 'runtime_admin' );
@@ -75,9 +96,21 @@ if ( 'setup' === $mode ) {
 }
 $form = GFAPI::get_form( $id );
 $fail( is_array( $form ) && (int) $form['id'] === $id, 'PGR12_READ_FORM' );
+$fail( in_array( $form['title'] ?? null, array( pgr12_fixture_title( $token, 'picker' ), pgr12_fixture_title( $token, 'other form' ) ), true ), 'PGR12_READ_OWNERSHIP' );
+if ( 'fields' === $mode ) {
+	$fields = array();
+	foreach ( $form['fields'] as $field ) {
+		if ( $field instanceof GF_Field_Date && 'date' === $field->type ) {
+			$fields[] = array( 'id' => (int) $field->id, 'label' => (string) $field->label );
+		}
+	}
+	echo wp_json_encode( $fields );
+	return;
+}
 if ( 'read' === $mode ) {
 	echo wp_json_encode( array(
 		'id' => (int) $form['id'],
+		'record_ids' => array( 'notification' => $form['notifications']['pgr12notify']['id'], 'default' => $form['confirmations']['pgr12default']['id'], 'conditional' => $form['confirmations']['pgr12conditional']['id'] ),
 		'notification' => $form['notifications']['pgr12notify']['message'],
 		'notification_inactive' => empty( $form['notifications']['pgr12notify']['isActive'] ),
 		'default' => $form['confirmations']['pgr12default']['message'],
@@ -153,12 +186,18 @@ $manual = 'PGR12_' . strtoupper( $kind ) . '|{pgr_jdate_created}|{pgr_jdate_crea
 	. '{pgr_jdate_payment}|{pgr_jdate_payment_date}|{pgr_jdate_payment_time}|'
 	. '{pgr_jdate_today}|{pgr_jdate_today_date}|{pgr_jdate_today_time}|'
 	. '{pgr_jdate_field_2}|{pgr_jdate_field_4}|{Probe name:1}|END';
+if ( 'rich' === getenv( 'PGR12_RENDER_VARIANT' ) ) {
+	$manual = '<p><strong>LEFT </strong>{pgr_jdate_created}<em> RIGHT</em></p><p>TAIL-' . $kind . '</p>';
+}
 $manual_output = GFCommon::replace_variables( $manual, $form, $entry );
 $invalid = array_replace( $entry, array( 'date_updated' => '2026-02-30 12:00:00', '2' => '02/30/2026', 'payment_date' => null ) );
 $manual_invalid = GFCommon::replace_variables( 'Invalid={pgr_jdate_updated}|Date={pgr_jdate_field_2}|Missing=[{pgr_jdate_payment}]', $form, $invalid );
 $fail( $before_form === GFAPI::get_form( $id ) && $before_entry === GFAPI::get_entry( $entry_id ), 'PGR12_RENDER_MUTATION' );
 echo wp_json_encode( array(
 	'entry_id' => $entry_id, 'kind' => $kind, 'output' => $output,
+	'form_id' => $id,
+	'record_id' => 'notification' === $kind ? $form['notifications']['pgr12notify']['id'] : $form['confirmations'][ 'conditional' === $kind ? 'pgr12conditional' : 'pgr12default' ]['id'],
+	'saved_sha256' => hash( 'sha256', 'notification' === $kind ? $form['notifications']['pgr12notify']['message'] : $form['confirmations'][ 'conditional' === $kind ? 'pgr12conditional' : 'pgr12default' ]['message'] ),
 	'manual_output' => $manual_output, 'manual_invalid' => $manual_invalid,
 	'aborted' => count( $captured ), 'unchanged' => true,
 	'locale' => get_locale(), 'timezone' => wp_timezone_string(),

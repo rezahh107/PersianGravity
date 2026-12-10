@@ -1,6 +1,8 @@
 // PGR-12 candidate: real host picker -> native save -> independent GFAPI readback -> native consumption.
 import fs from 'node:fs';
 import path from 'node:path';
+import { createHash, randomUUID } from 'node:crypto';
+import { keyboardPicker, richProjection } from './g011-picker-observations.mjs';
 import { execFileSync } from 'node:child_process';
 import { chromium } from 'playwright';
 
@@ -14,14 +16,18 @@ if (wp !== '/tmp/wu008-wordpress' || !cli || !artifact || !head ||
   throw Error('PGR12_HOST');
 }
 const out = path.join(artifact, 'g011-native-picker.json');
-const report = { head, gf: manifest.versions.gravityforms, cases: [], cleanup: 'NOT_RUN', status: 'NOT_PROVEN' };
+const report = { head, gf: manifest.versions.gravityforms, run_id:process.env.GITHUB_RUN_ID ?? null, run_attempt:process.env.GITHUB_RUN_ATTEMPT ?? null, cases: [], cleanup: 'NOT_RUN', status: 'NOT_PROVEN' };
 const check = (condition, reason) => { if (!condition) throw Error(reason); };
+const productCheck = (condition, reason) => { if (!condition) {const e=Error(reason);e.productObservation=true;throw e;} };
 const wpcli = (args, env = {}) => execFileSync('php', [cli, '--path=' + wp, ...args], {
   encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'], timeout: 60000, env: { ...process.env, ...env }
 }).trim();
 const php = code => wpcli(['eval', code]);
-const runtime = (mode, id = 0, kind = '') => JSON.parse(wpcli(['eval-file', path.resolve('tests/real-integration/g011-picker-runtime.php')], {
-  PGR12_MODE: mode, PGR12_FORM_ID: String(id), PGR12_RECORD_KIND: kind
+const fixtureToken = randomUUID().replaceAll('-', '');
+let sharedBaseline;
+const runtime = (mode, id = 0, kind = '', variant = '') => JSON.parse(wpcli(['eval-file', path.resolve('tests/real-integration/g011-picker-runtime.php')], {
+  PGR12_MODE: mode, PGR12_FORM_ID: String(id), PGR12_RECORD_KIND: kind,
+  PGR12_FIXTURE_TOKEN: fixtureToken, PGR12_BASELINE: JSON.stringify(sharedBaseline ?? null), PGR12_RENDER_VARIANT: variant
 }));
 const editor = '_gform_setting_message';
 const group = 'تاریخ‌های جلالی';
@@ -33,7 +39,8 @@ const system = [
   ['تاریخ و ساعت فعلی','{pgr_jdate_today}'], ['تاریخ امروز','{pgr_jdate_today_date}'], ['ساعت فعلی','{pgr_jdate_today_time}']
 ];
 const expected = [...system, ['تاریخ جلالی فیلد «Visit» (شناسه 2)','{pgr_jdate_field_2}'], ['تاریخ جلالی فیلد «Visit» (شناسه 4)','{pgr_jdate_field_4}']];
-const other = [...system, ['تاریخ جلالی فیلد «Other visit» (شناسه 7)','{pgr_jdate_field_7}']];
+let other;
+let otherFields;
 const records = ['notification', 'default', 'conditional'];
 const localeScenarios = [
   {name:'english-site-persian-admin',site:'en_US',user:'fa_IR',locale:'en_US/fa_IR',options:[]},
@@ -44,10 +51,11 @@ const submissionScenarios = [{mode:'ordinary',name:'ordinary',kind:'default'},{m
 const requiredCases = [
   ...records.flatMap(kind => [
     'disabled-native-'+kind,'inventory-'+kind,'native-order-'+kind,'visual-save-'+kind,'visual-reopen-'+kind,
-    'rtl-'+kind,'text-setup-'+kind,...expected.map((_,i)=>'select-'+kind+'-'+i),
+    'rtl-'+kind,'visual-render-'+kind,'keyboard-text-native-'+kind,'keyboard-text-jalali-'+kind,
+    'keyboard-visual-native-'+kind,'keyboard-visual-jalali-'+kind,'text-setup-'+kind,...expected.map((_,i)=>'select-'+kind+'-'+i),
     'native-final-insertion-'+kind,'text-save-'+kind,'text-reopen-'+kind,'saved-render-'+kind
   ]),
-  'other-form-notification','other-form-default','form-switch-back',
+  'other-form-notification','other-form-default','label-probe-notification','label-probe-default','form-switch-back',
   'confirmation-type-default','confirmation-type-conditional',
   ...localeScenarios.flatMap(s=>['locale-setup-'+s.name,s.name+'-notification',s.name+'-default']),
   ...submissionScenarios.map(s=>'submit-'+s.mode+'-'+s.name)
@@ -61,9 +69,11 @@ const plain = async (page, html) => page.evaluate(s => new DOMParser().parseFrom
 let fixture, browser, page, context, stage = 'SETUP', failure = false;
 let operation = 'SETUP', detail = {};
 const outcomes = new Map();
-const observer = path.join(wp,'wp-content/mu-plugins/pgr12-picker-locale-observer.php');
+const observer = path.join(wp,'wp-content/mu-plugins/pgr12-picker-locale-observer-'+fixtureToken+'.php');
 let observerInstalled = false;
-const record = (name, evidence = {}) => report.cases.push({ name, status: 'PASS', ...evidence });
+const record = (name, evidence = {}) => report.cases.push({ name, status: 'PASS', operation, ...evidence });
+const contentHash = value => createHash('sha256').update(value, 'utf8').digest('hex');
+const recordId = kind => ({notification:'pgr12notify',default:'pgr12default',conditional:'pgr12conditional'})[kind];
 // Do not echo arbitrary Playwright messages, DOM, URLs, credentials or raw CLI output.
 // Record fixed operation names and bounded synthetic control observations instead.
 const reason = error => {
@@ -92,9 +102,11 @@ const attempt = async (name, action, dependencies = []) => {
     return true;
   } catch (error) {
     const code = reason(error);
-    const status = /^[A-Z0-9_]+$/.test(error.message) ? 'FAIL' : 'NOT_PROVEN';
+    // A harness/identity/setup error is not an observed product defect.
+    const status = error.productObservation === true ? 'FAIL' : 'NOT_PROVEN';
+    const category = error.productObservation === true ? 'OBSERVED_PRODUCT_MISMATCH' : code === 'TIMEOUT' || code === 'AMBIGUOUS_LOCATOR' ? 'OBSERVATION_INCOMPLETE' : 'HARNESS_OR_CONTRACT_UNRESOLVED';
     outcomes.set(name,status);
-    report.cases.push({name,status,operation,reason:code,...detail});
+    report.cases.push({name,status,operation,category,reason:code,...detail});
     failure = true;
     return false;
   }
@@ -107,7 +119,7 @@ const setSite = value => value && value !== 'en_US'
 const setUser = value => wpcli(['user','meta','update',String(fixture.admin),'locale',value || '']);
 const selectText = async (textarea, start, end) => textarea.evaluate((el, bounds) => { el.focus(); el.setSelectionRange(bounds[0],bounds[1]); }, [start,end]);
 const selector = 'button[data-value]';
-const nativeValues = async dropdown => (await dropdown.locator(selector).evaluateAll(els => els.map(e => e.getAttribute('data-value')))).filter(v => !v.startsWith('{pgr_jdate_'));
+const nativeCatalog = async dropdown => dropdown.locator(selector).evaluateAll(els => els.filter(e=>!e.getAttribute('data-value').startsWith('{pgr_jdate_')).map(e=>({value:e.getAttribute('data-value'),label:e.innerText.trim(),group:e.closest('li.gform-dropdown__group')?.querySelector('.gform-dropdown__group-text')?.innerText.trim() ?? ''})));
 async function open(kind, id = fixture.id) {
   const url = new URL('admin.php', manifest.admin_url);
   url.search = new URLSearchParams({ page:'gf_edit_forms',view:'settings',subview:kind === 'notification' ? 'notification' : 'confirmation',
@@ -133,7 +145,8 @@ async function inventory(ui, list) {
   if (list.length) {
     await menu.getByText(group,{exact:true}).waitFor({state:'visible'});
     const actual = await menu.locator(selector).evaluateAll(els => els.filter(e => e.getAttribute('data-value').startsWith('{pgr_jdate_')).map(e => [e.innerText.trim(),e.getAttribute('data-value')]));
-    check(JSON.stringify(actual) === JSON.stringify(list),'INVENTORY_LABEL_TOKEN_ORDER');
+    detail.actual_options=actual;
+    productCheck(JSON.stringify(actual) === JSON.stringify(list),'INVENTORY_LABEL_TOKEN_ORDER');
     // Playwright evaluates has relative to each candidate group, not the
     // document. A dropdown-scoped inner locator cannot match its own ancestor.
     const owned = menu.locator('li.gform-dropdown__group').filter({
@@ -147,7 +160,9 @@ async function inventory(ui, list) {
     await menu.locator(selector).first().waitFor({state:'visible'});
     check(await menu.getByText(group,{exact:true}).count() === 0 && await menu.locator('button[data-value^="{pgr_jdate_"]').count() === 0,'INELIGIBLE_GROUP_LEAK');
   }
-  const values = await nativeValues(menu);
+  const catalog = await nativeCatalog(menu);
+  const values = catalog.map(x=>x.value);
+  ui.nativeCatalog = catalog;
   await ui.trigger.click();
   await menu.locator('input[id^="gform-dropdown-mt-search-"]').waitFor({state:'hidden'});
   return values;
@@ -186,16 +201,19 @@ async function choose(ui,label,token,keyboard = false) {
   else await option.click();
   await search.waitFor({state:'hidden'});
 }
-async function save(kind, expectedText) {
+async function save(kind, expectedText, expectedRich = null) {
   operation = 'NATIVE_SAVE';
   const save = page.locator('#gform-settings-save');
   await Promise.all([page.waitForNavigation({waitUntil:'domcontentloaded'}),save.click()]);
   operation = 'GFAPI_READBACK';
   const read = runtime('read',fixture.id);
-  check(read.id === fixture.id && await plain(page,read[kind]) === expectedText,'NATIVE_SAVE_READBACK');
+  const actualText=expectedRich?(await richProjection(page,read[kind])).text:await plain(page,read[kind]);
+  check(read.id === fixture.id && actualText === expectedText,'NATIVE_SAVE_READBACK');
+  if(expectedRich)check(JSON.stringify(await richProjection(page,read[kind]))===JSON.stringify(expectedRich),'NATIVE_SAVE_RICH_READBACK');
   check(read.notification_inactive && read.confirmation_type === 'message' && read.conditional_type === 'message','FIXTURE_RECORD_PRESERVATION');
   check(read.conditional_logic?.rules?.[0]?.fieldId == 1 && read.conditional_logic?.rules?.[0]?.value === 'special','CONDITIONAL_LOGIC_PRESERVATION');
-  return {editor:kind,form_id:fixture.id,saved:expectedText};
+  check(read.record_ids[kind]===recordId(kind),'SAVED_RECORD_ID');
+  return {editor:kind,form_id:fixture.id,record_id:read.record_ids[kind],saved:actualText,saved_sha256:contentHash(read[kind])};
 }
 const dateParts = (ms, dateOnly = false, zone = 'Asia/Tehran') => {
   const options = {timeZone:zone,calendar:'persian',numberingSystem:'arabext',year:'numeric',month:'2-digit',day:'2-digit'};
@@ -208,24 +226,34 @@ const fixed = ['۱۴۰۵/۰۱/۰۱، ۰۱:۰۰','۱۴۰۵/۰۱/۰۱','۰۱:۰۰'
   '۱۴۰۵/۰۱/۰۲، ۱۲:۳۰','۱۴۰۵/۰۱/۰۲','۱۲:۳۰',
   '۱۴۰۵/۰۱/۰۳، ۱۳:۴۵','۱۴۰۵/۰۱/۰۳','۱۳:۴۵'];
 function renderedValues(kind,text,source,t0,t1,expectedName) {
-  const matches = text.match(new RegExp(marker(kind) + '\\|[^\\n]*?\\|END','g')) || [];
-  check(matches.length === 1,'RENDER_RECORD_IDENTITY');
-  const actual = matches[0].split('|').slice(1,-1);
+  const parts = text.trim().split('|');
+  check(parts[0] === marker(kind) && parts.at(-1) === 'END' && parts.length === 17,'RENDER_FULL_RECORD_IDENTITY');
+  const actual = parts.slice(1,-1);
   check(actual.length === 15,'RENDER_VALUE_COUNT');
   check(actual.slice(0,9).every((x,i)=>x===source[i]),'DISTINCT_SOURCE_VALUE');
-  const todayBefore = dateParts(t0), todayAfter = dateParts(t1);
-  check(actual.slice(9,12).every((x,i)=>x===todayBefore[i]||x===todayAfter[i]),'TODAY_BOUNDED_ORACLE');
+  check(Number.isSafeInteger(t0)&&Number.isSafeInteger(t1)&&t1>=t0&&t1-t0<=120000,'CLOCK_WINDOW');
+  const candidates=[];
+  for(let t=Math.floor(t0/60000)*60000;t<=t1;t+=60000)candidates.push(dateParts(t));
+  check(actual.slice(9,12).every((x,i)=>candidates.some(c=>c[i]===x)),'TODAY_BOUNDED_ORACLE');
   check(actual[12] === '۱۴۰۴/۱۲/۲۹' && actual[13] === '۱۴۰۵/۰۱/۰۳' && actual[14] === expectedName,'FIELD_ID_AND_NATIVE_VALUE');
   return actual;
 }
 try {
+  sharedBaseline = runtime('baseline');
+  check(sharedBaseline.effective_locale==='fa_IR' && sharedBaseline.module===true,'BASELINE_STATE');
   fixture = runtime('setup');
+  otherFields=runtime('fields',fixture.other);
+  check(JSON.stringify(otherFields.map(f=>f.id))==='[7,8,9]' && otherFields[0].label==='Other visit','OTHER_FIELDS_IDENTITY');
+  other=[...system,...otherFields.map(f=>['تاریخ جلالی فیلد «'+f.label+'» (شناسه '+f.id+')','{pgr_jdate_field_'+f.id+'}'])];
+  report.other_fields=otherFields;
   // Read-only observation of the actual admin request; no picker substitution.
   fs.mkdirSync(path.dirname(observer),{recursive:true});
-  fs.writeFileSync(observer,"<?php\nadd_action('admin_head',static function(){if(!in_array((int)rgget('id'),array("+fixture.id+","+fixture.other+"),true)||!in_array(GFForms::get_page(),array('notification_edit','confirmation'),true))return;echo '<meta name=\"pgr12-effective-locales\" content=\"'.esc_attr(get_locale().'/'.determine_locale()).'\">';});\n",{flag:'wx'});
-  observerInstalled = true;
+  check(!fs.existsSync(observer),'OBSERVER_COLLISION');
+  observerInstalled = true; // owns only this invocation's unique path, including partial write
+  try { fs.writeFileSync(observer,"<?php\nadd_action('admin_head',static function(){if(!in_array((int)rgget('id'),array("+fixture.id+","+fixture.other+"),true)||!in_array(GFForms::get_page(),array('notification_edit','confirmation'),true))return;echo '<meta name=\"pgr12-effective-locales\" content=\"'.esc_attr(get_locale().'/'.determine_locale()).'\">';});\n",{flag:'wx'}); } catch(e) { if(e.code==='EEXIST')observerInstalled=false; throw e; }
   report.form_id = fixture.id;
   report.other_form_id = fixture.other;
+  report.page_ids=Object.fromEntries(Object.entries(fixture.pages).map(([kind,p])=>[kind,p.id]));
   browser = await chromium.launch({headless:true});
   report.chromium = browser.version();
   context = await browser.newContext({viewport:{width:1280,height:900}});
@@ -245,13 +273,14 @@ try {
       operation = 'DISABLED_EDITOR';
       const ui = await open(kind);
       baseline[kind] = await inventory(ui,[]);
+      baseline[kind+'-catalog']=ui.nativeCatalog;
       check(baseline[kind].includes(native),'NATIVE_BASELINE');
       await ui.textarea.fill('LEFT xx RIGHT');
       await selectText(ui.textarea,5,7);
       await ui.trigger.click();
       await ui.dropdown.locator('button[data-value="' + native + '"]').click();
       check(await ui.textarea.inputValue() === 'LEFT '+native+' RIGHT','NATIVE_SELECTION');
-      return {editor:kind,native_count:baseline[kind].length};
+      return {editor:kind,native_count:baseline[kind].length,native_catalog:baseline[kind+'-catalog'],actual_text:await ui.textarea.inputValue()};
     });
   }
   stage = 'ENABLE_MODULE';
@@ -261,12 +290,13 @@ try {
       operation = 'OPEN_EDITOR';
       const ui = await open(kind);
       const values = await inventory(ui,expected);
-      return {editor:kind,form_id:fixture.id,group,options:expected,native_count:values.length,native_values:values};
+      return {editor:kind,form_id:fixture.id,group,options:expected,native_count:values.length,native_values:values,native_catalog:ui.nativeCatalog};
     });
     await attempt('native-order-'+kind,async()=>{
       const witness = report.cases.find(c=>c.name==='inventory-'+kind && c.status==='PASS');
       check(JSON.stringify(witness.native_values) === JSON.stringify(baseline[kind]),'NATIVE_ORDER_CHANGE');
-      return {editor:kind,native_count:baseline[kind].length};
+      check(JSON.stringify(witness.native_catalog)===JSON.stringify(baseline[kind+'-catalog']),'NATIVE_CATALOG_CHANGE');
+      return {editor:kind,native_count:baseline[kind].length,before:baseline[kind+'-catalog'],after:witness.native_catalog};
     },['inventory-'+kind,'disabled-native-'+kind]);
     await attempt('rtl-'+kind,async()=>{
       operation='RTL_NATIVE_MENU';
@@ -303,25 +333,60 @@ try {
       await ui.trigger.click();
       return {editor:kind,rtl:witness};
     });
+    const richText = value => ({paragraphs:['LEFT '+value+' RIGHT','TAIL-'+kind],bold:['LEFT'],italic:['RIGHT'],text:'LEFT '+value+' RIGHTTAIL-'+kind});
+    const richCheck = async (html,value) => {
+      const observed=await richProjection(page,html);
+      detail.rich=observed;
+      productCheck(JSON.stringify(observed)===JSON.stringify(richText(value)),'RICH_SEMANTICS');
+      return observed;
+    };
     await attempt('visual-save-'+kind,async()=>{
-      operation = 'OPEN_VISUAL_EDITOR';
+      operation = 'OPEN_RICH_VISUAL_EDITOR';
       const ui = await open(kind);
+      await ui.textarea.fill('<p><strong>LEFT </strong>xx<em> RIGHT</em></p><p>TAIL-'+kind+'</p>');
       await page.locator('#'+editor+'-tmce').click();
       const editable = page.frameLocator('#'+editor+'_ifr').locator('body');
       await editable.waitFor({state:'visible'});
-      await editable.fill('LEFT xx RIGHT');
-      await editable.evaluate(el=>{ const range=el.ownerDocument.createRange();const node=el.ownerDocument.createTreeWalker(el,4).nextNode();range.setStart(node,5);range.setEnd(node,7);const s=el.ownerDocument.getSelection();s.removeAllRanges();s.addRange(range); });
+      await editable.evaluate(el=>{
+        const walker=el.ownerDocument.createTreeWalker(el,4);let node;
+        while((node=walker.nextNode()) && node.nodeValue!=='xx'){}
+        if(!node)throw Error('RICH_SENTINEL_MISSING');
+        const range=el.ownerDocument.createRange();range.selectNodeContents(node);
+        const s=el.ownerDocument.getSelection();s.removeAllRanges();s.addRange(range);
+      });
       await choose(ui,expected[0][0],expected[0][1]);
-      operation = 'VISUAL_SELECTION';
-      check((await editable.innerText()).trim() === 'LEFT '+expected[0][1]+' RIGHT','VISUAL_SELECTION');
-      return await save(kind,'LEFT '+expected[0][1]+' RIGHT');
+      operation='VISUAL_SEMANTICS';
+      await richCheck(await editable.innerHTML(),expected[0][1]);
+      const witness=await save(kind,richText(expected[0][1]).text,richText(expected[0][1]));
+      const saved=runtime('read',fixture.id);
+      return {...witness,rich:await richCheck(saved[kind],expected[0][1])};
     });
     await attempt('visual-reopen-'+kind,async()=>{
       operation = 'REOPEN_VISUAL_SAVE';
       const textUI = await open(kind);
-      check(await plain(page,await textUI.textarea.inputValue()) === 'LEFT '+expected[0][1]+' RIGHT','VISUAL_REOPEN');
-      return {editor:kind};
+      const rich=await richCheck(await textUI.textarea.inputValue(),expected[0][1]);
+      const read=runtime('read',fixture.id);
+      const hash=contentHash(read[kind]);
+      check(hash===report.cases.find(c=>c.name==='visual-save-'+kind).saved_sha256,'VISUAL_SAVED_IDENTITY');
+      return {editor:kind,form_id:fixture.id,record_id:read.record_ids[kind],saved_sha256:hash,rich};
     },['visual-save-'+kind]);
+    await attempt('visual-render-'+kind,async()=>{
+      operation='VISUAL_SAME_STATE_RENDER';
+      const rendered=runtime('render',fixture.id,kind,'rich');
+      check(rendered.form_id===fixture.id && rendered.record_id===recordId(kind) && rendered.saved_sha256===report.cases.find(c=>c.name==='visual-reopen-'+kind).saved_sha256 && rendered.unchanged && rendered.locale==='fa_IR' && rendered.timezone==='Asia/Tehran' && rendered.aborted===(kind==='notification'?1:0),'VISUAL_RENDER_IDENTITY');
+      const actual=await richCheck(rendered.output,fixed[0]);
+      const manual=await richCheck(rendered.manual_output,fixed[0]);
+      return {editor:kind,form_id:fixture.id,record_id:rendered.record_id,saved_sha256:rendered.saved_sha256,entry_id:rendered.entry_id,actual,manual,aborted:rendered.aborted,stored_unchanged:rendered.unchanged};
+    },['visual-reopen-'+kind]);
+    for(const mode of ['text','visual']) for(const which of ['native','jalali']) {
+      await attempt('keyboard-'+mode+'-'+which+'-'+kind,async()=>{
+        operation='KEYBOARD_PATH';
+        const ui=await open(kind);
+        const pair=which==='native'?['Probe name',native]:expected[0];
+        const witness=await keyboardPicker(page,ui,editor,mode,pair,progress=>{detail.keyboard=progress;});
+        return {editor:kind,form_id:fixture.id,record_id:recordId(kind),mode,which,...witness};
+      });
+    }
     let textUI, value, joined = false;
     const init = await attempt('text-setup-'+kind,async()=>{
       operation = 'OPEN_TEXT_EDITOR';
@@ -329,7 +394,7 @@ try {
       value = marker(kind)+'|'+Array(tokens.length).fill('xx').join('|')+'|END';
       await textUI.textarea.fill(value);
       joined = true;
-      return {editor:kind};
+      return {editor:kind,form_id:fixture.id,record_id:recordId(kind),actual_text:await textUI.textarea.inputValue()};
     });
     const selectionNames = [];
     for (let i=0;i<expected.length;i++) {
@@ -357,7 +422,7 @@ try {
         detail.actual_matches=actual===want;
         check(actual===want,'TEXT_SELECTION');
         value=actual;
-        return {editor:kind,label,token,mode:joined?'JOINED':'ISOLATED',actual_matches:true};
+        return {editor:kind,label,token,mode:joined?'JOINED':'ISOLATED',actual_matches:true,before,start,actual_text:actual};
       });
       if (!ok) joined=false;
     }
@@ -374,26 +439,48 @@ try {
       await search.press('End');
       await textUI.dropdown.locator('button[data-value="' + native + '"]').click();
       check(await textUI.textarea.inputValue() === body(kind),'NATIVE_FINAL_INSERTION');
-      return {editor:kind};
+      return {editor:kind,form_id:fixture.id,record_id:recordId(kind),actual_text:await textUI.textarea.inputValue()};
     },['text-setup-'+kind,...selectionNames]);
     await attempt('text-save-'+kind,async()=>await save(kind,body(kind)),['native-final-insertion-'+kind]);
     await attempt('text-reopen-'+kind,async()=>{
       operation='TEXT_REOPEN';
       const reopened=await open(kind);
       check(await plain(page,await reopened.textarea.inputValue()) === body(kind),'TEXT_REOPEN');
-      return {editor:kind};
+      const saved=runtime('read',fixture.id);
+      const hash=contentHash(saved[kind]);
+      check(hash===report.cases.find(c=>c.name==='text-save-'+kind).saved_sha256,'TEXT_SAVED_IDENTITY');
+      return {editor:kind,form_id:fixture.id,record_id:saved.record_ids[kind],saved_sha256:hash,saved:await plain(page,await reopened.textarea.inputValue())};
     },['text-save-'+kind]);
   }
   for (const kind of ['notification','default']) {
     await attempt('other-form-'+kind,async()=>{
       operation='FORM_SWITCH';
-      await inventory(await open(kind,fixture.other),other);
-      return {editor:kind,form_id:fixture.other};
+      const ui=await open(kind,fixture.other);
+      const catalog=await page.locator('script').evaluateAll(scripts=>{const prefix='groups.pgr_jalali_dates=';const matches=scripts.flatMap(s=>{const t=s.textContent;const i=t.indexOf(prefix);if(i<0)return [];const start=i+prefix.length,end=t.indexOf(';}',start);return end>start?[JSON.parse(t.slice(start,end))]:[];});if(matches.length!==1)throw Error('PGR12_CATALOG_IDENTITY');return matches[0];});
+      const catalogOptions=catalog.tags.map(t=>[t.label,t.tag]);
+      detail.catalog=catalogOptions;
+      check(catalog.label===group && JSON.stringify(catalogOptions)===JSON.stringify(other),'PGR12_EMITTED_CATALOG');
+      await inventory(ui,other);
+      return {editor:kind,form_id:fixture.other,options:other,fields:otherFields,catalog:catalogOptions,native_catalog:ui.nativeCatalog};
     });
+    await attempt('label-probe-'+kind,async()=>{
+      operation='PERSISTED_LABEL_SEARCH';
+      const witnesses=[];
+      for(const [label,token] of other.slice(-2)) {
+        const ui=await open(kind,fixture.other);
+        await ui.textarea.fill('LEFT xx RIGHT');
+        await selectText(ui.textarea,5,7);
+        await choose(ui,label,token);
+        const actual=await ui.textarea.inputValue();
+        check(actual==='LEFT '+token+' RIGHT','LABEL_TOKEN_INSERTION');
+        witnesses.push({label,token,actual});
+      }
+      return {editor:kind,form_id:fixture.other,fields:otherFields,witnesses};
+    },['other-form-'+kind]);
   }
   await attempt('form-switch-back',async()=>{
     await inventory(await open('notification'),expected);
-    return {form_id:fixture.id};
+    return {form_id:fixture.id,options:expected};
   });
   // The actual native type control must hide the message picker on Page/
   // Redirect, keep the Query String picker native, and restore the Text group
@@ -468,7 +555,7 @@ try {
         await ui.trigger.click();
         await ui.dropdown.locator('button[data-value="'+native+'"]').click();
         check(await ui.textarea.inputValue()==='LEFT '+native+' RIGHT','LOCALE_NATIVE_INSERTION');
-        return {editor:kind,locales:ui.locales,native_count:values.length};
+        return {editor:kind,locales:ui.locales,native_count:values.length,actual_text:await ui.textarea.inputValue(),options:scenario.options};
       },[setup]);
     }
   }
@@ -492,15 +579,18 @@ try {
         rendered.aborted===(kind==='notification'?1:0) && rendered.unchanged,'RENDER_HOST_AND_STATE');
       operation='RENDER_OUTPUT_ORACLE';
       const name=kind==='conditional'?'special':'ordinary';
-      const actual=renderedValues(kind,await plain(page,rendered.output),fixed,t0,t1,name);
+      const full_actual=await plain(page,rendered.output);
+      const actual=renderedValues(kind,full_actual,fixed,t0,t1,name);
       operation='MANUAL_CONTROL_ORACLE';
-      const manual=renderedValues(kind,await plain(page,rendered.manual_output),fixed,t0,t1,name);
+      const full_manual=await plain(page,rendered.manual_output);
+      const manual=renderedValues(kind,full_manual,fixed,t0,t1,name);
       // Today may cross a minute boundary between the two actual renders.
       // Every today component has its own clock oracle; all other components
       // must also be identical between picker-created and literal controls.
       check(actual.every((v,i)=>i>=9&&i<=11 || v===manual[i]),'MANUAL_FIXED_VALUE_PARITY');
       check(rendered.manual_invalid==='Invalid={pgr_jdate_updated}|Date={pgr_jdate_field_2}|Missing=[]','MANUAL_FALLBACK_ORACLE');
-      return {editor:kind,entry_id:rendered.entry_id,expected_fixed:fixed,actual,manual,manual_invalid:rendered.manual_invalid,stored_unchanged:true,aborted:rendered.aborted};
+      check(rendered.form_id===fixture.id && rendered.record_id===recordId(kind) && rendered.saved_sha256===contentHash(saved[kind]) && rendered.saved_sha256===report.cases.find(c=>c.name==='text-reopen-'+kind).saved_sha256,'TEXT_RENDER_IDENTITY');
+      return {editor:kind,form_id:fixture.id,record_id:rendered.record_id,saved_sha256:rendered.saved_sha256,entry_id:rendered.entry_id,expected_fixed:fixed,actual,manual,full_actual,full_manual,clock:[t0,t1],manual_invalid:rendered.manual_invalid,stored_unchanged:true,aborted:rendered.aborted};
     },['text-reopen-'+kind]);
   }
   for (const scenario of submissionScenarios) {
@@ -541,7 +631,10 @@ try {
         operation='SUBMISSION_OUTPUT_ORACLE';
         const actual=renderedValues(scenario.kind,text,source,start,end,scenario.name);
         check(!text.includes(marker(scenario.kind==='default'?'conditional':'default')),'WRONG_CONFIRMATION');
-        return {entry_id:latest.id,persisted:latest,actual};
+        const persisted=runtime('read',id);
+        const saved_sha256=contentHash(persisted[scenario.kind]);
+        check(saved_sha256===report.cases.find(c=>c.name==='text-reopen-'+scenario.kind).saved_sha256,'SUBMISSION_SAVED_IDENTITY');
+        return {editor:scenario.kind,form_id:id,record_id:persisted.record_ids[scenario.kind],saved_sha256,entry_id:latest.id,persisted:latest,actual,full_actual:text.trim(),clock:[start,end]};
       } finally { await publicPage.close(); }
     },['text-reopen-'+scenario.kind]);
   }
@@ -554,28 +647,30 @@ try {
   report.status='NOT_PROVEN';
   report.cases.push({name:stage,status:'NOT_PROVEN',operation,reason:reason(error),...detail});
 } finally {
-  try {
-    if(browser)await browser.close();
-    if(observerInstalled)fs.unlinkSync(observer);
-    check(!!fixture,'CLEANUP_FIXTURE_IDENTITY');
-    if(fixture) {
-      setSite(fixture.site_locale);
-      setUser(fixture.admin_locale);
-      setModule(true);
-      for (const p of Object.values(fixture.pages)) wpcli(['post','delete',String(p.id),'--force']);
-      for (const id of [fixture.id,fixture.other]) {
-        php('$r=GFAPI::delete_form('+id+');if(is_wp_error($r)||!$r)throw new Exception("PGR12_CLEANUP");');
-        check(php('echo GFAPI::get_form('+id+') ? "present" : "absent";')==='absent','CLEANUP_FORM_READBACK');
-      }
-      const restored=JSON.parse(php('echo wp_json_encode(array("locale"=>get_locale(),"module"=>PGR_Module_Registry::is_enabled("jalali_presentation"),"admin_locale"=>get_user_meta('+fixture.admin+',"locale",true)));'));
-      check(restored.locale==='fa_IR' && restored.module===true && restored.admin_locale===fixture.admin_locale,'CLEANUP_STATE_RESTORE');
-      check(!fs.existsSync(observer),'CLEANUP_OBSERVER');
-    }
-    report.cleanup='PASS';
-  } catch {
-    report.cleanup='NOT_PROVEN';report.status='NOT_PROVEN';failure=true;
-    report.cases.push({name:'cleanup',status:'NOT_PROVEN',reason:'CLEANUP_OR_RESTORE_FAILURE'});
-  }
+  report.cleanup_checks=[];
+  const cleanup = async (name, action) => {
+    try { await action(); report.cleanup_checks.push({name,status:'PASS'}); }
+    catch { report.cleanup_checks.push({name,status:'NOT_PROVEN'}); }
+  };
+  await cleanup('browser-close',async()=>{ if(browser)await browser.close(); });
+  await cleanup('observer-absent',async()=>{
+    if(observerInstalled && fs.existsSync(observer))fs.unlinkSync(observer);
+    check(!fs.existsSync(observer),'CLEANUP_OBSERVER');
+  });
+  await cleanup('owned-resources-and-state',async()=>{
+    check(!!sharedBaseline,'CLEANUP_BASELINE_IDENTITY');
+    const result=runtime('cleanup');
+    report.fixture_cleanup=result.checks;
+    check(result.pass===true,'CLEANUP_OWNED_RESOURCES');
+  });
+  await cleanup('fresh-state-readback',async()=>{
+    check(!!sharedBaseline,'CLEANUP_BASELINE_IDENTITY');
+    const restored=runtime('state');
+    report.baseline_state=sharedBaseline;report.restored_state=restored;
+    check(JSON.stringify(restored)===JSON.stringify(sharedBaseline),'CLEANUP_STATE_RESTORE');
+  });
+  report.cleanup=report.cleanup_checks.every(c=>c.status==='PASS')?'PASS':'NOT_PROVEN';
+  if(report.cleanup!=='PASS') { failure=true;report.status='NOT_PROVEN'; }
   for(const name of requiredCases) {
     if(!outcomes.has(name)) {
       report.cases.push({name,status:'NOT_RUN',reason:'UNEXECUTED_REQUIRED_CASE'});
