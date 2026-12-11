@@ -15,6 +15,7 @@ $fail = static function ( $ok, $code ) {
 	}
 };
 require_once __DIR__ . '/g011-picker-fixture-ownership.php';
+require_once __DIR__ . '/g011-picker-consumer.php';
 $token = pgr12_fixture_token( getenv( 'PGR12_FIXTURE_TOKEN' ) );
 if ( 'baseline' === $mode ) {
 	$fail( array() === pgr12_fixture_forms( $token ) && array() === pgr12_fixture_pages( $token ), 'PGR12_FIXTURE_COLLISION' );
@@ -154,35 +155,11 @@ foreach ( array( 'date_created' => '2026-03-20 21:30:00', 'date_updated' => '202
 $before_form = GFAPI::get_form( $id );
 $before_entry = $entry;
 $fail( ( 'conditional' === $kind ? 'special' : 'ordinary' ) === $entry['1'], 'PGR12_PERSISTED_RECORD_SELECTOR' );
-$captured = array();
-if ( 'notification' === $kind ) {
-	$fail( isset( $form['notifications']['pgr12notify'] ) && empty( $form['notifications']['pgr12notify']['isActive'] ), 'PGR12_NO_OUTBOUND_MAIL' );
-	$abort = static function ( $email ) use ( &$captured ) {
-		$captured[] = $email['message'] ?? '';
-		$email['abort_email'] = true;
-		return $email;
-	};
-	$block = static function () { return true; };
-	$sync = static function () { return false; };
-	add_filter( 'gform_pre_send_email', $abort, 1, 1 );
-	add_filter( 'pre_wp_mail', $block, 1, 1 );
-	add_filter( 'gform_is_asynchronous_notifications_enabled', $sync, 999, 1 );
-	try {
-		GFAPI::send_notification( $form['notifications']['pgr12notify'], $form, $entry );
-	} finally {
-		remove_filter( 'gform_pre_send_email', $abort, 1, 1 );
-		remove_filter( 'pre_wp_mail', $block, 1, 1 );
-		remove_filter( 'gform_is_asynchronous_notifications_enabled', $sync, 999, 1 );
-	}
-	$fail( 1 === count( $captured ), 'PGR12_NOTIFICATION_CAPTURE' );
-	$output = $captured[0];
-} else {
-	$copy = $form;
-	$output = GFFormDisplay::handle_confirmation( $copy, $entry, false );
-	$expected_confirmation = 'conditional' === $kind ? 'pgr12conditional' : 'pgr12default';
-	$fail( $expected_confirmation === ( $copy['confirmation']['id'] ?? null ), 'PGR12_NATIVE_CONFIRMATION_ID' );
-}
-$fail( is_string( $output ), 'PGR12_OUTPUT_TYPE' );
+$variant = getenv( 'PGR12_RENDER_VARIANT' );
+$rich = in_array( $variant, array( 'rich:b', 'native-rich:b' ), true );
+$actual_result = pgr12_consume_record( $form, $entry, $kind, null, $rich );
+$output = $actual_result['output'];
+unset( $actual_result['output'] );
 // Independent literal control: never save or replace the browser-tested body.
 // Exercise the existing native replacement pipeline with the same persisted entry.
 $manual = 'PGR12_' . strtoupper( $kind ) . '|{pgr_jdate_created}|{pgr_jdate_created_date}|{pgr_jdate_created_time}|'
@@ -190,21 +167,19 @@ $manual = 'PGR12_' . strtoupper( $kind ) . '|{pgr_jdate_created}|{pgr_jdate_crea
 	. '{pgr_jdate_payment}|{pgr_jdate_payment_date}|{pgr_jdate_payment_time}|'
 	. '{pgr_jdate_today}|{pgr_jdate_today_date}|{pgr_jdate_today_time}|'
 	. '{pgr_jdate_field_2}|{pgr_jdate_field_4}|{Probe name:1}|END';
-$variant = getenv( 'PGR12_RENDER_VARIANT' );
-if ( 0 === strpos( $variant, 'rich:' ) || 0 === strpos( $variant, 'native-rich:' ) ) {
-	$native_rich = 0 === strpos( $variant, 'native-rich:' );
-	$style       = substr( $variant, $native_rich ? 12 : 5 );
-	$fail( in_array( $style, array( 'n', 'b', 'i', 'x' ), true ), 'PGR12_RICH_STYLE' );
-	$literal = $native_rich ? '{Probe name:1}' : '{pgr_jdate_created}';
-	if ( 'b' === $style || 'x' === $style ) {
-		$literal = '<strong>' . $literal . '</strong>';
-	}
-	if ( 'i' === $style || 'x' === $style ) {
-		$literal = '<em>' . $literal . '</em>';
-	}
-	$manual = '<p><strong>LEFT </strong>' . $literal . '<em> RIGHT</em></p><p>TAIL-' . $kind . '</p>';
+$manual_result = null;
+$manual_input = null;
+if ( $rich ) {
+	$which = 'native-rich:b' === $variant ? 'native' : 'jalali';
+	$fail( ( 'jalali' === $which ) === PGR_Module_Registry::is_enabled( 'jalali_presentation' ), 'PGR12_RICH_MODULE' );
+	$manual_input = pgr12_consumer_manual( $kind, $which );
+	$fail( $before_form === GFAPI::get_form( $id ) && $before_entry === GFAPI::get_entry( $entry_id ), 'PGR12_ACTUAL_RENDER_MUTATION' );
+	$manual_result = pgr12_consume_record( GFAPI::get_form( $id ), GFAPI::get_entry( $entry_id ), $kind, $manual_input, true );
+	$manual_output = $manual_result['output']; unset( $manual_result['output'] );
+} else {
+	$fail( '' === $variant, 'PGR12_RENDER_VARIANT' );
+	$manual_output = GFCommon::replace_variables( $manual, $form, $entry );
 }
-$manual_output = GFCommon::replace_variables( $manual, $form, $entry );
 $invalid = array_replace( $entry, array( 'date_updated' => '2026-02-30 12:00:00', '2' => '02/30/2026', 'payment_date' => null ) );
 $manual_invalid = GFCommon::replace_variables( 'Invalid={pgr_jdate_updated}|Date={pgr_jdate_field_2}|Missing=[{pgr_jdate_payment}]', $form, $invalid );
 $fail( $before_form === GFAPI::get_form( $id ) && $before_entry === GFAPI::get_entry( $entry_id ), 'PGR12_RENDER_MUTATION' );
@@ -214,6 +189,7 @@ echo wp_json_encode( array(
 	'record_id' => 'notification' === $kind ? $form['notifications']['pgr12notify']['id'] : $form['confirmations'][ 'conditional' === $kind ? 'pgr12conditional' : 'pgr12default' ]['id'],
 	'saved_sha256' => hash( 'sha256', 'notification' === $kind ? $form['notifications']['pgr12notify']['message'] : $form['confirmations'][ 'conditional' === $kind ? 'pgr12conditional' : 'pgr12default' ]['message'] ),
 	'manual_output' => $manual_output, 'manual_invalid' => $manual_invalid,
-	'aborted' => count( $captured ), 'unchanged' => true,
+	'aborted' => $actual_result['aborted'], 'unchanged' => true,
+	'actual_consumer' => $actual_result, 'manual_consumer' => $manual_result, 'manual_input' => $manual_input,
 	'locale' => get_locale(), 'timezone' => wp_timezone_string(),
 ) );

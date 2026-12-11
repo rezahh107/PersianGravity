@@ -261,3 +261,101 @@ export async function keyboardPicker(page,ui,editorId,mode,[label,token],progres
     for(const root of documents)await root.evaluate(el=>{const doc=el.ownerDocument,w=doc.__pgr12KeyboardWitness;if(w){doc.removeEventListener('keydown',w.listener,true);delete doc.__pgr12KeyboardWitness;}});
   }
 }
+
+// Full synthetic rich consumer observation. Unlike richProjection this does
+// not assume that the final native consumer emits paragraphs. It preserves
+// every meaningful character, its formatting ancestry, and the host boundary.
+// Only fixed synthetic text, tag names and approved host identities escape.
+export async function consumerProjection(page, html, kind, formId, value) {
+  if(typeof html!=='string'||html.length>8192)return {status:'UNAVAILABLE',reason:'CONSUMER_BODY_LIMIT'};
+  return page.evaluate(({html,kind,formId,value})=>{
+    const doc=new DOMParser().parseFromString(html,'text/html');
+    const root=kind==='notification'?doc.body:doc.getElementById('gform_confirmation_message_'+formId);
+    const wrapper=kind==='notification'?null:doc.getElementById('gform_confirmation_wrapper_'+formId);
+    const errors=[];
+    const allowedText='LEFT '+value+'\u00a0RIGHT\n\nTAIL-'+kind;
+    if(!root||kind!=='notification'&&(!wrapper||root.parentElement!==wrapper||doc.body.children.length!==1||doc.body.firstElementChild!==wrapper||wrapper.children.length!==1))return {status:'NOT_PROVEN',reason:'CONSUMER_ROOT'};
+    // Notification envelope metadata is not exported. Inspect element kinds,
+    // never vendor markup or attribute values. Unexpected executable markup fails.
+    const headKinds=[...doc.head.children].map(e=>e.tagName);
+    if(headKinds.some(t=>!['META','TITLE'].includes(t))||kind!=='notification'&&headKinds.length)errors.push('HEAD_MARKUP');
+    if([...doc.head.querySelectorAll('*')].some(e=>!['META','TITLE'].includes(e.tagName)||[...e.attributes].some(a=>!['charset','http-equiv','content','name'].includes(a.name))||e.tagName==='TITLE'&&!['','PGR12 synthetic'].includes(e.textContent.trim())||e.tagName==='META'&&e.hasAttribute('http-equiv')&&e.getAttribute('http-equiv').toLowerCase()!=='content-type'))errors.push('HEAD_ATTRIBUTE');
+    // Actual observed confirmation envelope is a two-div host wrapper. No
+    // unexpected semantic elements, attributes, links or styling are accepted.
+    const tagNames=[...root.querySelectorAll('*')].map(e=>e.tagName);
+    const expectedTags=kind==='notification'?['STRONG','EM','BR','BR']:['STRONG','EM'];
+    if(JSON.stringify(tagNames)!==JSON.stringify(expectedTags))errors.push('BODY_MARKUP');
+    if([...root.querySelectorAll('*')].some(e=>e.attributes.length))errors.push('BODY_ATTRIBUTE');
+    if(kind!=='notification'){
+      for(const e of [wrapper,root]){
+        if([...e.attributes].some(a=>!['id','class'].includes(a.name)))errors.push('HOST_ATTRIBUTE');
+      }
+      if(doc.body.textContent.trim()!==root.textContent.trim())errors.push('OUTSIDE_CONTENT');
+    }
+    if([...doc.body.attributes,...doc.documentElement.attributes].some(a=>!['dir','lang'].includes(a.name)))errors.push('DOCUMENT_ATTRIBUTE');
+    let text='',styles='';const breaks=[];const walker=doc.createTreeWalker(root,5);
+    for(let n;(n=walker.nextNode());){
+      if(n.nodeType===1){if(n.tagName==='BR')breaks.push(text.length);continue;}
+      let b=false,i=false;for(let e=n.parentElement;e&&e!==root;e=e.parentElement){b ||= e.tagName==='STRONG';i ||= e.tagName==='EM';}
+      text+=n.nodeValue;styles+=(b?(i?'x':'b'):(i?'i':'n')).repeat(n.nodeValue.length);
+    }
+    // Only envelope-leading/trailing whitespace is incidental. The interior
+    // NBSP, two linefeeds and TAIL remain exact; no general HTML/text stripping.
+    const start=text.length-text.trimStart().length,end=text.trimEnd().length;
+    text=text.slice(start,end);styles=styles.slice(start,end);
+    const safe=text===allowedText;
+    if(!safe)errors.push('CONTENT');
+    return {status:errors.length?'NOT_PROVEN':'OBSERVED',text:safe?text:null,styles:safe?styles:null,
+      tags:tagNames.every(t=>['STRONG','EM','BR'].includes(t))?tagNames:null,
+      head:headKinds.every(t=>['TITLE','META'].includes(t))?headKinds:null,breaks:breaks.map(x=>x-start),
+      root:kind==='notification'?'notification-body':'gform_confirmation_message_'+formId,
+      wrapper:kind==='notification'?null:'gform_confirmation_wrapper_'+formId,invalid:[...new Set(errors)]};
+  },{html,kind,formId,value});
+}
+
+// Observe the actual message in the loaded WordPress page, with native CSS
+// and wrapper intact. Return only fixed fixture content, computed styles and
+// geometry, never a page dump or external URL.
+export async function visibleConsumer(page, kind, formId, value) {
+  const root=page.locator('#gform_confirmation_message_'+formId);
+  await root.waitFor({state:'visible'});
+  await root.scrollIntoViewIfNeeded();
+  await page.evaluate(async()=>{await document.fonts.ready;});
+  const result=await root.evaluate((el,{kind,formId,value})=>{
+    const expected='LEFT '+value+'\u00a0RIGHT\n\nTAIL-'+kind;
+    const wrapper=el.parentElement,invalid=[];
+    if(wrapper?.id!=='gform_confirmation_wrapper_'+formId)invalid.push('HOST_WRAPPER');
+    if(el.textContent.trim()!==expected)invalid.push('HOST_CONTENT');
+    if(JSON.stringify([...el.querySelectorAll('*')].map(e=>e.tagName))!==JSON.stringify(['STRONG','EM'])||[...el.querySelectorAll('*')].some(e=>e.attributes.length))invalid.push('HOST_MARKUP');
+    const raw=el.textContent;
+    const visibleAncestor=node=>{for(let e=node;e;e=e.parentElement){const cs=getComputedStyle(e);if(cs.display==='none'||cs.visibility!=='visible'||Number(cs.opacity)<=0||cs.contentVisibility==='hidden')return false;}return true;};
+    const chars=[];let offset=0;const walker=document.createTreeWalker(el,4);
+    for(let n;(n=walker.nextNode());){
+      const cs=getComputedStyle(n.parentElement);
+      for(let j=0;j<n.nodeValue.length;j++,offset++){
+        const c=n.nodeValue[j];if(c==='\n'||c==='\r')continue;
+        const range=document.createRange();range.setStart(n,j);range.setEnd(n,j+1);
+        const rect=range.getBoundingClientRect();
+        const bold=Number(cs.fontWeight)>=600||cs.fontWeight==='bold',italic=['italic','oblique'].some(v=>cs.fontStyle.startsWith(v));
+        chars.push({offset,style:bold?(italic?'x':'b'):(italic?'i':'n') ,rect:[rect.x,rect.y,rect.width,rect.height].map(v=>Math.round(v*100)/100),visible:visibleAncestor(n.parentElement)});
+      }
+    }
+    const start=raw.indexOf('LEFT '),tail=raw.indexOf('TAIL-'+kind),first=chars.find(c=>c.offset===start),last=chars.find(c=>c.offset===tail);
+    const box=el.getBoundingClientRect(),cs=getComputedStyle(el);
+    const safe=raw.trim()===expected;
+    const inner=el.innerText;
+    const normalized=inner.replace(/\s+/gu,' ').trim();
+    if(normalized!==('LEFT '+value+' RIGHT TAIL-'+kind))invalid.push('VISIBLE_CONTENT');
+    // Record full computed spans (including each visible character), the
+    // actual native whitespace policy and line relation. Parity compares
+    // the two authentic pages rather than requiring an invented paragraph.
+    return {status:invalid.length?'NOT_PROVEN':'OBSERVED',text:safe?raw.trim():null,
+      visible_text:normalized===('LEFT '+value+' RIGHT TAIL-'+kind)?inner:null,chars:safe?chars:[],invalid,
+      root:el.id,wrapper:wrapper?.id==='gform_confirmation_wrapper_'+formId?wrapper.id:null,
+      whitespace:cs.whiteSpace,direction:cs.direction,viewport:[innerWidth,innerHeight],
+      style_sheets:{total:document.styleSheets.length,gravity_forms:[...document.styleSheets].filter(s=>s.href&&new URL(s.href,location.href).pathname.includes('/plugins/gravityforms/')).length},
+      box:[box.x,box.y,box.width,box.height].map(v=>Math.round(v*100)/100),
+      different_line:!!first&&!!last&&Math.abs(last.rect[1]-first.rect[1])>Math.max(first.rect[3],last.rect[3])/2};
+  },{kind,formId,value});
+  return result;
+}

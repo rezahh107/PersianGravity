@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 // Independent required observations for the approved G-011 Addendum + D10.
 // The producer's declared case list and status cannot define sufficiency.
 const kinds=['notification','default','conditional'];
@@ -28,15 +29,66 @@ const richOK=(k,value,style,projection)=>{
  projection.styles[0].slice(0,5)==='bbbbb'&&projection.styles[0].slice(5,5+value.length)===style.repeat(value.length)&&
  projection.styles[0].slice(5+value.length)==='iiiiii'&&projection.styles[1]==='n'.repeat(last.length);
 };
-// Require exact same-record native control and Jalali roundtrip observations;
-// a native failure or missing observation never licenses weaker rich semantics.
-function visualTraceOK(t,k,which,formId,style){
- const value=which==='native'?native:tokens[0],result=which==='native'?(k==='conditional'?'special':'ordinary'):fixed[0];
- const bodyOK=(b,v)=>b?.status==='OBSERVED'&&hash(b.sha256)&&Number.isInteger(b.bytes)&&b.bytes>0&&b.text_safe===true&&richOK(k,v,style,b.projection);
- const stored=t?.stored,open=t?.reopen,render=t?.render,saved=stored?.body?.sha256;
- return t?.editor===k&&t.form_id===formId&&t.record_id===records[k]&&t.which===which&&t.token===value&&t.style===style&&t.module===(which==='jalali')&&t.status==='OBSERVED'&&t.navigation?.status==='OBSERVED'&&
-  bodyOK(t.editor_dom,value)&&stored?.identity===true&&stored.form_id===formId&&stored.record_id===records[k]&&bodyOK(stored.body,value)&&open?.identity===true&&open.stored_sha256===saved&&bodyOK(open.text,value)&&bodyOK(open.visual,value)&&
-  render?.form_id===formId&&render.record_id===records[k]&&id(render.entry_id)&&render.saved_sha256===saved&&render.locale==='fa_IR'&&render.timezone==='Asia/Tehran'&&render.aborted===(k==='notification'?1:0)&&render.unchanged===true&&bodyOK(render.actual,result)&&bodyOK(render.manual,result);
+// Independent expected representations derived from the fixed synthetic
+// fixture and the authentic pinned native bold-token serialization, not from
+// either observed consumer's output. Each stage has its own oracle.
+const digest=s=>createHash('sha256').update(s,'utf8').digest('hex');
+const expectedStage=(k,token)=>({
+ editor:`<p><strong>LEFT ${token}</strong><em>&nbsp;RIGHT</em></p><p>TAIL-${k}</p>`,
+ stored:`<strong>LEFT ${token}</strong><em>\u00a0RIGHT</em>\r\n\r\nTAIL-${k}`,
+ text:`<strong>LEFT ${token}</strong><em>\u00a0RIGHT</em>\n\nTAIL-${k}`
+});
+const rawOK=(b,w)=>b?.status==='OBSERVED'&&b.text_safe===true&&b.synthetic_html===w&&b.sha256===digest(w)&&b.bytes===Buffer.byteLength(w,'utf8');
+const tokenFor=which=>which==='native'?native:tokens[0];
+const resultFor=(k,which)=>which==='native'?(k==='conditional'?'special':'ordinary'):fixed[0];
+const traceIdentity=(t,k,which,formId,style)=>t?.editor===k&&t.form_id===formId&&t.record_id===records[k]&&t.which===which&&t.token===tokenFor(which)&&t.style===style&&style==='b'&&t.module===(which==='jalali');
+export function checkVisualStorage(t,k,which,formId,style){
+ const value=tokenFor(which),w=expectedStage(k,value),s=t?.stored,q=t?.requests;
+ return traceIdentity(t,k,which,formId,style)&&t.request_scope==='OWNED_MESSAGE_FORM'&&t.post_count===1&&Array.isArray(q)&&q.length===1&&q[0].status==='OBSERVED'&&q[0].exact_action===true&&q[0].navigation_request===true&&q[0].response_status===200&&t.navigation?.status==='OBSERVED'&&t.navigation.http_status===200&&
+ rawOK(t.editor_dom,w.editor)&&richOK(k,value,style,t.editor_dom.projection)&&rawOK(q[0].body,w.stored)&&s?.identity===true&&s.form_id===formId&&s.record_id===records[k]&&rawOK(s.body,w.stored);
+}
+export function checkVisualReopen(t,k,which,formId,style){
+ const value=tokenFor(which),w=expectedStage(k,value),o=t?.reopen;
+ return checkVisualStorage(t,k,which,formId,style)&&o?.identity===true&&o.stored_sha256===digest(w.stored)&&rawOK(o.text,w.text)&&rawOK(o.visual,w.editor)&&richOK(k,value,style,o.visual.projection);
+}
+function semanticOK(p,k,value,formId){
+ const first='LEFT '+value,last='TAIL-'+k;
+ const expectedText=first+'\u00a0RIGHT\n\n'+last;
+ return p?.status==='OBSERVED'&&p.text===expectedText&&p.styles==='b'.repeat(first.length)+'i'.repeat(6)+'n'.repeat(2+last.length)&&eq(p.invalid,[])&&
+ eq(p.tags,k==='notification'?['STRONG','EM','BR','BR']:['STRONG','EM'])&&Array.isArray(p.head)&&p.head.every(t=>['META','TITLE'].includes(t))&&
+ Array.isArray(p.breaks)&&(k==='notification'?p.breaks.length===2&&p.breaks.every(x=>Number.isInteger(x)&&x>=first.length+6&&x<=first.length+8):p.breaks.length===0)&&
+ p.root===(k==='notification'?'notification-body':'gform_confirmation_message_'+formId)&&p.wrapper===(k==='notification'?null:'gform_confirmation_wrapper_'+formId)&&(k==='notification'||p.head.length===0);
+}
+function consumerCallOK(c,k,which,formId,entryId,inputHash,outputHash){
+ return c?.consumer===(k==='notification'?'GFAPI::send_notification':'GFFormDisplay::handle_confirmation')&&c.form_id===formId&&c.record_id===records[k]&&c.entry_id===entryId&&
+ c.input_sha256===inputHash&&c.output_sha256===outputHash&&hash(c.settings_sha256)&&c.disable_autoformat===(k==='notification'?null:true)&&c.aborted===(k==='notification'?1:0)&&c.mail_attempts===0&&c.locale==='fa_IR'&&c.timezone==='Asia/Tehran'&&c.module===(which==='jalali');
+}
+function displayOK(d,k,which,formId,entryId,inputHash,outputHash,settingsHash,pageId,value,mode){
+ const proof=d?.proof,p=d?.visible,first='LEFT '+value,tail='TAIL-'+k,text=first+'\u00a0RIGHT\n\n'+tail;
+ if(!consumerCallOK(proof,k,which,formId,entryId,inputHash,outputHash)||proof.settings_sha256!==settingsHash||proof.page_id!==pageId||proof.mode!==mode||proof.theme!=='wu008-runtime'||proof.unchanged!==true||d.http_status!==200||d.page_id!==pageId)return false;
+ if(p?.status!=='OBSERVED'||p.text!==text||typeof p.visible_text!=='string'||p.visible_text.replace(/\s+/gu,' ').trim()!==first+' RIGHT '+tail||!eq(p.invalid,[])||p.root!=='gform_confirmation_message_'+formId||p.wrapper!=='gform_confirmation_wrapper_'+formId||!eq(p.viewport,[1280,900])||typeof p.whitespace!=='string'||!['rtl','ltr'].includes(p.direction)||!Array.isArray(p.box)||p.box.length!==4||!p.box.every(Number.isFinite)||p.box[2]<=0||p.box[3]<=0||typeof p.different_line!=='boolean'||!Number.isInteger(p.style_sheets?.total)||p.style_sheets.total<0||!Number.isInteger(p.style_sheets.gravity_forms)||p.style_sheets.gravity_forms<0||p.style_sheets.gravity_forms>p.style_sheets.total)return false;
+ const expectedChars=Array.from(text,(c,i)=>({c,i})).filter(x=>x.c!=='\n'&&x.c!=='\r');
+ if(!Array.isArray(p.chars)||p.chars.length!==expectedChars.length)return false;
+ if(!p.chars.every((c,i)=>{
+  const x=expectedChars[i],style=x.i<first.length?'b':x.i<first.length+6?'i':'n';
+  return c?.offset===x.i&&c.style===style&&c.visible===true&&Array.isArray(c.rect)&&c.rect.length===4&&c.rect.every(Number.isFinite)&&c.rect[3]>0&&(/\s/u.test(x.c)||c.rect[2]>0&&c.rect[0]>=0&&c.rect[1]>=0&&c.rect[0]+c.rect[2]<=p.viewport[0]+1&&c.rect[1]+c.rect[3]<=p.viewport[1]+1&&c.rect[0]>=p.box[0]-1&&c.rect[0]+c.rect[2]<=p.box[0]+p.box[2]+1);
+ }))return false;
+ const a=p.chars[0],b=p.chars.find(c=>c.offset===first.length+8);
+ return !!b&&p.different_line===(Math.abs(b.rect[1]-a.rect[1])>Math.max(a.rect[3],b.rect[3])/2);
+}
+export function checkVisualConsumer(t,k,which,formId,style,pageId){
+ if(!checkVisualReopen(t,k,which,formId,style))return false;
+ const r=t.render,saved=t.stored.body.sha256,w=expectedStage(k,tokenFor(which)),value=resultFor(k,which),a=r?.actual,m=r?.manual;
+ if(!(r?.form_id===formId&&r.record_id===records[k]&&id(r.entry_id)&&r.saved_sha256===saved&&r.locale==='fa_IR'&&r.timezone==='Asia/Tehran'&&r.aborted===(k==='notification'?1:0)&&r.unchanged===true&&r.manual_input===w.stored&&
+  a?.status==='OBSERVED'&&m?.status==='OBSERVED'&&hash(a.sha256)&&a.sha256===m.sha256&&Number.isInteger(a.bytes)&&a.bytes>0&&a.bytes===m.bytes&&
+  semanticOK(a.semantic,k,value,formId)&&semanticOK(m.semantic,k,value,formId)&&eq(a.semantic,m.semantic)&&
+  consumerCallOK(r.actual_consumer,k,which,formId,r.entry_id,saved,a.sha256)&&consumerCallOK(r.manual_consumer,k,which,formId,r.entry_id,digest(w.stored),m.sha256)&&r.actual_consumer.settings_sha256===r.manual_consumer.settings_sha256))return false;
+ if(k==='notification')return r.display===null;
+ const d=r.display;
+ return id(pageId)&&displayOK(d?.actual,k,which,formId,r.entry_id,saved,a.sha256,r.actual_consumer.settings_sha256,pageId,value,'actual')&&displayOK(d?.manual,k,which,formId,r.entry_id,digest(w.stored),m.sha256,r.manual_consumer.settings_sha256,pageId,value,'manual')&&eq(d.actual.visible,d.manual.visible);
+}
+function visualTraceOK(t,k,which,formId,style,pageId){
+ return t?.status==='OBSERVED'&&checkVisualConsumer(t,k,which,formId,style,pageId);
 }
 const selectionOK=(s,start,end)=>s?.start===start&&s?.end===end;
 const nativeText='LEFT '+native+' RIGHT';
@@ -92,12 +144,12 @@ export function checkQualification(r,head,producerExit,runId,runAttempt){
   const n=by.get('visual-native-'+k),v=by.get('visual-save-'+k),vr=by.get('visual-reopen-'+k),vc=by.get('visual-render-'+k),style=n?.style;
   req(formRecord(n,k)&&n.module===false&&n.token===native&&richOK(k,'xx','n',n.before)&&selectionOK(n.selection,5,7)&&richOK(k,native,style,n.after)&&selectionOK(n.caret,5+native.length,5+native.length),'NATIVE_VISUAL_CONTROL:'+k);
   const nt=traces.find(t=>t?.editor===k&&t.which==='native'),jt=traces.find(t=>t?.editor===k&&t.which==='jalali');
-  req(visualTraceOK(nt,k,'native',r.form_id,style),'NATIVE_VISUAL_ROUNDTRIP:'+k);
-  req(visualTraceOK(jt,k,'jalali',r.form_id,style)&&jt?.stored?.body?.sha256===v?.saved_sha256&&jt?.render?.entry_id===vc?.entry_id,'JALALI_VISUAL_ROUNDTRIP:'+k);
+  req(visualTraceOK(nt,k,'native',r.form_id,style,r.page_ids?.ordinary),'NATIVE_VISUAL_ROUNDTRIP:'+k);
+  req(visualTraceOK(jt,k,'jalali',r.form_id,style,r.page_ids?.ordinary)&&jt?.stored?.body?.sha256===v?.saved_sha256&&jt?.render?.entry_id===vc?.entry_id,'JALALI_VISUAL_ROUNDTRIP:'+k);
   entry(nt?.render);
-  req(formRecord(v,k)&&hash(v.saved_sha256)&&v.style===style&&richOK(k,'xx','n',v.before)&&selectionOK(v.selection,5,7)&&richOK(k,tokens[0],style,v.after)&&selectionOK(v.caret,5+tokens[0].length,5+tokens[0].length)&&richOK(k,tokens[0],style,v.rich)&&v.saved==='LEFT '+tokens[0]+' RIGHTTAIL-'+k,'VISUAL_SAVE:'+k);
-  req(formRecord(vr,k)&&hash(vr.saved_sha256)&&vr.saved_sha256===v?.saved_sha256&&richOK(k,tokens[0],style,vr.rich)&&richOK(k,tokens[0],style,vr.reopenedVisual),'VISUAL_REOPEN:'+k);
-  req(formRecord(vc,k)&&hash(vc.saved_sha256)&&vc.saved_sha256===vr?.saved_sha256&&richOK(k,fixed[0],style,vc.actual)&&richOK(k,fixed[0],style,vc.manual)&&vc.stored_unchanged===true&&vc.aborted===(k==='notification'?1:0),'VISUAL_CONSUMPTION:'+k);entry(vc);
+  req(formRecord(v,k)&&hash(v.saved_sha256)&&v.style===style&&richOK(k,'xx','n',v.before)&&selectionOK(v.selection,5,7)&&richOK(k,tokens[0],style,v.after)&&selectionOK(v.caret,5+tokens[0].length,5+tokens[0].length)&&checkVisualStorage(jt,k,'jalali',r.form_id,style)&&v.saved_sha256===jt.stored.body.sha256&&v.saved===expectedStage(k,tokens[0]).stored&&eq(v.stored,jt.stored.body),'VISUAL_SAVE:'+k);
+  req(formRecord(vr,k)&&hash(vr.saved_sha256)&&vr.saved_sha256===v?.saved_sha256&&checkVisualReopen(jt,k,'jalali',r.form_id,style)&&eq(vr.text,jt.reopen.text)&&richOK(k,tokens[0],style,vr.reopenedVisual)&&eq(vr.reopenedVisual,jt.reopen.visual.projection),'VISUAL_REOPEN:'+k);
+  req(formRecord(vc,k)&&hash(vc.saved_sha256)&&vc.saved_sha256===vr?.saved_sha256&&checkVisualConsumer(jt,k,'jalali',r.form_id,style,r.page_ids?.ordinary)&&eq(vc.actual,jt.render.actual.semantic)&&eq(vc.manual,jt.render.manual.semantic)&&vc.stored_unchanged===true&&vc.aborted===(k==='notification'?1:0),'VISUAL_CONSUMPTION:'+k);entry(vc);
   for(const [mode,which] of [['text','native'],['text','jalali'],['text','affected'],['visual','native'],['visual','jalali']]){const c=by.get(`keyboard-${mode}-${which}-${k}`);req(formRecord(c,k)&&keyboardOK(c,k,mode,which),'KEYBOARD:'+mode+':'+which+':'+k);}
   let before=full(k,Array(15).fill('xx'));
   const setup=by.get('text-setup-'+k);req(formRecord(setup,k)&&setup.actual_text===before,'TEXT_SETUP:'+k);

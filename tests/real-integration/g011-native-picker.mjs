@@ -2,7 +2,8 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { createHash, randomUUID } from 'node:crypto';
-import { keyboardPicker, richProjection, expectedRich, visualSelection, focusIdentity, boundedSaveBody, messagePostValue } from './g011-picker-observations.mjs';
+import { keyboardPicker, richProjection, expectedRich, visualSelection, focusIdentity, boundedSaveBody, messagePostValue, consumerProjection, visibleConsumer } from './g011-picker-observations.mjs';
+import { checkVisualStorage, checkVisualReopen, checkVisualConsumer } from './g011-picker-evidence-contract.mjs';
 import { execFileSync } from 'node:child_process';
 import { chromium } from 'playwright';
 
@@ -231,6 +232,21 @@ async function save(kind, expectedText, expectedRich = null) {
 // One actual native save for each control. Read back and consume the SAME
 // owned record even when the old strict save predicate fails. The diagnostic
 // observations cannot turn a failed qualification predicate into PASS.
+async function observeConsumerDisplay(kind, which, entryId, value, mode) {
+  const displayPage=await context.newPage();
+  try{
+    const target=new URL(fixture.pages.ordinary.url);
+    check(target.origin===new URL(page.url()).origin,'DISPLAY_OWNED_ORIGIN');
+    for(const [key,val] of Object.entries({pgr12_display:fixtureToken,pgr12_kind:kind,pgr12_which:which,pgr12_entry:String(entryId),pgr12_mode:mode}))target.searchParams.set(key,val);
+    const response=await displayPage.goto(target.href,{waitUntil:'load'});
+    check(response?.status()===200&&new URL(displayPage.url()).origin===target.origin,'DISPLAY_HTTP');
+    const marker=displayPage.locator('#pgr12-display-witness');
+    check(await marker.count()===1,'DISPLAY_PROOF_IDENTITY');
+    const proof=JSON.parse(await marker.getAttribute('data-proof'));
+    const visible=await visibleConsumer(displayPage,kind,fixture.id,value);
+    return {http_status:response.status(),page_id:fixture.pages.ordinary.id,proof,visible};
+  }finally{await displayPage.close();}
+}
 async function visualRoundtrip(kind, ui, editable, token, style, which) {
   const trace={editor:kind,form_id:fixture.id,record_id:recordId(kind),which,token,style,module:which==='jalali',status:'NOT_PROVEN',requests:[]};
   report.visual_roundtrips.push(trace);
@@ -294,9 +310,22 @@ async function visualRoundtrip(kind, ui, editable, token, style, which) {
     await observe('render',async()=>{
       const before=runtime('read',fixture.id);check(validRead(before)&&contentHash(before[kind])===hash,'VISUAL_TRACE_SAME_STATE');
       const result=runtime('render',fixture.id,kind,(which==='native'?'native-rich:':'rich:')+style);
+      const value=which==='native'?(kind==='conditional'?'special':'ordinary'):fixed[0];
+      const consumer=async output=>({sha256:contentHash(output),bytes:Buffer.byteLength(output,'utf8'),status:'OBSERVED',semantic:await consumerProjection(page,output,kind,fixture.id,value)});
       rendered={form_id:result.form_id,record_id:result.record_id,entry_id:result.entry_id,saved_sha256:result.saved_sha256,
         locale:result.locale,timezone:result.timezone,aborted:result.aborted,unchanged:result.unchanged,
-        actual:await snapshot(result.output),manual:await snapshot(result.manual_output)};
+        actual_consumer:result.actual_consumer,manual_consumer:result.manual_consumer,manual_input:result.manual_input,
+        actual:await consumer(result.output),manual:await consumer(result.manual_output),display:null};
+      if(kind!=='notification'){
+        rendered.display={};
+        // Preserve each witness even if the other actual host observation fails.
+        for(const mode of ['actual','manual']){
+          try{rendered.display[mode]=await observeConsumerDisplay(kind,which,result.entry_id,value,mode);}
+          catch(e){rendered.display[mode]={status:'NOT_PROVEN',reason:reason(e)};}
+        }
+      }
+      const after=runtime('read',fixture.id);
+      rendered.unchanged=rendered.unchanged===true&&validRead(after)&&contentHash(after[kind])===hash;
       return rendered;
     });
     trace.status=trace.navigation.status==='OBSERVED'&&trace.stored?.identity===true&&reopened?.identity===true&&reopened.stored_sha256===hash&&rendered?.form_id===fixture.id&&rendered.record_id===recordId(kind)&&rendered.saved_sha256===hash&&rendered.unchanged===true&&rendered.locale==='fa_IR'&&rendered.timezone==='Asia/Tehran'&&rendered.aborted===(kind==='notification'?1:0)?'OBSERVED':'NOT_PROVEN';
@@ -338,7 +367,11 @@ try {
   fs.mkdirSync(path.dirname(observer),{recursive:true});
   check(!fs.existsSync(observer),'OBSERVER_COLLISION');
   observerInstalled = true; // owns only this invocation's unique path, including partial write
-  try { fs.writeFileSync(observer,"<?php\nadd_action('admin_head',static function(){if(!in_array((int)rgget('id'),array("+fixture.id+","+fixture.other+"),true)||!in_array(GFForms::get_page(),array('notification_edit','confirmation'),true))return;echo '<meta name=\"pgr12-effective-locales\" content=\"'.esc_attr(get_locale().'/'.determine_locale()).'\">';});\n",{flag:'wx'}); } catch(e) { if(e.code==='EEXIST')observerInstalled=false; throw e; }
+  const phpLiteral=value=>"'"+value.replaceAll('\\','\\\\').replaceAll("'","\\'")+"'";
+  const consumerPath=path.resolve('tests/real-integration/g011-picker-consumer.php');
+  const ownerPath=path.resolve('tests/real-integration/g011-picker-fixture-ownership.php');
+  const displayObserver="\nrequire_once "+phpLiteral(consumerPath)+";\nrequire_once "+phpLiteral(ownerPath)+";\npgr12_register_consumer_display("+phpLiteral(fixtureToken)+","+fixture.id+","+fixture.pages.ordinary.id+","+fixture.admin+");\n";
+  try { fs.writeFileSync(observer,"<?php\nadd_action('admin_head',static function(){if(!in_array((int)rgget('id'),array("+fixture.id+","+fixture.other+"),true)||!in_array(GFForms::get_page(),array('notification_edit','confirmation'),true))return;echo '<meta name=\"pgr12-effective-locales\" content=\"'.esc_attr(get_locale().'/'.determine_locale()).'\">';});\n"+displayObserver,{flag:'wx'}); } catch(e) { if(e.code==='EEXIST')observerInstalled=false; throw e; }
   report.form_id = fixture.id;
   report.other_form_id = fixture.other;
   report.page_ids=Object.fromEntries(Object.entries(fixture.pages).map(([kind,p])=>[kind,p.id]));
@@ -457,6 +490,7 @@ try {
         nativeStyle=style[0];
         const trace=await visualRoundtrip(kind,ui,editable,native,nativeStyle,'native');
         detail.native_roundtrip_status=trace.status;
+        check(checkVisualConsumer(trace,kind,'native',fixture.id,nativeStyle,fixture.pages.ordinary.id),'NATIVE_VISUAL_CONSUMER_EQUIVALENCE');
         return {editor:kind,form_id:fixture.id,record_id:recordId(kind),module:false,token:native,before,selection,after,caret,style:nativeStyle};
       });
     }finally{stage='VISUAL_NATIVE_MODULE_RESTORE';setModule(true);}
@@ -469,29 +503,22 @@ try {
       check(nativeStyle,'NATIVE_CONTROL_UNAVAILABLE');
       productCheck(same(after,expectedRich(kind,expected[0][1],nativeStyle)),'RICH_SEMANTICS');
       productCheck(same(caret,{start:5+expected[0][1].length,end:5+expected[0][1].length}),'VISUAL_POINTER_CARET');
-      const want=expectedRich(kind,expected[0][1],nativeStyle);
       jalaliTrace=await visualRoundtrip(kind,ui,editable,expected[0][1],nativeStyle,'jalali');
       detail.visual_roundtrip_status=jalaliTrace.status;
-      // Retain the original strict storage predicate. The actual diagnostic
-      // reopen and render have already happened before any Text overwrite.
       operation='GFAPI_READBACK';const stored=jalaliTrace.stored;
-      check(jalaliTrace.navigation?.status==='OBSERVED'&&stored?.identity===true&&stored.body?.projection?.text===want.text,'NATIVE_SAVE_READBACK');
-      check(same(stored.body.projection,want),'NATIVE_SAVE_RICH_READBACK');
-      return {editor:kind,form_id:fixture.id,record_id:stored.record_id,saved:want.text,saved_sha256:stored.body.sha256,before,selection,after,caret,style:nativeStyle,rich:stored.body.projection};
+      check(checkVisualStorage(jalaliTrace,kind,'jalali',fixture.id,nativeStyle),'NATIVE_SAVE_SERIALIZED_READBACK');
+      return {editor:kind,form_id:fixture.id,record_id:stored.record_id,saved:stored.body.synthetic_html,saved_sha256:stored.body.sha256,before,selection,after,caret,style:nativeStyle,stored:stored.body};
     });
     await attempt('visual-reopen-'+kind,async()=>{
-      operation='REOPEN_VISUAL_SAVE';const observed=jalaliTrace?.reopen,want=expectedRich(kind,expected[0][1],nativeStyle);
-      check(observed?.identity===true&&observed.stored_sha256===report.cases.find(c=>c.name==='visual-save-'+kind).saved_sha256,'VISUAL_SAVED_IDENTITY');
-      productCheck(same(observed.text?.projection,want)&&same(observed.visual?.projection,want),'RICH_SEMANTICS');
-      return {editor:kind,form_id:fixture.id,record_id:recordId(kind),saved_sha256:observed.stored_sha256,rich:observed.text.projection,reopenedVisual:observed.visual.projection};
+      operation='REOPEN_VISUAL_SAVE';const observed=jalaliTrace?.reopen;
+      check(checkVisualReopen(jalaliTrace,kind,'jalali',fixture.id,nativeStyle)&&observed.stored_sha256===report.cases.find(c=>c.name==='visual-save-'+kind).saved_sha256,'VISUAL_REOPEN_STAGE_IDENTITY');
+      return {editor:kind,form_id:fixture.id,record_id:recordId(kind),saved_sha256:observed.stored_sha256,text:observed.text,reopenedVisual:observed.visual.projection};
     },['visual-save-'+kind]);
     await attempt('visual-render-'+kind,async()=>{
-      operation='VISUAL_SAME_STATE_RENDER';const rendered=jalaliTrace?.render,want=expectedRich(kind,fixed[0],nativeStyle);
+      operation='VISUAL_SAME_CONSUMER_RENDER';const rendered=jalaliTrace?.render;
       detail.entry_id=rendered?.entry_id;
-      check(rendered?.form_id===fixture.id&&rendered.record_id===recordId(kind)&&rendered.saved_sha256===report.cases.find(c=>c.name==='visual-reopen-'+kind).saved_sha256&&rendered.unchanged&&rendered.locale==='fa_IR'&&rendered.timezone==='Asia/Tehran'&&rendered.aborted===(kind==='notification'?1:0),'VISUAL_RENDER_IDENTITY');
-      detail.actual=rendered.actual?.projection;detail.manual=rendered.manual?.projection;
-      productCheck(same(detail.actual,want)&&same(detail.manual,want),'RICH_SEMANTICS');
-      return {editor:kind,form_id:fixture.id,record_id:rendered.record_id,saved_sha256:rendered.saved_sha256,entry_id:rendered.entry_id,actual:detail.actual,manual:detail.manual,aborted:rendered.aborted,stored_unchanged:rendered.unchanged};
+      check(checkVisualConsumer(jalaliTrace,kind,'jalali',fixture.id,nativeStyle,fixture.pages.ordinary.id)&&rendered.saved_sha256===report.cases.find(c=>c.name==='visual-reopen-'+kind).saved_sha256,'VISUAL_NATIVE_CONSUMER_EQUIVALENCE');
+      return {editor:kind,form_id:fixture.id,record_id:rendered.record_id,saved_sha256:rendered.saved_sha256,entry_id:rendered.entry_id,actual:rendered.actual.semantic,manual:rendered.manual.semantic,aborted:rendered.aborted,stored_unchanged:rendered.unchanged};
     },['visual-reopen-'+kind]);
     for(const [mode,which] of [['text','native'],['text','jalali'],['text','affected'],['visual','native'],['visual','jalali']]){
       const nativeOnly=which==='native';
