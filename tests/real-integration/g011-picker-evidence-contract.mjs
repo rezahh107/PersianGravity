@@ -65,7 +65,7 @@ function consumerCallOK(c,k,which,formId,entryId,inputHash,outputHash){
 }
 function displayOK(d,k,which,formId,entryId,inputHash,outputHash,settingsHash,pageId,value,mode){
  const proof=d?.proof,p=d?.visible,first='LEFT '+value,tail='TAIL-'+k,text=first+'\u00a0RIGHT\n\n'+tail;
- if(!consumerCallOK(proof,k,which,formId,entryId,inputHash,outputHash)||proof.settings_sha256!==settingsHash||proof.page_id!==pageId||proof.mode!==mode||proof.theme!=='wu008-runtime'||proof.unchanged!==true||d.http_status!==200||d.page_id!==pageId)return false;
+ if(!consumerCallOK(proof,k,which,formId,entryId,inputHash,outputHash)||proof.settings_sha256!==settingsHash||proof.page_id!==pageId||proof.mode!==mode||proof.theme!=='wu008-runtime'||proof.unchanged!==true||d.http_status!==200||d.page_id!==pageId||d.status!=='OBSERVED'||d.marker_count!==1||d.root_count!==1||d.wrapper_count!==1)return false;
  if(p?.status!=='OBSERVED'||p.text!==text||typeof p.visible_text!=='string'||p.visible_text.replace(/\s+/gu,' ').trim()!==first+' RIGHT '+tail||!eq(p.invalid,[])||p.root!=='gform_confirmation_message_'+formId||p.wrapper!=='gform_confirmation_wrapper_'+formId||!eq(p.viewport,[1280,900])||typeof p.whitespace!=='string'||!['rtl','ltr'].includes(p.direction)||!Array.isArray(p.box)||p.box.length!==4||!p.box.every(Number.isFinite)||p.box[2]<=0||p.box[3]<=0||typeof p.different_line!=='boolean'||!Number.isInteger(p.style_sheets?.total)||p.style_sheets.total<0||!Number.isInteger(p.style_sheets.gravity_forms)||p.style_sheets.gravity_forms<0||p.style_sheets.gravity_forms>p.style_sheets.total)return false;
  const expectedChars=Array.from(text,(c,i)=>({c,i})).filter(x=>x.c!=='\n'&&x.c!=='\r');
  if(!Array.isArray(p.chars)||p.chars.length!==expectedChars.length)return false;
@@ -76,13 +76,18 @@ function displayOK(d,k,which,formId,entryId,inputHash,outputHash,settingsHash,pa
  const a=p.chars[0],b=p.chars.find(c=>c.offset===first.length+8);
  return !!b&&p.different_line===(Math.abs(b.rect[1]-a.rect[1])>Math.max(a.rect[3],b.rect[3])/2);
 }
-export function checkVisualConsumer(t,k,which,formId,style,pageId){
+export function checkVisualConsumerBody(t,k,which,formId,style){
  if(!checkVisualReopen(t,k,which,formId,style))return false;
  const r=t.render,saved=t.stored.body.sha256,w=expectedStage(k,tokenFor(which)),value=resultFor(k,which),a=r?.actual,m=r?.manual;
  if(!(r?.form_id===formId&&r.record_id===records[k]&&id(r.entry_id)&&r.saved_sha256===saved&&r.locale==='fa_IR'&&r.timezone==='Asia/Tehran'&&r.aborted===(k==='notification'?1:0)&&r.unchanged===true&&r.manual_input===w.stored&&
   a?.status==='OBSERVED'&&m?.status==='OBSERVED'&&hash(a.sha256)&&a.sha256===m.sha256&&Number.isInteger(a.bytes)&&a.bytes>0&&a.bytes===m.bytes&&
   semanticOK(a.semantic,k,value,formId)&&semanticOK(m.semantic,k,value,formId)&&eq(a.semantic,m.semantic)&&
   consumerCallOK(r.actual_consumer,k,which,formId,r.entry_id,saved,a.sha256)&&consumerCallOK(r.manual_consumer,k,which,formId,r.entry_id,digest(w.stored),m.sha256)&&r.actual_consumer.settings_sha256===r.manual_consumer.settings_sha256))return false;
+ return true;
+}
+export function checkVisualConsumer(t,k,which,formId,style,pageId){
+ if(!checkVisualConsumerBody(t,k,which,formId,style))return false;
+ const r=t.render,saved=t.stored.body.sha256,w=expectedStage(k,tokenFor(which)),value=resultFor(k,which),a=r.actual,m=r.manual;
  if(k==='notification')return r.display===null;
  const d=r.display;
  return id(pageId)&&displayOK(d?.actual,k,which,formId,r.entry_id,saved,a.sha256,r.actual_consumer.settings_sha256,pageId,value,'actual')&&displayOK(d?.manual,k,which,formId,r.entry_id,digest(w.stored),m.sha256,r.manual_consumer.settings_sha256,pageId,value,'manual')&&eq(d.actual.visible,d.manual.visible);
@@ -144,6 +149,8 @@ export function checkQualification(r,head,producerExit,runId,runAttempt){
   const n=by.get('visual-native-'+k),v=by.get('visual-save-'+k),vr=by.get('visual-reopen-'+k),vc=by.get('visual-render-'+k),style=n?.style;
   req(formRecord(n,k)&&n.module===false&&n.token===native&&richOK(k,'xx','n',n.before)&&selectionOK(n.selection,5,7)&&richOK(k,native,style,n.after)&&selectionOK(n.caret,5+native.length,5+native.length),'NATIVE_VISUAL_CONTROL:'+k);
   const nt=traces.find(t=>t?.editor===k&&t.which==='native'),jt=traces.find(t=>t?.editor===k&&t.which==='jalali');
+  req(checkVisualConsumerBody(nt,k,'native',r.form_id,style),'NATIVE_VISUAL_CONSUMER_BODY:'+k);
+  req(checkVisualConsumerBody(jt,k,'jalali',r.form_id,style),'JALALI_VISUAL_CONSUMER_BODY:'+k);
   req(visualTraceOK(nt,k,'native',r.form_id,style,r.page_ids?.ordinary),'NATIVE_VISUAL_ROUNDTRIP:'+k);
   req(visualTraceOK(jt,k,'jalali',r.form_id,style,r.page_ids?.ordinary)&&jt?.stored?.body?.sha256===v?.saved_sha256&&jt?.render?.entry_id===vc?.entry_id,'JALALI_VISUAL_ROUNDTRIP:'+k);
   entry(nt?.render);

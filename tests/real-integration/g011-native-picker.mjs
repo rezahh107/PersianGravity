@@ -234,18 +234,53 @@ async function save(kind, expectedText, expectedRich = null) {
 // observations cannot turn a failed qualification predicate into PASS.
 async function observeConsumerDisplay(kind, which, entryId, value, mode) {
   const displayPage=await context.newPage();
+  const evidence={status:'NOT_PROVEN',http_status:null,page_id:fixture.pages.ordinary.id,marker_count:null,root_count:null,wrapper_count:null,diagnostic_count:null,diagnostic:null};
   try{
     const target=new URL(fixture.pages.ordinary.url);
     check(target.origin===new URL(page.url()).origin,'DISPLAY_OWNED_ORIGIN');
     for(const [key,val] of Object.entries({pgr12_display:fixtureToken,pgr12_kind:kind,pgr12_which:which,pgr12_entry:String(entryId),pgr12_mode:mode}))target.searchParams.set(key,val);
     const response=await displayPage.goto(target.href,{waitUntil:'load'});
-    check(response?.status()===200&&new URL(displayPage.url()).origin===target.origin,'DISPLAY_HTTP');
+    evidence.http_status=response?.status()??null;
+    check(evidence.http_status===200&&new URL(displayPage.url()).origin===target.origin,'DISPLAY_HTTP');
+    // Compare response HTML with live DOM without persisting either document.
+    try{
+      evidence.response_counts=await displayPage.evaluate(({html,formId})=>{
+        const doc=new DOMParser().parseFromString(html,'text/html');
+        return {marker:doc.querySelectorAll('#pgr12-display-witness').length,root:doc.querySelectorAll('#gform_confirmation_message_'+formId).length,wrapper:doc.querySelectorAll('#gform_confirmation_wrapper_'+formId).length,native_form:doc.querySelectorAll('#gform_'+formId).length};
+      },{html:await response.text(),formId:fixture.id});
+    }catch{evidence.response_counts=null;}
     const marker=displayPage.locator('#pgr12-display-witness');
-    check(await marker.count()===1,'DISPLAY_PROOF_IDENTITY');
+    const diagnostic=displayPage.locator('#pgr12-display-diagnostic');
+    evidence.marker_count=await marker.count();
+    evidence.root_count=await displayPage.locator('#gform_confirmation_message_'+fixture.id).count();
+    evidence.wrapper_count=await displayPage.locator('#gform_confirmation_wrapper_'+fixture.id).count();
+    evidence.diagnostic_count=await diagnostic.count();
+    // Only admitted fixed enums and bounded integers; never persist a page dump
+    // or an unexpected data attribute. Diagnostic evidence cannot make PASS.
+    if(evidence.diagnostic_count===1){
+      try{
+        const d=JSON.parse(await diagnostic.getAttribute('data-trace'));
+        const counts=['filter_calls','matched_calls','emitted','footer_calls','global_before','scoped_before','global_after','scoped_after'];
+        if(d?.stage==='ADMITTED'&&d.kind===kind&&d.which===which&&d.mode===mode&&counts.every(k=>Number.isSafeInteger(d[k])&&d[k]>=0&&d[k]<=1000)){
+          evidence.diagnostic={stage:d.stage,kind:d.kind,which:d.which,mode:d.mode,...Object.fromEntries(counts.map(k=>[k,d[k]]))};
+        }
+      }catch{/* A malformed diagnostic is not a substitute for the witness. */}
+    }
+    check(evidence.marker_count===1,'DISPLAY_PROOF_IDENTITY');
+    check(evidence.root_count===1&&evidence.wrapper_count===1,'DISPLAY_WRAPPER_IDENTITY');
     const proof=JSON.parse(await marker.getAttribute('data-proof'));
-    const visible=await visibleConsumer(displayPage,kind,fixture.id,value);
-    return {http_status:response.status(),page_id:fixture.pages.ordinary.id,proof,visible};
-  }finally{await displayPage.close();}
+    // Persist only the owned proof schema, never arbitrary attribute content.
+    const strings={consumer:'GFFormDisplay::handle_confirmation',record_id:recordId(kind),locale:'fa_IR',timezone:'Asia/Tehran',mode,theme:'wu008-runtime'};
+    const ints={form_id:fixture.id,entry_id:entryId,page_id:fixture.pages.ordinary.id,aborted:0,mail_attempts:0};
+    const bools={disable_autoformat:true,module:which==='jalali',unchanged:true};
+    const hashes=['input_sha256','output_sha256','settings_sha256'];
+    check(proof&&Object.entries({...strings,...ints,...bools}).every(([k,v])=>proof[k]===v)&&hashes.every(k=>typeof proof[k]==='string'&&/^[a-f0-9]{64}$/.test(proof[k])),'DISPLAY_PROOF_SCHEMA');
+    evidence.proof={...strings,...ints,...bools,...Object.fromEntries(hashes.map(k=>[k,proof[k]]))};
+    evidence.visible=await visibleConsumer(displayPage,kind,fixture.id,value);
+    evidence.status='OBSERVED';
+  }catch(e){evidence.reason=reason(e);}
+  finally{await displayPage.close();}
+  return evidence;
 }
 async function visualRoundtrip(kind, ui, editable, token, style, which) {
   const trace={editor:kind,form_id:fixture.id,record_id:recordId(kind),which,token,style,module:which==='jalali',status:'NOT_PROVEN',requests:[]};
@@ -488,10 +523,13 @@ try {
         detail.native={before,selection,after,caret,style};
         check(typeof style==='string'&&/^(n+|b+|i+|x+)$/.test(style)&&same(after,expectedRich(kind,native,style[0]))&&same(caret,{start:5+native.length,end:5+native.length}),'NATIVE_RICH_CONTROL');
         nativeStyle=style[0];
+        // Keep independently observed insertion/style evidence even if a later Display fails.
+        const insertion={editor:kind,form_id:fixture.id,record_id:recordId(kind),module:false,token:native,before,selection,after,caret,style:nativeStyle};
+        Object.assign(detail,insertion);
         const trace=await visualRoundtrip(kind,ui,editable,native,nativeStyle,'native');
         detail.native_roundtrip_status=trace.status;
         check(checkVisualConsumer(trace,kind,'native',fixture.id,nativeStyle,fixture.pages.ordinary.id),'NATIVE_VISUAL_CONSUMER_EQUIVALENCE');
-        return {editor:kind,form_id:fixture.id,record_id:recordId(kind),module:false,token:native,before,selection,after,caret,style:nativeStyle};
+        return insertion;
       });
     }finally{stage='VISUAL_NATIVE_MODULE_RESTORE';setModule(true);}
     let jalaliTrace;
