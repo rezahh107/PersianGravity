@@ -1,6 +1,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { chromium } from 'playwright';
+import { G009_MIXED_VALUE, g009FrontendState } from './g009-frontend-oracle.mjs';
 import {
   evaluateOperationDiagnostics,
   formatDiagnosticGateFailure,
@@ -143,32 +144,28 @@ async function qualifyGravityForms(browser, viewport) {
     const form = `#gform_${manifest.form_id}`;
     await page.locator(form).waitFor({ timeout: 15000 });
     const doc = await documentMetrics(page);
-    const formState = await computed(page, form);
-    const input = page.locator(`${form} input[type="text"]`).first();
+    const input = page.locator(`${form} #input_${manifest.form_id}_1`);
+    const submit = page.locator(`${form} #gform_submit_button_${manifest.form_id}`);
+    if (await input.count() !== 1 || await submit.count() !== 1) throw new Error('GF frontend fixture control identity is ambiguous or missing.');
     await input.focus();
-    await input.fill('شناسه ID-1234 user@example.invalid');
-    if (!(await input.evaluate((el) => el === document.activeElement))) throw new Error('GF text control did not retain focus.');
-    const inputState = await input.evaluate((el) => {
-      const style = getComputedStyle(el);
-      return { direction: style.direction, textAlign: style.textAlign, unicodeBidi: style.unicodeBidi };
-    });
+    await input.fill(G009_MIXED_VALUE);
+    const focusBefore = await input.evaluate(el => ({
+      id: document.activeElement?.id || null, matches: el === document.activeElement,
+    }));
+    const formState = await computed(page, form);
+    const inputState = await computedLocator(input);
     await page.keyboard.press('Tab');
-    const focusAdvanced = await page.evaluate(() => document.activeElement !== document.body && document.activeElement !== document.documentElement);
-    return { viewport, doc, form: formState, input: inputState, focusAdvanced, typedValue: await input.inputValue() };
+    const focusAfter = await submit.evaluate(el => ({
+      id: document.activeElement?.id || null, matches: el === document.activeElement,
+    }));
+    const submitState = await computedLocator(submit);
+    const focusAdvanced = focusBefore.matches && focusAfter.matches && focusBefore.id !== focusAfter.id;
+    return { viewport, doc, form: formState, input: inputState, submit: submitState,
+      focusBefore, focusAfter, focusAdvanced, typedValue: await input.inputValue() };
   });
-  const dirAttributePass = profile === 'rtl'
-    ? observed.doc.htmlDirAttribute === 'rtl'
-    : observed.doc.htmlDirAttribute === null || observed.doc.htmlDirAttribute === 'ltr';
-  const directionPass = dirAttributePass
-    && observed.doc.htmlDirection === expectedDirection
-    && observed.doc.bodyDirection === expectedDirection
-    && observed.doc.lang.toLowerCase().startsWith(expectedLocale.split('-')[0].toLowerCase())
-    && observed.form.direction === expectedDirection;
-  const geometryPass = rectVisible(observed.form) && observed.doc.scrollWidth <= observed.doc.clientWidth + 2;
-  const focusPass = observed.focusAdvanced && observed.typedValue.includes('ID-1234') && observed.typedValue.includes('user@example.invalid');
   result(
     'gravityforms.frontend-form',
-    directionPass && geometryPass && focusPass ? 'NATIVE_PASS' : 'NOT_PROVEN',
+    g009FrontendState(observed, manifest.form_id, profile),
     `Authentic Gravity Forms frontend at ${viewport.width}x${viewport.height} under ${profile}`,
     observed,
     'Computed document/form direction, bounded responsive geometry, exact preservation of mixed Persian/technical tokens, and basic focus/keyboard/input behavior for the exact runtime.',
