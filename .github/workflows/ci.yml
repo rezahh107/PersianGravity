@@ -60,6 +60,9 @@ jobs:
           node --test tests/real-integration/g008-claim-classification.test.mjs
           node --test tests/real-integration/g008-gravityview-source-evidence.test.mjs
 
+      - name: WU008 product-content witness controls
+        run: python3 -m unittest discover -s tests/real-integration -p test_verify_product_content.py -v
+
       - name: Check out pinned current WordPress Core
         uses: actions/checkout@v7
         with:

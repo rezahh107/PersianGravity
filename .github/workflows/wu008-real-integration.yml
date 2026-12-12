@@ -334,6 +334,25 @@ jobs:
           test "$(php -r '$m=json_decode(file_get_contents($argv[1]),true,512,JSON_THROW_ON_ERROR); echo $m["source_commit"];' "$manifest")" = "$WU008_PGR_SHA"
           test "$(php -r '$m=json_decode(file_get_contents($argv[1]),true,512,JSON_THROW_ON_ERROR); echo $m["source_tree"];' "$manifest")" = "$WU008_PGR_TREE"
 
+          # Compare exact source blobs, actual ZIP contents and fresh installation before activation.
+          # The manifest remains runner-private until the full evidence egress contract is admitted.
+          (
+            umask 077
+            witness="$RUNNER_TEMP/pgr-product-content-witness.json"
+            test ! -e "$witness"
+            tmp_witness="$(mktemp "$RUNNER_TEMP/pgr-product-content.XXXXXX")"
+            trap 'rm -f -- "$tmp_witness"' EXIT
+            python3 tests/real-integration/verify_product_content.py \
+              --repo "$GITHUB_WORKSPACE" --zip "dist/$WU008_PGR_ZIP_NAME" \
+              --installed "$WU008_WP_PATH/wp-content/plugins/persian-gravityforms" \
+              --head "$WU008_PGR_SHA" --tree "$WU008_PGR_TREE" \
+              --version "$WU008_PGR_VERSION" --zip-sha256 "$WU008_PGR_PACKAGE_SHA256" \
+              > "$tmp_witness"
+            test -s "$tmp_witness"
+            mv -- "$tmp_witness" "$witness"
+          )
+          echo PGR_PRODUCT_CONTENT_WITNESS_PASS
+
           php "$WU008_WP_CLI" plugin activate gravityforms --path="$WU008_WP_PATH"
           php "$WU008_WP_CLI" plugin activate gravityperks gp-file-upload-pro gp-advanced-select --path="$WU008_WP_PATH"
           php "$WU008_WP_CLI" plugin activate persian-gravityforms gravityflow gravityview --path="$WU008_WP_PATH"
