@@ -93,7 +93,35 @@ function pgr12_register_consumer_display( $token, $form_id, $page_id, $admin_id 
 		$trace['stage'] = 'USER';
 		if ( (int) get_current_user_id() !== $admin_id ) { return; }
 		$trace['stage'] = 'CAPABILITY';
-		if ( ! current_user_can( 'gravityforms_edit_forms' ) ) { return; }
+		$wp_permission = current_user_can( 'gravityforms_edit_forms' );
+		// Lab-only observation after exact host, page and fixture actor checks.
+		// Correlate only fixed synthetic scenarios; never record IDs or query secrets.
+		$scenario_kind = $_GET['pgr12_kind'] ?? null;
+		$scenario_which = $_GET['pgr12_which'] ?? null;
+		$scenario_mode = $_GET['pgr12_mode'] ?? null;
+		if ( in_array( $scenario_kind, array( 'default', 'conditional' ), true ) &&
+			in_array( $scenario_which, array( 'native', 'jalali' ), true ) &&
+			in_array( $scenario_mode, array( 'actual', 'manual' ), true ) ) {
+			$trace['kind'] = $scenario_kind;
+			$trace['which'] = $scenario_which;
+			$trace['mode'] = $scenario_mode;
+			$native_permission = null;
+			try {
+				if ( is_callable( array( 'GFCommon', 'current_user_can_any' ) ) ) {
+					$observed_permission = GFCommon::current_user_can_any( 'gravityforms_edit_forms' );
+					$native_permission = is_bool( $observed_permission ) ? $observed_permission : null;
+				}
+			} catch ( Throwable $ignored ) {
+				// Unknown observation; do not expose exception text or alter admission.
+			}
+			error_log( 'PGR12_DISPLAY_AUTH_OBSERVATION ' . wp_json_encode( array(
+				'kind' => $scenario_kind, 'which' => $scenario_which, 'mode' => $scenario_mode,
+				'wp_permission' => $wp_permission, 'native_permission' => $native_permission,
+				'admin_context' => is_admin(),
+			) ) );
+		}
+		// The original WordPress authorization result remains the sole guard.
+		if ( ! $wp_permission ) { return; }
 		$kind = $_GET['pgr12_kind'] ?? null;
 		$which = $_GET['pgr12_which'] ?? null;
 		$mode = $_GET['pgr12_mode'] ?? null;
