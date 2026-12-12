@@ -1,31 +1,6 @@
-name: WU008 Licensed Real Integration
+name: WU008 Licensed Real Integration - temporary Display diagnostic
 
 on:
-  pull_request:
-    branches: [main]
-    paths:
-      - '.github/workflows/wu008-real-integration.yml'
-      - 'tests/real-integration/**'
-      - 'tests/EcosystemFoundationRegistryTest.php'
-      - 'tools/compatibility/**'
-      - 'tools/jalali/**'
-      - 'tools/build-production-package.sh'
-      - 'tools/release/**'
-      - 'includes/class-pgr-gravity-perks-rtl.php'
-      - 'includes/class-pgr-gregorian-jalali-converter.php'
-      - 'includes/class-pgr-jalali-presentation.php'
-      - 'includes/class-pgr-gf-jalali-presentation-adapter.php'
-      - 'includes/class-pgr-gf-explicit-jalali-merge-tags.php'
-      - 'includes/class-pgr-gravity-flow-inbox-jalali-presentation-adapter.php'
-      - 'includes/class-pgr-gravity-flow-status-jalali-presentation-adapter.php'
-      - 'includes/class-pgr-gravity-flow-entry-detail-jalali-presentation-adapter.php'
-      - 'includes/class-pgr-gravity-flow-entry-detail-persian-digits-presentation-adapter.php'
-      - 'includes/class-pgr-gravity-flow-timeline-jalali-presentation-adapter.php'
-      - 'assets/js/pgr-flow-entry-detail-persian-digits.js'
-      - 'docs/WU008_REAL_INTEGRATION.md'
-      - 'docs/G009_RTL_BIDI_COMPATIBILITY.md'
-      - 'docs/G008_JALALI_PRESENTATION.md'
-      - 'docs/G008_SYSTEM_DATE_EXPANSION.md'
   workflow_dispatch:
 
 permissions:
@@ -33,7 +8,8 @@ permissions:
 
 jobs:
   real-integration:
-    name: Exact current Head + locked Gravity ecosystem packages
+    name: PGR12 Display diagnosis only (full WU008 not run)
+    if: ${{ github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/test/pgr12-display-diagnostic-20261212' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 35
     services:
@@ -102,6 +78,7 @@ jobs:
         with:
           ref: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.sha || github.sha }}
           fetch-depth: 1
+          persist-credentials: false
 
       - name: Assert current-Head identity and prepare isolated paths
         shell: bash
@@ -133,11 +110,22 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
+          umask 077
+          private_log="$(mktemp "$RUNNER_TEMP/pgr12-display-step-4.XXXXXX")"
+          trap 'rc=$?; if [ "$rc" -ne 0 ]; then echo PGR12_DIAGNOSTIC_STEP_4_FAILED >&2; fi' EXIT
+          (
+          set -euo pipefail
           php tools/compatibility/gravityflow-package.php env WU008_FLOW >> "$GITHUB_ENV"
+          ) >"$private_log" 2>&1
 
       - name: Validate harness and repository invariants
         shell: bash
         run: |
+          set -euo pipefail
+          umask 077
+          private_log="$(mktemp "$RUNNER_TEMP/pgr12-display-step-5.XXXXXX")"
+          trap 'rc=$?; if [ "$rc" -ne 0 ]; then echo PGR12_DIAGNOSTIC_STEP_5_FAILED >&2; fi' EXIT
+          (
           set -euo pipefail
           php tools/ci/check-php82-runtime.php
           printf 'WU008 PHP runtime: %s (contract: stable 8.2.x)\n' "$(php -r 'echo PHP_VERSION;')" >> "$GITHUB_STEP_SUMMARY"
@@ -212,6 +200,7 @@ jobs:
             echo "Licensed ZIP archives must never be committed." >&2
             exit 1
           fi
+          ) >"$private_log" 2>&1
 
       - name: Build and bind installable PersianGravity package from exact current Head
         id: pgr_package
@@ -221,7 +210,13 @@ jobs:
           PGR_PACKAGE_OUTPUT_FILE: ${{ github.output }}
         run: |
           set -euo pipefail
+          umask 077
+          private_log="$(mktemp "$RUNNER_TEMP/pgr12-display-step-6.XXXXXX")"
+          trap 'rc=$?; if [ "$rc" -ne 0 ]; then echo PGR12_DIAGNOSTIC_STEP_6_FAILED >&2; fi' EXIT
+          (
+          set -euo pipefail
           PGR_PACKAGE_OUTPUT_FILE="$GITHUB_OUTPUT" bash tools/build-production-package.sh
+          ) >"$private_log" 2>&1
 
       - name: Export current-Head PersianGravity package identity
         shell: bash
@@ -233,6 +228,11 @@ jobs:
           PGR_SOURCE_TREE: ${{ steps.pgr_package.outputs.source_tree }}
         run: |
           set -euo pipefail
+          umask 077
+          private_log="$(mktemp "$RUNNER_TEMP/pgr12-display-step-7.XXXXXX")"
+          trap 'rc=$?; if [ "$rc" -ne 0 ]; then echo PGR12_DIAGNOSTIC_STEP_7_FAILED >&2; fi' EXIT
+          (
+          set -euo pipefail
           test "$PGR_SOURCE_HEAD" = "$WU008_PGR_SHA"
           test "$PGR_SOURCE_TREE" = "$WU008_PGR_TREE"
           test -n "$PGR_VERSION"
@@ -241,10 +241,16 @@ jobs:
           echo "$PGR_ZIP_SHA  dist/$PGR_ZIP_NAME" | sha256sum -c -
           printf 'WU008_PGR_VERSION=%s\nWU008_PGR_ZIP_NAME=%s\nWU008_PGR_PACKAGE_SHA256=%s\n' \
             "$PGR_VERSION" "$PGR_ZIP_NAME" "$PGR_ZIP_SHA" >> "$GITHUB_ENV"
+          ) >"$private_log" 2>&1
 
       - name: Install exact WP-CLI and disposable WordPress
         shell: bash
         run: |
+          set -euo pipefail
+          umask 077
+          private_log="$(mktemp "$RUNNER_TEMP/pgr12-display-step-8.XXXXXX")"
+          trap 'rc=$?; if [ "$rc" -ne 0 ]; then echo PGR12_DIAGNOSTIC_STEP_8_FAILED >&2; fi' EXIT
+          (
           set -euo pipefail
           curl -L --fail --retry 4 --retry-all-errors --retry-delay 2 -o "$WU008_WP_CLI" https://raw.githubusercontent.com/wp-cli/builds/ad68e4ad3b29c3d3bdb361e5ed9b37e709123a9b/phar/wp-cli.phar
           echo "ce34ddd838f7351d6759068d09793f26755463b4a4610a5a5c0a97b68220d85c  $WU008_WP_CLI" | sha256sum -c -
@@ -258,10 +264,16 @@ jobs:
           test "$(php "$WU008_WP_CLI" core version --path="$WU008_WP_PATH")" = "6.8.3"
           php "$WU008_WP_CLI" language core install fa_IR --activate --path="$WU008_WP_PATH"
           test "$(php "$WU008_WP_CLI" option get WPLANG --path="$WU008_WP_PATH")" = "fa_IR"
+          ) >"$private_log" 2>&1
 
       - name: Install deterministic test theme
         shell: bash
         run: |
+          set -euo pipefail
+          umask 077
+          private_log="$(mktemp "$RUNNER_TEMP/pgr12-display-step-9.XXXXXX")"
+          trap 'rc=$?; if [ "$rc" -ne 0 ]; then echo PGR12_DIAGNOSTIC_STEP_9_FAILED >&2; fi' EXIT
+          (
           set -euo pipefail
           theme="$WU008_WP_PATH/wp-content/themes/wu008-runtime"
           mkdir -p "$theme"
@@ -287,10 +299,16 @@ jobs:
           </html>
           PHP
           php "$WU008_WP_CLI" theme activate wu008-runtime --path="$WU008_WP_PATH"
+          ) >"$private_log" 2>&1
 
       - name: Download exact public Drive packages
         shell: bash
         run: |
+          set -euo pipefail
+          umask 077
+          private_log="$(mktemp "$RUNNER_TEMP/pgr12-display-step-10.XXXXXX")"
+          trap 'rc=$?; if [ "$rc" -ne 0 ]; then echo PGR12_DIAGNOSTIC_STEP_10_FAILED >&2; fi' EXIT
+          (
           set -euo pipefail
           download() {
             local file_id="$1" output="$2"
@@ -303,10 +321,16 @@ jobs:
           download "$WU008_PERKS_FILE_ID" "$WU008_PACKAGE_DIR/$WU008_PERKS_FILE"
           download "$WU008_FUP_FILE_ID" "$WU008_PACKAGE_DIR/$WU008_FUP_FILE"
           download "$WU008_ADVS_FILE_ID" "$WU008_PACKAGE_DIR/$WU008_ADVS_FILE"
+          ) >"$private_log" 2>&1
 
       - name: Fail-closed verify all licensed packages before installation
         shell: bash
         run: |
+          set -euo pipefail
+          umask 077
+          private_log="$(mktemp "$RUNNER_TEMP/pgr12-display-step-11.XXXXXX")"
+          trap 'rc=$?; if [ "$rc" -ne 0 ]; then echo PGR12_DIAGNOSTIC_STEP_11_FAILED >&2; fi' EXIT
+          (
           set -euo pipefail
           evidence="$WU008_ARTIFACT_DIR/package-verification.jsonl"
           tests/real-integration/verify-package.sh "Gravity Forms" "$WU008_GF_FILE_ID" "$WU008_PACKAGE_DIR/$WU008_GF_FILE" "$WU008_GF_FILE" "$WU008_GF_SIZE" "$WU008_GF_SHA256" "gravityforms/gravityforms.php" "$WU008_GF_VERSION" "$evidence"
@@ -316,10 +340,16 @@ jobs:
           tests/real-integration/verify-package.sh "GP File Upload Pro" "$WU008_FUP_FILE_ID" "$WU008_PACKAGE_DIR/$WU008_FUP_FILE" "$WU008_FUP_FILE" "$WU008_FUP_SIZE" "$WU008_FUP_SHA256" "gp-file-upload-pro/gp-file-upload-pro.php" "$WU008_FUP_VERSION" "$evidence"
           tests/real-integration/verify-package.sh "GP Advanced Select" "$WU008_ADVS_FILE_ID" "$WU008_PACKAGE_DIR/$WU008_ADVS_FILE" "$WU008_ADVS_FILE" "$WU008_ADVS_SIZE" "$WU008_ADVS_SHA256" "gp-advanced-select/gp-advanced-select.php" "$WU008_ADVS_VERSION" "$evidence"
           test "$(wc -l < "$evidence")" -eq 6
+          ) >"$private_log" 2>&1
 
       - name: Install verified vendors and exact current-Head PersianGravity package
         shell: bash
         run: |
+          set -euo pipefail
+          umask 077
+          private_log="$(mktemp "$RUNNER_TEMP/pgr12-display-step-12.XXXXXX")"
+          trap 'rc=$?; if [ "$rc" -ne 0 ]; then echo PGR12_DIAGNOSTIC_STEP_12_FAILED >&2; fi' EXIT
+          (
           set -euo pipefail
           unzip -q "$WU008_PACKAGE_DIR/$WU008_GF_FILE" -d "$WU008_WP_PATH/wp-content/plugins"
           unzip -q "$WU008_PACKAGE_DIR/$WU008_FLOW_FILE" -d "$WU008_WP_PATH/wp-content/plugins"
@@ -344,10 +374,16 @@ jobs:
           test "$(php "$WU008_WP_CLI" plugin get gp-file-upload-pro --field=version --path="$WU008_WP_PATH")" = "$WU008_FUP_VERSION"
           test "$(php "$WU008_WP_CLI" plugin get gp-advanced-select --field=version --path="$WU008_WP_PATH")" = "$WU008_ADVS_VERSION"
           test "$(php "$WU008_WP_CLI" plugin get persian-gravityforms --field=version --path="$WU008_WP_PATH")" = "$WU008_PGR_VERSION"
+          ) >"$private_log" 2>&1
 
       - name: Discover exact vendor source seams without mutating vendors
         shell: bash
         run: |
+          set -euo pipefail
+          umask 077
+          private_log="$(mktemp "$RUNNER_TEMP/pgr12-display-step-13.XXXXXX")"
+          trap 'rc=$?; if [ "$rc" -ne 0 ]; then echo PGR12_DIAGNOSTIC_STEP_13_FAILED >&2; fi' EXIT
+          (
           set -euo pipefail
           node tests/real-integration/source-discovery.mjs
           node tests/real-integration/g008-residual-source-probe.mjs
@@ -358,43 +394,73 @@ jobs:
           test -s "$WU008_ARTIFACT_DIR/g008-gravityview-source-probe.json"
           node tests/real-integration/g008-gravityview-artifact-privacy.mjs
           test -s "$WU008_ARTIFACT_DIR/g009-perks-source-probe.json"
+          ) >"$private_log" 2>&1
 
       - name: Create deterministic runtime fixtures and assert provider/fallback semantics
         shell: bash
         run: |
           set -euo pipefail
+          umask 077
+          private_log="$(mktemp "$RUNNER_TEMP/pgr12-display-step-14.XXXXXX")"
+          trap 'rc=$?; if [ "$rc" -ne 0 ]; then echo PGR12_DIAGNOSTIC_STEP_14_FAILED >&2; fi' EXIT
+          (
+          set -euo pipefail
           php "$WU008_WP_CLI" --path="$WU008_WP_PATH" eval-file tests/real-integration/setup-runtime.php
           php "$WU008_WP_CLI" --path="$WU008_WP_PATH" eval-file tests/real-integration/g009-setup-runtime.php
           test -s "$WU008_MANIFEST_PATH"
+          ) >"$private_log" 2>&1
 
       - name: Preserve native GF Date Merge Tag and shared callback baseline
         shell: bash
         run: |
           set -euo pipefail
+          umask 077
+          private_log="$(mktemp "$RUNNER_TEMP/pgr12-display-step-15.XXXXXX")"
+          trap 'rc=$?; if [ "$rc" -ne 0 ]; then echo PGR12_DIAGNOSTIC_STEP_15_FAILED >&2; fi' EXIT
+          (
+          set -euo pipefail
           php -l tests/real-integration/gf-native-confirmation-baseline.php
           php "$WU008_WP_CLI" --path="$WU008_WP_PATH" eval-file tests/real-integration/gf-native-confirmation-baseline.php
           test -s "$WU008_ARTIFACT_DIR/gf-native-confirmation-baseline.json"
+          ) >"$private_log" 2>&1
 
       - name: Exercise production G011 explicit tags on the licensed host
         shell: bash
         run: |
           set -euo pipefail
+          umask 077
+          private_log="$(mktemp "$RUNNER_TEMP/pgr12-display-step-16.XXXXXX")"
+          trap 'rc=$?; if [ "$rc" -ne 0 ]; then echo PGR12_DIAGNOSTIC_STEP_16_FAILED >&2; fi' EXIT
+          (
+          set -euo pipefail
           php -l includes/class-pgr-gf-explicit-jalali-merge-tags.php
           php -l tests/real-integration/g011-explicit-production-runtime.php
           php "$WU008_WP_CLI" --path="$WU008_WP_PATH" eval-file tests/real-integration/g011-explicit-production-runtime.php
           test -s "$WU008_ARTIFACT_DIR/g011-explicit-production-runtime.json"
+          ) >"$private_log" 2>&1
 
       - name: Qualify each G011 system tag and typed Date field against licensed Gravity Forms
         shell: bash
         run: |
           set -euo pipefail
+          umask 077
+          private_log="$(mktemp "$RUNNER_TEMP/pgr12-display-step-17.XXXXXX")"
+          trap 'rc=$?; if [ "$rc" -ne 0 ]; then echo PGR12_DIAGNOSTIC_STEP_17_FAILED >&2; fi' EXIT
+          (
+          set -euo pipefail
           php -l tests/real-integration/g011-token-matrix.php
           php "$WU008_WP_CLI" --path="$WU008_WP_PATH" eval-file tests/real-integration/g011-token-matrix.php
           test -s "$WU008_ARTIFACT_DIR/g011-token-matrix.json"
+          ) >"$private_log" 2>&1
 
       - name: Install disposable G011 destination receiver and create Page/Redirect fixtures
         shell: bash
         run: |
+          set -euo pipefail
+          umask 077
+          private_log="$(mktemp "$RUNNER_TEMP/pgr12-display-step-18.XXXXXX")"
+          trap 'rc=$?; if [ "$rc" -ne 0 ]; then echo PGR12_DIAGNOSTIC_STEP_18_FAILED >&2; fi' EXIT
+          (
           set -euo pipefail
           php -l tests/real-integration/g011-destination-receipt-mu.php
           php -l tests/real-integration/g011-destination-setup.php
@@ -405,6 +471,7 @@ jobs:
           test -s "$WU008_ARTIFACT_DIR/g011-destination-fixture.json"
           WU008_G011_STORAGE_PHASE=baseline php "$WU008_WP_CLI" --path="$WU008_WP_PATH" eval-file tests/real-integration/g011-destination-storage.php
           test -s "$WU008_ARTIFACT_DIR/g011-destination-stored-baseline.json"
+          ) >"$private_log" 2>&1
 
       - name: Set up exact browser runtime
         uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
@@ -415,14 +482,25 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
+          umask 077
+          private_log="$(mktemp "$RUNNER_TEMP/pgr12-display-step-20.XXXXXX")"
+          trap 'rc=$?; if [ "$rc" -ne 0 ]; then echo PGR12_DIAGNOSTIC_STEP_20_FAILED >&2; fi' EXIT
+          (
+          set -euo pipefail
           test "$(node --version)" = "v22.19.0"
           npm install --no-save --package-lock=false playwright@1.55.0
           npx playwright install --with-deps chromium
           node -e "const p=require('playwright/package.json'); if(p.version!=='1.55.0') process.exit(1);"
+          ) >"$private_log" 2>&1
 
       - name: Start disposable WordPress HTTP server
         shell: bash
         run: |
+          set -euo pipefail
+          umask 077
+          private_log="$(mktemp "$RUNNER_TEMP/pgr12-display-step-21.XXXXXX")"
+          trap 'rc=$?; if [ "$rc" -ne 0 ]; then echo PGR12_DIAGNOSTIC_STEP_21_FAILED >&2; fi' EXIT
+          (
           set -euo pipefail
           php "$WU008_WP_CLI" server --path="$WU008_WP_PATH" --host=127.0.0.1 --port=8080 >/tmp/wu008-wp-server.log 2>&1 &
           echo $! >/tmp/wu008-wp-server.pid
@@ -430,11 +508,13 @@ jobs:
             if curl -fsS "$WU008_BASE_URL/" >/dev/null; then exit 0; fi
             sleep 1
           done
-          cat /tmp/wu008-wp-server.log >&2
+          echo PGR12_DIAGNOSTIC_HTTP_READINESS_FAILED >&2
           exit 1
+          ) >"$private_log" 2>&1
 
       # Reciprocal notices only: reuse this existing licensed WU008 host, not
       # the historical 96-case native Grid/browser harness.
+
       - name: Checkout exact read-only GPP #174 candidate
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
@@ -448,6 +528,11 @@ jobs:
         env:
           PGR_G014_GPP_REF: c8cf9fd7bb615075402b78eaa1f01dd33d855d28
         run: |
+          set -euo pipefail
+          umask 077
+          private_log="$(mktemp "$RUNNER_TEMP/pgr12-display-step-23.XXXXXX")"
+          trap 'rc=$?; if [ "$rc" -ne 0 ]; then echo PGR12_DIAGNOSTIC_STEP_23_FAILED >&2; fi' EXIT
+          (
           set -euo pipefail
           test "$(git -C .g014-gpp-readonly rev-parse HEAD)" = "$PGR_G014_GPP_REF"
           git -C .g014-gpp-readonly diff --quiet HEAD --
@@ -497,31 +582,55 @@ jobs:
           RECIPROCAL_EVIDENCE_GATE
           cleanup_reciprocal
           trap - EXIT
+          ) >"$private_log" 2>&1
 
       - name: Validate G012 Help in licensed authenticated WordPress admin Chromium
         shell: bash
         run: |
           set -euo pipefail
+          umask 077
+          private_log="$(mktemp "$RUNNER_TEMP/pgr12-display-step-24.XXXXXX")"
+          trap 'rc=$?; if [ "$rc" -ne 0 ]; then echo PGR12_DIAGNOSTIC_STEP_24_FAILED >&2; fi' EXIT
+          (
+          set -euo pipefail
           node tests/real-integration/g012-admin-help-browser.mjs
           test -s "$WU008_ARTIFACT_DIR/g012-admin-help-browser.json"
+          ) >"$private_log" 2>&1
 
       - name: Execute existing WU008 provider/fallback regression on current Head
         shell: bash
         run: |
           set -euo pipefail
+          umask 077
+          private_log="$(mktemp "$RUNNER_TEMP/pgr12-display-step-25.XXXXXX")"
+          trap 'rc=$?; if [ "$rc" -ne 0 ]; then echo PGR12_DIAGNOSTIC_STEP_25_FAILED >&2; fi' EXIT
+          (
+          set -euo pipefail
           node tests/real-integration/browser-tests.mjs
+          ) >"$private_log" 2>&1
 
       - name: Submit real G011 ordinary and AJAX Confirmations in Chromium
         shell: bash
         run: |
           set -euo pipefail
+          umask 077
+          private_log="$(mktemp "$RUNNER_TEMP/pgr12-display-step-26.XXXXXX")"
+          trap 'rc=$?; if [ "$rc" -ne 0 ]; then echo PGR12_DIAGNOSTIC_STEP_26_FAILED >&2; fi' EXIT
+          (
+          set -euo pipefail
           node tests/real-integration/g011-explicit-browser.mjs
           test -s "$WU008_ARTIFACT_DIR/g011-explicit-browser.json"
+          ) >"$private_log" 2>&1
 
       - name: Qualify native G011 picker save and consumption in Chromium
         id: g011_picker
         shell: bash
         run: |
+          set -euo pipefail
+          umask 077
+          private_log="$(mktemp "$RUNNER_TEMP/pgr12-display-step-27.XXXXXX")"
+          trap 'rc=$?; if [ "$rc" -ne 0 ]; then echo PGR12_DIAGNOSTIC_STEP_27_FAILED >&2; fi' EXIT
+          (
           set -euo pipefail
           php -l tests/real-integration/g011-picker-runtime.php
           php -l tests/real-integration/g011-picker-fixture-ownership.php
@@ -543,1578 +652,20 @@ jobs:
           for (const issue of result.issues) console.log('PGR12 qualification: ' + issue);
           fs.appendFileSync(process.env.GITHUB_OUTPUT, 'qualification=' + result.status + '\n');
           PGR12_PICKER_RESULT
+          ) >"$private_log" 2>&1
 
-      - name: Verify enabled G011 Page/Redirect actual browser destinations
-        shell: bash
-        run: |
-          set -euo pipefail
-          node tests/real-integration/g011-destination-browser.mjs enabled
-          test -s "$WU008_ARTIFACT_DIR/g011-destination-browser-enabled.json"
-
-      - name: Verify enabled G011 en_US fallback on fresh native Gravity Forms request
-        shell: bash
-        run: |
-          set -euo pipefail
-          php -l tests/real-integration/g011-enabled-english-fallback.php
-          restore_fa() {
-            php "$WU008_WP_CLI" option update WPLANG fa_IR --path="$WU008_WP_PATH"
-          }
-          trap restore_fa EXIT
-          php "$WU008_WP_CLI" option delete WPLANG --path="$WU008_WP_PATH"
-          test "$(php "$WU008_WP_CLI" --path="$WU008_WP_PATH" eval 'echo get_locale();')" = "en_US"
-          php "$WU008_WP_CLI" --path="$WU008_WP_PATH" eval-file tests/real-integration/g011-enabled-english-fallback.php
-          test -s "$WU008_ARTIFACT_DIR/g011-enabled-english-fallback.json"
-          restore_fa
-          trap - EXIT
-          test "$(php "$WU008_WP_CLI" --path="$WU008_WP_PATH" eval 'echo get_locale();')" = "fa_IR"
-
-      - name: Verify disabled G011 Page/Redirect and persisted Form/Entry values
-        shell: bash
-        run: |
-          set -euo pipefail
-          php "$WU008_WP_CLI" --path="$WU008_WP_PATH" eval 'PGR_Module_Registry::set_enabled( "jalali_presentation", false );'
-          node tests/real-integration/g011-destination-browser.mjs disabled
-          test -s "$WU008_ARTIFACT_DIR/g011-destination-browser-disabled.json"
-          php "$WU008_WP_CLI" --path="$WU008_WP_PATH" eval-file tests/real-integration/g011-destination-storage.php
-          test -s "$WU008_ARTIFACT_DIR/g011-destination-storage.json"
-
-      - name: Verify fresh-request disabled handler and restore module
-        shell: bash
-        run: |
-          set -euo pipefail
-          php "$WU008_WP_CLI" --path="$WU008_WP_PATH" eval 'PGR_Module_Registry::set_enabled( "jalali_presentation", false );'
-          php "$WU008_WP_CLI" --path="$WU008_WP_PATH" eval-file tests/real-integration/g011-explicit-disabled.php
-          test -s "$WU008_ARTIFACT_DIR/g011-explicit-disabled.json"
-          php "$WU008_WP_CLI" plugin deactivate persian-gravityforms --path="$WU008_WP_PATH"
-          php "$WU008_WP_CLI" --path="$WU008_WP_PATH" eval '
-            if ( class_exists( "PGR_GF_Explicit_Jalali_Merge_Tags", false ) ) { throw new RuntimeException( "G011 handler loaded despite inactive plugin" ); }
-            $data = json_decode( file_get_contents( getenv( "WU008_ARTIFACT_DIR" ) . "/g011-explicit-production-runtime.json" ), true );
-            $form = GFAPI::get_form( $data["form_id"] );
-            $entry = GFAPI::get_entry( $data["entry_id"] );
-            $text = "Raw={pgr_jdate_created}";
-            if ( $text !== GFCommon::replace_variables( $text, $form, $entry ) ) { throw new RuntimeException( "G011 inactive plugin altered tag" ); }
-            echo "G011 inactive-plugin native-unresolved PASS\n";
-          '
-          php "$WU008_WP_CLI" plugin activate persian-gravityforms --path="$WU008_WP_PATH"
-          # Preserve WU008's pre-existing GravityView fixture precondition: OFF.
-          php "$WU008_WP_CLI" --path="$WU008_WP_PATH" eval 'PGR_Module_Registry::set_enabled( "jalali_presentation", false );'
-
-      - name: Execute current-Head fa_IR RTL qualification
-        shell: bash
-        env:
-          WU008_G009_PROFILE: rtl
-        run: |
-          set -euo pipefail
-          test "$(php "$WU008_WP_CLI" --path="$WU008_WP_PATH" eval 'echo get_locale();')" = "fa_IR"
-          test "$(php "$WU008_WP_CLI" --path="$WU008_WP_PATH" eval 'echo is_rtl() ? "rtl" : "ltr";')" = "rtl"
-          node tests/real-integration/g009-browser.mjs
-          test -s "$WU008_ARTIFACT_DIR/g009-evidence-rtl.json"
-
-      - name: Execute LTR control qualification
-        shell: bash
-        env:
-          WU008_G009_PROFILE: ltr
-        run: |
-          set -euo pipefail
-          php "$WU008_WP_CLI" option delete WPLANG --path="$WU008_WP_PATH"
-          test "$(php "$WU008_WP_CLI" --path="$WU008_WP_PATH" eval 'echo get_locale();')" = "en_US"
-          test "$(php "$WU008_WP_CLI" --path="$WU008_WP_PATH" eval 'echo is_rtl() ? "rtl" : "ltr";')" = "ltr"
-          node tests/real-integration/g009-browser.mjs
-          test -s "$WU008_ARTIFACT_DIR/g009-evidence-ltr.json"
-
-      - name: Restore Persian locale and prove the control did not mutate product state
+      - name: Emit bounded correlated Display diagnosis only
         if: always()
         shell: bash
         run: |
           set -euo pipefail
-          php "$WU008_WP_CLI" option update WPLANG fa_IR --path="$WU008_WP_PATH"
-          test "$(php "$WU008_WP_CLI" --path="$WU008_WP_PATH" eval 'echo get_locale();')" = "fa_IR"
-          test "$(php "$WU008_WP_CLI" --path="$WU008_WP_PATH" eval 'echo is_rtl() ? "rtl" : "ltr";')" = "rtl"
-          test "$(php "$WU008_WP_CLI" plugin get persian-gravityforms --field=version --path="$WU008_WP_PATH")" = "$WU008_PGR_VERSION"
-          test "$(php "$WU008_WP_CLI" plugin get gravityforms --field=version --path="$WU008_WP_PATH")" = "$WU008_GF_VERSION"
-          test "$(php "$WU008_WP_CLI" plugin get gravityflow --field=version --path="$WU008_WP_PATH")" = "$WU008_FLOW_VERSION"
-          test "$(php "$WU008_WP_CLI" plugin get gravityview --field=version --path="$WU008_WP_PATH")" = "$WU008_VIEW_VERSION"
-          test "$(php "$WU008_WP_CLI" plugin get gravityperks --field=version --path="$WU008_WP_PATH")" = "$WU008_PERKS_VERSION"
-          test "$(php "$WU008_WP_CLI" plugin get gp-file-upload-pro --field=version --path="$WU008_WP_PATH")" = "$WU008_FUP_VERSION"
-          test "$(php "$WU008_WP_CLI" plugin get gp-advanced-select --field=version --path="$WU008_WP_PATH")" = "$WU008_ADVS_VERSION"
+          python3 tests/real-integration/g011-display-diagnostic-projection.py \
+            --report "$WU008_ARTIFACT_DIR/g011-native-picker.json" \
+            --server-log /tmp/wu008-wp-server.log
 
-      - name: Create deterministic GravityView G008 production fixture
-        shell: bash
-        run: |
-          set -euo pipefail
-          mkdir -p "$WU008_WP_PATH/wp-content/mu-plugins"
-          rm -f "$WU008_WP_PATH/wp-content/mu-plugins/wu008-g008-gravityview-prototype.php"
-          test ! -e "$WU008_WP_PATH/wp-content/mu-plugins/wu008-g008-gravityview-prototype.php"
-          test "$(php "$WU008_WP_CLI" --path="$WU008_WP_PATH" eval 'echo PGR_Module_Registry::is_enabled( "jalali_presentation" ) ? "enabled" : "disabled";')" = "disabled"
-          php "$WU008_WP_CLI" --path="$WU008_WP_PATH" eval 'if ( ! PGR_Module_Registry::set_enabled( "jalali_presentation", true ) ) { exit( 1 ); }'
-          test "$(php "$WU008_WP_CLI" --path="$WU008_WP_PATH" eval 'echo PGR_Module_Registry::is_enabled( "jalali_presentation" ) && class_exists( "PGR_GravityView_Jalali_Presentation_Adapter", false ) ? "ready" : "not-ready";')" = "ready"
-          php "$WU008_WP_CLI" --path="$WU008_WP_PATH" eval-file tests/real-integration/g008-gravityview-setup-runtime.php
-          test -s "$WU008_ARTIFACT_DIR/g008-gravityview-fixture-baseline.json"
-          test "$(php "$WU008_WP_CLI" --path="$WU008_WP_PATH" eval 'echo wp_timezone_string();')" = "Asia/Tehran"
-
-      - name: Prove GravityView production adapter enabled presentation
-        shell: bash
-        env:
-          WU008_GV_MODE: enabled
-        run: |
-          set -euo pipefail
-          test ! -e "$WU008_WP_PATH/wp-content/mu-plugins/wu008-g008-gravityview-prototype.php"
-          php "$WU008_WP_CLI" --path="$WU008_WP_PATH" eval 'PGR_Module_Registry::set_enabled( "jalali_presentation", true );'
-          node tests/real-integration/g008-gravityview-production-browser.mjs
-          php "$WU008_WP_CLI" --path="$WU008_WP_PATH" eval-file tests/real-integration/g008-gravityview-production-state.php
-          test -s "$WU008_ARTIFACT_DIR/g008-gravityview-production-browser-enabled.json"
-          test -s "$WU008_ARTIFACT_DIR/g008-gravityview-production-state-enabled.json"
-
-      - name: Prove GravityView production module-disabled native fallback
-        shell: bash
-        env:
-          WU008_GV_MODE: disabled
-        run: |
-          set -euo pipefail
-          test ! -e "$WU008_WP_PATH/wp-content/mu-plugins/wu008-g008-gravityview-prototype.php"
-          php "$WU008_WP_CLI" --path="$WU008_WP_PATH" eval 'PGR_Module_Registry::set_enabled( "jalali_presentation", false );'
-          node tests/real-integration/g008-gravityview-production-browser.mjs
-          php "$WU008_WP_CLI" --path="$WU008_WP_PATH" eval-file tests/real-integration/g008-gravityview-production-state.php
-          test -s "$WU008_ARTIFACT_DIR/g008-gravityview-production-browser-disabled.json"
-          test -s "$WU008_ARTIFACT_DIR/g008-gravityview-production-state-disabled.json"
-
-      - name: Prove GravityView production en_US LTR stays native
-        shell: bash
-        env:
-          WU008_GV_MODE: english
-        run: |
-          set -euo pipefail
-          test ! -e "$WU008_WP_PATH/wp-content/mu-plugins/wu008-g008-gravityview-prototype.php"
-          php "$WU008_WP_CLI" --path="$WU008_WP_PATH" eval 'PGR_Module_Registry::set_enabled( "jalali_presentation", true );'
-          php "$WU008_WP_CLI" option delete WPLANG --path="$WU008_WP_PATH"
-          test "$(php "$WU008_WP_CLI" --path="$WU008_WP_PATH" eval 'echo determine_locale();')" = "en_US"
-          test "$(php "$WU008_WP_CLI" --path="$WU008_WP_PATH" eval 'echo is_rtl() ? "rtl" : "ltr";')" = "ltr"
-          node tests/real-integration/g008-gravityview-production-browser.mjs
-          php "$WU008_WP_CLI" --path="$WU008_WP_PATH" eval-file tests/real-integration/g008-gravityview-production-state.php
-          test -s "$WU008_ARTIFACT_DIR/g008-gravityview-production-browser-english.json"
-          test -s "$WU008_ARTIFACT_DIR/g008-gravityview-production-state-english.json"
-
-      - name: Prove GravityView production exact-version drift fails closed
-        shell: bash
-        env:
-          WU008_GV_MODE: drift
-        run: |
-          set -euo pipefail
-          test ! -e "$WU008_WP_PATH/wp-content/mu-plugins/wu008-g008-gravityview-prototype.php"
-          php "$WU008_WP_CLI" option update WPLANG fa_IR --path="$WU008_WP_PATH"
-          php "$WU008_WP_CLI" --path="$WU008_WP_PATH" eval 'PGR_Module_Registry::set_enabled( "jalali_presentation", true );'
-          test "$(php "$WU008_WP_CLI" --path="$WU008_WP_PATH" eval 'echo determine_locale();')" = "fa_IR"
-
-          gv_main="$WU008_WP_PATH/wp-content/plugins/gravityview/gravityview.php"
-          gv_backup=/tmp/wu008-gravityview-main.php
-          cp "$gv_main" "$gv_backup"
-          gv_sha="$(sha256sum "$gv_main" | awk '{print $1}')"
-          restore_gv() {
-            cp "$gv_backup" "$gv_main"
-            echo "$gv_sha  $gv_main" | sha256sum -c -
-            rm -f "$gv_backup"
-          }
-          trap restore_gv EXIT
-          read_gv_header_version() {
-            php -r '
-              $data = file_get_contents($argv[1], false, null, 0, 8192);
-              if (!is_string($data) || !preg_match("/^(?:[ \\t]*<\\?(?:php)?)?[ \\t\\/*#@]*Version:(.*)$/mi", $data, $m)) { exit(1); }
-              $value = preg_replace("/\\s*(?:\\*\\/|\\?>).*/", "", $m[1]);
-              echo trim((string) $value);
-            ' "$gv_main"
-          }
-          test "$(read_gv_header_version)" = "3.3.4"
-          php -r '
-            $path = $argv[1];
-            $content = file_get_contents($path);
-            if (!is_string($content)) { fwrite(STDERR, "GravityView header read failed\n"); exit(1); }
-            $prefix = substr($content, 0, 8192);
-            if (!preg_match("/^(?:[ \\t]*<\\?(?:php)?)?[ \\t\\/*#@]*Version:(.*)$/mi", $prefix, $match, PREG_OFFSET_CAPTURE)) {
-              fwrite(STDERR, "GravityView plugin Version header not found\n");
-              exit(1);
-            }
-            $line = $match[0][0];
-            $offset = $match[0][1];
-            $updated_line = preg_replace("/3\\.3\\.4/", "3.3.5", $line, 1, $count);
-            if (!is_string($updated_line) || $count !== 1) {
-              fwrite(STDERR, "GravityView plugin Version header drift injection failed\n");
-              exit(1);
-            }
-            $updated = substr_replace($content, $updated_line, $offset, strlen($line));
-            if (false === file_put_contents($path, $updated)) { exit(1); }
-          ' "$gv_main"
-          test "$(read_gv_header_version)" = "3.3.5"
-
-          node tests/real-integration/g008-gravityview-production-browser.mjs
-          php "$WU008_WP_CLI" --path="$WU008_WP_PATH" eval-file tests/real-integration/g008-gravityview-production-state.php
-          test -s "$WU008_ARTIFACT_DIR/g008-gravityview-production-browser-drift.json"
-          test -s "$WU008_ARTIFACT_DIR/g008-gravityview-production-state-drift.json"
-          restore_gv
-          trap - EXIT
-
-      - name: Reconcile GravityView production admission candidate and restore isolation
-        shell: bash
-        run: |
-          set -euo pipefail
-          test ! -e "$WU008_WP_PATH/wp-content/mu-plugins/wu008-g008-gravityview-prototype.php"
-          node tests/real-integration/g008-gravityview-production-reconcile.mjs
-          test -s "$WU008_ARTIFACT_DIR/g008-gravityview-admission.json"
-          node tests/real-integration/g008-gravityview-artifact-privacy.mjs
-          original_date_format="$(php -r '$d=json_decode(file_get_contents($argv[1]),true); echo $d["original_date_format"] ?? "";' "$WU008_ARTIFACT_DIR/g008-gravityview-fixture-baseline.json")"
-          test -n "$original_date_format"
-          php "$WU008_WP_CLI" option update date_format "$original_date_format" --path="$WU008_WP_PATH"
-          php "$WU008_WP_CLI" option update WPLANG fa_IR --path="$WU008_WP_PATH"
-          php "$WU008_WP_CLI" --path="$WU008_WP_PATH" eval 'PGR_Module_Registry::set_enabled( "jalali_presentation", false ); delete_option( "wu008_gv_qualification_mode" ); delete_option( "wu008_gv_qualification_force_version_drift" ); delete_option( "wu008_gv_qualification_trace" ); delete_option( "wu008_gv_qualification_view_id" );'
-          test ! -e "$WU008_WP_PATH/wp-content/mu-plugins/wu008-g008-gravityview-prototype.php"
-
-      - name: Create G008 Flow Inbox fixtures after G009 isolation checks
-        shell: bash
-        run: |
-          set -euo pipefail
-          php "$WU008_WP_CLI" --path="$WU008_WP_PATH" eval-file tests/real-integration/g008-flow-inbox-setup-runtime.php
-          test -s "$WU008_ARTIFACT_DIR/g008-flow-inbox-fixture-baseline.json"
-
-      - name: Prove enabled G008 Flow Inbox presentation and operational state
-        shell: bash
-        env:
-          WU008_G008_MODE: enabled
-        run: |
-          set -euo pipefail
-          php "$WU008_WP_CLI" --path="$WU008_WP_PATH" eval-file tests/real-integration/g008-flow-inbox-state.php
-          node tests/real-integration/g008-flow-inbox-browser.mjs
-          php "$WU008_WP_CLI" --path="$WU008_WP_PATH" eval-file tests/real-integration/g008-flow-status-state.php
-          node tests/real-integration/g008-flow-status-browser.mjs
-          node tests/real-integration/g008-flow-residual-browser.mjs
-          test -s "$WU008_ARTIFACT_DIR/g008-flow-inbox-state-enabled.json"
-          test -s "$WU008_ARTIFACT_DIR/g008-flow-inbox-browser-enabled.json"
-          test -s "$WU008_ARTIFACT_DIR/g008-flow-status-state-enabled.json"
-          test -s "$WU008_ARTIFACT_DIR/g008-flow-status-browser-enabled.json"
-          test -s "$WU008_ARTIFACT_DIR/g008-flow-residual-browser-enabled.json"
-
-      - name: Prove module-disabled native Gravity Flow fallback
-        shell: bash
-        env:
-          WU008_G008_MODE: disabled
-        run: |
-          set -euo pipefail
-          php "$WU008_WP_CLI" --path="$WU008_WP_PATH" eval 'PGR_Module_Registry::set_enabled( "jalali_presentation", false );'
-          php "$WU008_WP_CLI" --path="$WU008_WP_PATH" eval-file tests/real-integration/g008-flow-inbox-state.php
-          node tests/real-integration/g008-flow-inbox-browser.mjs
-          php "$WU008_WP_CLI" --path="$WU008_WP_PATH" eval-file tests/real-integration/g008-flow-status-state.php
-          node tests/real-integration/g008-flow-status-browser.mjs
-          node tests/real-integration/g008-flow-residual-browser.mjs
-          test -s "$WU008_ARTIFACT_DIR/g008-flow-inbox-state-disabled.json"
-          test -s "$WU008_ARTIFACT_DIR/g008-flow-inbox-browser-disabled.json"
-          test -s "$WU008_ARTIFACT_DIR/g008-flow-status-state-disabled.json"
-          test -s "$WU008_ARTIFACT_DIR/g008-flow-status-browser-disabled.json"
-          test -s "$WU008_ARTIFACT_DIR/g008-flow-residual-browser-disabled.json"
-          php "$WU008_WP_CLI" --path="$WU008_WP_PATH" eval 'PGR_Module_Registry::set_enabled( "jalali_presentation", true );'
-
-      - name: Reconcile G008 Flow Inbox admission evidence
-        shell: bash
-        run: |
-          set -euo pipefail
-          node tests/real-integration/g008-flow-inbox-reconcile.mjs
-          test -s "$WU008_ARTIFACT_DIR/g008-flow-inbox-admission.json"
-
-      - name: Reconcile G008 Flow Status admission evidence
-        shell: bash
-        run: |
-          set -euo pipefail
-          node tests/real-integration/g008-flow-status-reconcile.mjs
-          test -s "$WU008_ARTIFACT_DIR/g008-flow-status-admission.json"
-
-      - name: Create isolated residual Entry Detail, Timeline and schedule fixtures
-        shell: bash
-        run: |
-          set -euo pipefail
-          php "$WU008_WP_CLI" --path="$WU008_WP_PATH" eval-file tests/real-integration/g008-flow-residual-adversarial-setup.php
-          php "$WU008_WP_CLI" --path="$WU008_WP_PATH" eval-file tests/real-integration/g008-flow-schedule-setup.php
-          test -s "$WU008_ARTIFACT_DIR/g008-flow-residual-adversarial-fixture.json"
-          test -s "$WU008_ARTIFACT_DIR/g008-flow-schedule-fixture.json"
-
-      - name: Qualify Entry Detail candidate, schedule, Timeline and Print with module enabled
-        shell: bash
-        env:
-          WU008_G008_MODE: enabled
-        run: |
-          set -euo pipefail
-          php "$WU008_WP_CLI" --path="$WU008_WP_PATH" eval 'PGR_Module_Registry::set_enabled( "jalali_presentation", true );'
-          php "$WU008_WP_CLI" --path="$WU008_WP_PATH" eval-file tests/real-integration/g008-flow-residual-adversarial-state.php
-          node tests/real-integration/g008-entry-detail-candidate-browser.mjs
-          node tests/real-integration/g008-flow-schedule-browser.mjs
-          test -s "$WU008_ARTIFACT_DIR/g008-residual-adversarial-state-enabled.json"
-          test -s "$WU008_ARTIFACT_DIR/g008-entry-detail-candidate-browser-enabled.json"
-          test -s "$WU008_ARTIFACT_DIR/g008-flow-schedule-browser-enabled.json"
-
-      - name: Qualify Entry Detail candidate, schedule, Timeline and Print with module disabled
-        shell: bash
-        env:
-          WU008_G008_MODE: disabled
-        run: |
-          set -euo pipefail
-          php "$WU008_WP_CLI" --path="$WU008_WP_PATH" eval 'PGR_Module_Registry::set_enabled( "jalali_presentation", false );'
-          php "$WU008_WP_CLI" --path="$WU008_WP_PATH" eval-file tests/real-integration/g008-flow-residual-adversarial-state.php
-          node tests/real-integration/g008-entry-detail-candidate-browser.mjs
-          node tests/real-integration/g008-flow-schedule-browser.mjs
-          test -s "$WU008_ARTIFACT_DIR/g008-residual-adversarial-state-disabled.json"
-          test -s "$WU008_ARTIFACT_DIR/g008-entry-detail-candidate-browser-disabled.json"
-          test -s "$WU008_ARTIFACT_DIR/g008-flow-schedule-browser-disabled.json"
-          php "$WU008_WP_CLI" --path="$WU008_WP_PATH" eval 'PGR_Module_Registry::set_enabled( "jalali_presentation", true );'
-
-      - name: Prove English non-Persian workflow-info keeps ASCII digit presentation
-        shell: bash
-        env:
-          WU008_G008_MODE: english
-        run: |
-          set -euo pipefail
-          php "$WU008_WP_CLI" --path="$WU008_WP_PATH" eval 'PGR_Module_Registry::set_enabled( "jalali_presentation", true );'
-          php "$WU008_WP_CLI" option delete WPLANG --path="$WU008_WP_PATH"
-          test "$(php "$WU008_WP_CLI" --path="$WU008_WP_PATH" eval 'echo determine_locale();')" = "en_US"
-          test "$(php "$WU008_WP_CLI" --path="$WU008_WP_PATH" eval 'echo is_rtl() ? "rtl" : "ltr";')" = "ltr"
-          node tests/real-integration/g008-entry-detail-candidate-browser.mjs
-          test -s "$WU008_ARTIFACT_DIR/g008-entry-detail-candidate-browser-english.json"
-          test -s "$WU008_ARTIFACT_DIR/g008-timeline-production-hook-english.json"
-
-      - name: Restore Persian locale after English Entry Detail control
+      - name: Preserve Picker failure (diagnostic is not full qualification)
         if: always()
-        shell: bash
-        run: |
-          set -euo pipefail
-          php "$WU008_WP_CLI" option update WPLANG fa_IR --path="$WU008_WP_PATH"
-          test "$(php "$WU008_WP_CLI" --path="$WU008_WP_PATH" eval 'echo determine_locale();')" = "fa_IR"
-          test "$(php "$WU008_WP_CLI" --path="$WU008_WP_PATH" eval 'echo is_rtl() ? "rtl" : "ltr";')" = "rtl"
-
-      - name: Reconcile Entry Detail two-hook candidate qualification
-        shell: bash
-        run: |
-          set -euo pipefail
-          node tests/real-integration/g008-entry-detail-candidate-reconcile.mjs
-          test -s "$WU008_ARTIFACT_DIR/g008-entry-detail-two-hook-prototype.json"
-          test -s "$WU008_ARTIFACT_DIR/g008-entry-detail-admission.json"
-
-      - name: Reconcile authentic schedule branch qualification
-        shell: bash
-        run: |
-          set -euo pipefail
-          node tests/real-integration/g008-flow-schedule-reconcile.mjs
-          test -s "$WU008_ARTIFACT_DIR/g008-flow-schedule-qualification.json"
-
-      - name: Reconcile multi-note Timeline and Print qualification
-        shell: bash
-        run: |
-          set -euo pipefail
-          node tests/real-integration/g008-timeline-print-reconcile.mjs
-          test -s "$WU008_ARTIFACT_DIR/g008-timeline-print-qualification.json"
-
-      - name: Reconcile residual G008 evidence
-        shell: bash
-        run: |
-          set -euo pipefail
-          node tests/real-integration/g008-flow-residual-reconcile.mjs
-          test -s "$WU008_ARTIFACT_DIR/g008-flow-residual-no-admission.json"
-
-      - name: Reconcile committed qualification claims with exact-run evidence
-        shell: bash
-        run: |
-          set -euo pipefail
-          node tests/real-integration/reconcile-qualification-evidence.mjs
-
-      - name: Capture authenticated PersianGravity admin UI evidence (isolated and reversible)
-        shell: bash
-        run: |
-          set -euo pipefail
-          test "$(php "$WU008_WP_CLI" --path="$WU008_WP_PATH" eval 'echo get_locale();')" = "fa_IR"
-          php "$WU008_WP_CLI" --path="$WU008_WP_PATH" eval '
-            $data = array(
-              "national_id" => PGR_Module_Registry::is_enabled("national_id"),
-              "structured_scanner" => PGR_Module_Registry::is_enabled("structured_scanner"),
-            );
-            file_put_contents(getenv("WU008_ARTIFACT_DIR")."/admin-ui-original-modules.json", wp_json_encode($data));
-          '
-          restore_admin_ui_state() {
-            php "$WU008_WP_CLI" option update WPLANG fa_IR --path="$WU008_WP_PATH"
-            php "$WU008_WP_CLI" --path="$WU008_WP_PATH" eval '
-              $file = getenv("WU008_ARTIFACT_DIR")."/admin-ui-original-modules.json";
-              $state = json_decode(file_get_contents($file), true, 512, JSON_THROW_ON_ERROR);
-              foreach (array("national_id", "structured_scanner") as $id) {
-                if (!isset($state[$id]) || !is_bool($state[$id])) {
-                  throw new RuntimeException("Cannot restore original module state");
-                }
-                PGR_Module_Registry::set_enabled($id, $state[$id]);
-                if (PGR_Module_Registry::is_enabled($id) !== $state[$id]) {
-                  throw new RuntimeException("Module restoration failed: ".$id);
-                }
-              }
-            '
-          }
-          trap restore_admin_ui_state EXIT
-          php "$WU008_WP_CLI" --path="$WU008_WP_PATH" eval-file tests/real-integration/admin-ui-evidence-fixture.php
-          WU008_ADMIN_UI_LOCALE=fa_IR WU008_ADMIN_UI_MODE=normal node tests/real-integration/admin-ui-evidence-browser.mjs
-          WU008_ADMIN_UI_LOCALE=fa_IR WU008_ADMIN_UI_MODE=normal node tests/real-integration/system-status-responsive-browser.mjs
-          php "$WU008_WP_CLI" option delete WPLANG --path="$WU008_WP_PATH"
-          test "$(php "$WU008_WP_CLI" --path="$WU008_WP_PATH" eval 'echo get_locale();')" = "en_US"
-          WU008_ADMIN_UI_LOCALE=en_US WU008_ADMIN_UI_MODE=normal node tests/real-integration/admin-ui-evidence-browser.mjs
-          WU008_ADMIN_UI_LOCALE=en_US WU008_ADMIN_UI_MODE=normal node tests/real-integration/system-status-responsive-browser.mjs
-          php "$WU008_WP_CLI" option update WPLANG fa_IR --path="$WU008_WP_PATH"
-          php "$WU008_WP_CLI" --path="$WU008_WP_PATH" eval '
-            PGR_Module_Registry::set_enabled("national_id", false);
-            PGR_Module_Registry::set_enabled("structured_scanner", false);
-            if (PGR_Module_Registry::is_enabled("national_id") || PGR_Module_Registry::is_enabled("structured_scanner")) {
-              throw new RuntimeException("Disposable warning state could not be created");
-            }
-          '
-          WU008_ADMIN_UI_LOCALE=fa_IR WU008_ADMIN_UI_MODE=disabled node tests/real-integration/admin-ui-evidence-browser.mjs
-          WU008_ADMIN_UI_LOCALE=fa_IR WU008_ADMIN_UI_MODE=disabled node tests/real-integration/system-status-responsive-browser.mjs
-          php "$WU008_WP_CLI" option delete WPLANG --path="$WU008_WP_PATH"
-          test "$(php "$WU008_WP_CLI" --path="$WU008_WP_PATH" eval 'echo get_locale();')" = "en_US"
-          WU008_ADMIN_UI_LOCALE=en_US WU008_ADMIN_UI_MODE=disabled node tests/real-integration/admin-ui-evidence-browser.mjs
-          WU008_ADMIN_UI_LOCALE=en_US WU008_ADMIN_UI_MODE=disabled node tests/real-integration/system-status-responsive-browser.mjs
-          restore_admin_ui_state
-          trap - EXIT
-          node tests/real-integration/admin-ui-evidence-contact-sheet.mjs
-          node tests/real-integration/system-status-scroll-summary.mjs
-          test -s "$WU008_ARTIFACT_DIR/admin-ui-evidence/CONTACT_SHEET.md"
-
-      - name: Qualify Scanner list/create/edit and native GF Form Builder read-only geometry
-        shell: bash
-        run: |
-          set -euo pipefail
-          php -l tests/real-integration/scanner-ui-readonly-fixture.php
-          node --check tests/real-integration/scanner-ui-readonly-browser.mjs
-          php "$WU008_WP_CLI" --path="$WU008_WP_PATH" eval-file tests/real-integration/scanner-ui-readonly-fixture.php
-          test "$(php "$WU008_WP_CLI" --path="$WU008_WP_PATH" eval 'echo get_locale();')" = "fa_IR"
-          restore_scanner_ui_locale() {
-            php "$WU008_WP_CLI" option update WPLANG fa_IR --path="$WU008_WP_PATH"
-          }
-          trap restore_scanner_ui_locale EXIT
-          SCANNER_UI_LOCALE=fa_IR node tests/real-integration/scanner-ui-readonly-browser.mjs
-          php "$WU008_WP_CLI" option delete WPLANG --path="$WU008_WP_PATH"
-          test "$(php "$WU008_WP_CLI" --path="$WU008_WP_PATH" eval 'echo get_locale();')" = "en_US"
-          SCANNER_UI_LOCALE=en_US node tests/real-integration/scanner-ui-readonly-browser.mjs
-          restore_scanner_ui_locale
-          trap - EXIT
-          php "$WU008_WP_CLI" --path="$WU008_WP_PATH" eval '
-            $file = getenv("WU008_ARTIFACT_DIR")."/scanner-ui-readonly-evidence/fixture.json";
-            $m = json_decode(file_get_contents($file), true, 512, JSON_THROW_ON_ERROR);
-            $now = hash("sha256", serialize(get_option(PGR_Scanner_Profile_Registry::OPTION)));
-            if ($now !== $m["registry_snapshot_sha256"]) {
-              throw new RuntimeException("Scanner UI qualification unexpectedly changed Registry");
-            }
-          '
-          test -s "$WU008_ARTIFACT_DIR/scanner-ui-readonly-evidence/geometry-fa_IR.json"
-          test -s "$WU008_ARTIFACT_DIR/scanner-ui-readonly-evidence/geometry-en_US.json"
-          printf '# Scanner PR106 read-only UI qualification\n\n' > "$WU008_ARTIFACT_DIR/scanner-ui-readonly-evidence/README.md"
-          printf -- '- [Persian: 12 native pages + 3 CSS controls](CONTACT-fa_IR.md)\n' >> "$WU008_ARTIFACT_DIR/scanner-ui-readonly-evidence/README.md"
-          printf -- '- [English: 12 native pages + 3 CSS controls](CONTACT-en_US.md)\n' >> "$WU008_ARTIFACT_DIR/scanner-ui-readonly-evidence/README.md"
-          printf -- '- [Exact installed source and GF Form Builder fixture](fixture.json)\n' >> "$WU008_ARTIFACT_DIR/scanner-ui-readonly-evidence/README.md"
-          printf -- '- [fa_IR detailed geometry, cascade, keyboard focusables](geometry-fa_IR.json)\n' >> "$WU008_ARTIFACT_DIR/scanner-ui-readonly-evidence/README.md"
-          printf -- '- [en_US detailed geometry, cascade, keyboard focusables](geometry-en_US.json)\n' >> "$WU008_ARTIFACT_DIR/scanner-ui-readonly-evidence/README.md"
-          printf '\nOnly browser-memory CSS changed during A/B. No Registry mutation or form submission.\n' >> "$WU008_ARTIFACT_DIR/scanner-ui-readonly-evidence/README.md"
-
-      - name: Prove bilingual Scanner failed-save recovery and safe retry in real browser
-        shell: bash
-        run: |
-          set -euo pipefail
-          # The real browser modifies only disposable WU008 profiles; restore the
-          # original Registry before downstream deletion/CAS/browser fixtures.
-          scanner_before_hash="$(php "$WU008_WP_CLI" --path="$WU008_WP_PATH" eval 'echo hash("sha256", serialize(get_option(PGR_Scanner_Profile_Registry::OPTION)));')"
-          scanner_snapshot_b64="$(php "$WU008_WP_CLI" --path="$WU008_WP_PATH" eval 'echo base64_encode(serialize(get_option(PGR_Scanner_Profile_Registry::OPTION)));')"
-          # Scoped to this test only: reject a synthetic pending profile via a
-          # normal WP pre-update filter; production files are untouched.
-          mkdir -p "$WU008_WP_PATH/wp-content/mu-plugins"
-          test ! -e "$WU008_WP_PATH/wp-content/mu-plugins/wu008-scanner-save-reject.php"
-          cp tests/real-integration/scanner-save-reject-mu.php "$WU008_WP_PATH/wp-content/mu-plugins/wu008-scanner-save-reject.php"
-          restore_scanner_save_state() {
-            rm -f "$WU008_WP_PATH/wp-content/mu-plugins/wu008-scanner-save-reject.php"
-            WU008_SCANNER_SNAPSHOT="$scanner_snapshot_b64" php "$WU008_WP_CLI" --path="$WU008_WP_PATH" eval '
-              $raw = base64_decode(getenv("WU008_SCANNER_SNAPSHOT"), true);
-              $original = is_string($raw) ? unserialize($raw, ["allowed_classes" => false]) : null;
-              if (!is_array($original) || ($original !== get_option(PGR_Scanner_Profile_Registry::OPTION) && !update_option(PGR_Scanner_Profile_Registry::OPTION, $original))) {
-                throw new RuntimeException("Disposable Scanner Registry restore failed");
-              }
-            '
-            test "$(php "$WU008_WP_CLI" --path="$WU008_WP_PATH" eval 'echo hash("sha256", serialize(get_option(PGR_Scanner_Profile_Registry::OPTION)));')" = "$scanner_before_hash"
-            php "$WU008_WP_CLI" option update WPLANG fa_IR --path="$WU008_WP_PATH"
-          }
-          trap restore_scanner_save_state EXIT
-          test "$(php "$WU008_WP_CLI" --path="$WU008_WP_PATH" eval 'echo get_locale();')" = "fa_IR"
-          SCANNER_SAVE_MODE=repaired SCANNER_SAVE_LOCALE=fa_IR node tests/real-integration/scanner-save-recovery-browser.mjs
-          php "$WU008_WP_CLI" option delete WPLANG --path="$WU008_WP_PATH"
-          test "$(php "$WU008_WP_CLI" --path="$WU008_WP_PATH" eval 'echo get_locale();')" = "en_US"
-          SCANNER_SAVE_MODE=repaired SCANNER_SAVE_LOCALE=en_US node tests/real-integration/scanner-save-recovery-browser.mjs
-          test -s "$WU008_ARTIFACT_DIR/scanner-save-recovery-evidence/report-fa_IR.json"
-          test -s "$WU008_ARTIFACT_DIR/scanner-save-recovery-evidence/report-en_US.json"
-          restore_scanner_save_state
-          trap - EXIT
-
-      - name: Compare real GF tabs initialization against synchronized native pointer clicks
-        shell: bash
-        run: |
-          set -euo pipefail
-          node --check tests/real-integration/scanner-tabs-lifecycle-browser.mjs
-          test "$(php "$WU008_WP_CLI" --path="$WU008_WP_PATH" eval 'echo get_locale();')" = "fa_IR"
-          restore_tabs_locale() {
-            php "$WU008_WP_CLI" option update WPLANG fa_IR --path="$WU008_WP_PATH"
-          }
-          trap restore_tabs_locale EXIT
-          SCANNER_UI_LOCALE=fa_IR node tests/real-integration/scanner-tabs-lifecycle-browser.mjs
-          php "$WU008_WP_CLI" option delete WPLANG --path="$WU008_WP_PATH"
-          test "$(php "$WU008_WP_CLI" --path="$WU008_WP_PATH" eval 'echo get_locale();')" = "en_US"
-          SCANNER_UI_LOCALE=en_US node tests/real-integration/scanner-tabs-lifecycle-browser.mjs
-          restore_tabs_locale
-          trap - EXIT
-          php "$WU008_WP_CLI" --path="$WU008_WP_PATH" eval '
-            $dir = getenv("WU008_ARTIFACT_DIR");
-            $fixture = json_decode(file_get_contents($dir."/scanner-ui-readonly-evidence/fixture.json"),true,512,JSON_THROW_ON_ERROR);
-            $now = hash("sha256",serialize(get_option(PGR_Scanner_Profile_Registry::OPTION)));
-            if ($now !== $fixture["registry_snapshot_sha256"]) {
-              throw new RuntimeException("Tabs diagnosis changed Scanner Registry");
-            }
-          '
-          printf '# Native GF Tabs lifecycle comparison\n\n' > "$WU008_ARTIFACT_DIR/scanner-tabs-lifecycle-evidence/README.md"
-          printf '%s\n' '- [fa_IR exact-head direct/synchronized comparison](tabs-fa_IR.json)' '- [en_US exact-head direct/synchronized comparison](tabs-en_US.json)' >> "$WU008_ARTIFACT_DIR/scanner-tabs-lifecycle-evidence/README.md"
-          printf '\nNo production edits, Scanner Registry writes or Form submissions. Synchronized clicks are real pointer interactions; readiness timeouts are reported, not masked.\n' >> "$WU008_ARTIFACT_DIR/scanner-tabs-lifecycle-evidence/README.md"
-
-      - name: Verify Scanner Profile deletion appearance and mapping in real WordPress Chromium
-        shell: bash
-        run: |
-          set -euo pipefail
-          WU008_DELETE_PHASE=setup php "$WU008_WP_CLI" --path="$WU008_WP_PATH" eval-file tests/real-integration/scanner-profile-delete-fixture.php
-          php "$WU008_WP_CLI" option update WPLANG fa_IR --path="$WU008_WP_PATH"
-          WU008_DELETE_LOCALE=fa_IR node tests/real-integration/scanner-profile-delete-browser.mjs
-          WU008_DELETE_PHASE=verify WU008_DELETE_LOCALE=fa_IR php "$WU008_WP_CLI" --path="$WU008_WP_PATH" eval-file tests/real-integration/scanner-profile-delete-fixture.php
-          php "$WU008_WP_CLI" option delete WPLANG --path="$WU008_WP_PATH"
-          test "$(php "$WU008_WP_CLI" --path="$WU008_WP_PATH" eval 'echo get_locale();')" = "en_US"
-          WU008_DELETE_LOCALE=en_US node tests/real-integration/scanner-profile-delete-browser.mjs
-          WU008_DELETE_PHASE=verify WU008_DELETE_LOCALE=en_US php "$WU008_WP_CLI" --path="$WU008_WP_PATH" eval-file tests/real-integration/scanner-profile-delete-fixture.php
-          node tests/real-integration/scanner-profile-delete-summary.mjs
-          php "$WU008_WP_CLI" option update WPLANG fa_IR --path="$WU008_WP_PATH"
-          test -s "$WU008_ARTIFACT_DIR/scanner-delete-evidence/README.md"
-
-      - name: Qualify stale Scanner nonce after independent same-ID recreation (test-only)
-        shell: bash
-        run: |
-          set -euo pipefail
-          # Execute the candidate Registry/handler in disposable WordPress (not production).
-          php "$WU008_WP_CLI" option delete WPLANG --path="$WU008_WP_PATH"
-          test "$(php "$WU008_WP_CLI" --path="$WU008_WP_PATH" eval 'echo get_locale();')" = "en_US"
-          node tests/real-integration/scanner-profile-incarnation-browser.mjs
-          test -s "$WU008_ARTIFACT_DIR/scanner-incarnation-evidence/report.json"
-          php "$WU008_WP_CLI" option update WPLANG fa_IR --path="$WU008_WP_PATH"
-
-      - name: Verify Scanner CAS with two genuinely concurrent WP-CLI PHP workers
-        shell: bash
-        run: |
-          set -euo pipefail
-          # Real independent PHP processes. A blocks inside the Registry's
-          # pre-CAS hook while B deletes A and recreates a changed B.
-          WU008_CAS_ROLE=setup php "$WU008_WP_CLI" --path="$WU008_WP_PATH" eval-file tests/real-integration/scanner-profile-cas-workers.php
-          WU008_CAS_ROLE=a php "$WU008_WP_CLI" --path="$WU008_WP_PATH" eval-file tests/real-integration/scanner-profile-cas-workers.php &
-          cas_a=$!
-          WU008_CAS_ROLE=b php "$WU008_WP_CLI" --path="$WU008_WP_PATH" eval-file tests/real-integration/scanner-profile-cas-workers.php &
-          cas_b=$!
-          wait "$cas_b"
-          wait "$cas_a"
-          WU008_CAS_ROLE=verify php "$WU008_WP_CLI" --path="$WU008_WP_PATH" eval-file tests/real-integration/scanner-profile-cas-workers.php
-          test -s "$WU008_ARTIFACT_DIR/scanner-cas-worker-evidence/report.json"
-          node - <<'PGR_CAS_WORKER_GATE'
-          const fs=require('node:fs'),path=require('node:path');
-          const r=JSON.parse(fs.readFileSync(path.join(process.env.WU008_ARTIFACT_DIR,'scanner-cas-worker-evidence/report.json'),'utf8'));
-          if(r.evidence_class!=='WU008_REAL_INDEPENDENT_PHP_WORKERS_MARIADB_CAS'||
-             r.old_confirmation!=='rejected'||r.new_incarnation!=='preserved'||
-             r.worker_a_pid===r.worker_b_pid||!r.workers_distinct||
-             !r.worker_a_suspended_during_b_write||
-             r.persistent_object_cache!=='NOT_PROVEN')throw Error('Scanner two-process proof missing');
-          console.log('WU008_REAL_PHP_WORKER_CAS_PASS distinct workers='+r.worker_a_pid+','+r.worker_b_pid);
-          PGR_CAS_WORKER_GATE
-
-      - name: Qualify explicit Scanner migration, actual wpdb failure and raw backup recovery
-        shell: bash
-        run: |
-          set -euo pipefail
-          # This fixture restores initial option bytes and deletes its GFAPI form.
-          # Never run on a real installation.
-          php "$WU008_WP_CLI" --path="$WU008_WP_PATH" eval-file tests/real-integration/scanner-profile-migration-recovery.php
-          test -s "$WU008_ARTIFACT_DIR/scanner-registry-recovery-evidence/report.json"
-
-      - name: Prove Scanner CAS and WordPress option coherence with actual persistent Redis cache
-        shell: bash
-        run: |
-          set -euo pipefail
-          # Redis backend, PhpRedis, and the Redis Object Cache 2.8.0 plugin
-          # run only in this disposable installation after other UI checks.
-          # Restore the drop-in and plugin even when the proof fails.
-          cleanup_scanner_test_redis() {
-            php "$WU008_WP_CLI" --path="$WU008_WP_PATH" redis disable || true
-            php "$WU008_WP_CLI" --path="$WU008_WP_PATH" plugin deactivate redis-cache || true
-            php "$WU008_WP_CLI" --path="$WU008_WP_PATH" plugin delete redis-cache || true
-          }
-          trap cleanup_scanner_test_redis EXIT
-          php -r 'if (!extension_loaded("redis")) { exit(1); }'
-          php "$WU008_WP_CLI" --path="$WU008_WP_PATH" plugin install redis-cache --version=2.8.0 --activate
-          test "$(php "$WU008_WP_CLI" --path="$WU008_WP_PATH" plugin get redis-cache --field=version)" = "2.8.0"
-          php "$WU008_WP_CLI" --path="$WU008_WP_PATH" redis enable
-          php "$WU008_WP_CLI" --path="$WU008_WP_PATH" eval '
-            if (!wp_using_ext_object_cache()) { throw new RuntimeException("No real Redis Object Cache drop-in"); }
-            $cache = wp_cache_get("wu008_redis_connectivity", "options");
-            if (!wp_cache_set("wu008_redis_connectivity", "connected", "options", 90)) {
-              throw new RuntimeException("Redis cache is not writable");
-            }
-          '
-          php "$WU008_WP_CLI" --path="$WU008_WP_PATH" eval '
-            if (!wp_using_ext_object_cache() || "connected" !== wp_cache_get("wu008_redis_connectivity", "options")) {
-              throw new RuntimeException("Object cache not persistent across PHP workers");
-            }
-            wp_cache_delete("wu008_redis_connectivity", "options");
-          '
-          WU008_CAS_EVIDENCE_SUBDIR=scanner-redis-cas-worker-evidence WU008_CAS_ROLE=setup php "$WU008_WP_CLI" --path="$WU008_WP_PATH" eval-file tests/real-integration/scanner-profile-cas-workers.php
-          WU008_CAS_EVIDENCE_SUBDIR=scanner-redis-cas-worker-evidence WU008_CAS_ROLE=a php "$WU008_WP_CLI" --path="$WU008_WP_PATH" eval-file tests/real-integration/scanner-profile-cas-workers.php &
-          cas_a=$!
-          WU008_CAS_EVIDENCE_SUBDIR=scanner-redis-cas-worker-evidence WU008_CAS_ROLE=b php "$WU008_WP_CLI" --path="$WU008_WP_PATH" eval-file tests/real-integration/scanner-profile-cas-workers.php &
-          cas_b=$!
-          wait "$cas_b"
-          wait "$cas_a"
-          WU008_CAS_EVIDENCE_SUBDIR=scanner-redis-cas-worker-evidence WU008_CAS_ROLE=verify php "$WU008_WP_CLI" --path="$WU008_WP_PATH" eval-file tests/real-integration/scanner-profile-cas-workers.php
-          test -s "$WU008_ARTIFACT_DIR/scanner-redis-cas-worker-evidence/report.json"
-          php "$WU008_WP_CLI" --path="$WU008_WP_PATH" redis disable
-          php "$WU008_WP_CLI" --path="$WU008_WP_PATH" plugin deactivate redis-cache
-          php "$WU008_WP_CLI" --path="$WU008_WP_PATH" plugin delete redis-cache
-          test ! -e "$WU008_WP_PATH/wp-content/object-cache.php"
-          trap - EXIT
-
-      - name: Verify real consequential module-disable decisions in disposable licensed WordPress
-        shell: bash
-        run: |
-          set -euo pipefail
-          PGR_DECISION_FIXTURE_PHASE=setup php "$WU008_WP_CLI" --path="$WU008_WP_PATH" eval-file tests/real-integration/module-disable-decision-fixture.php
-          PGR_CANCEL_FLUSH_PHASE=install php "$WU008_WP_CLI" --path="$WU008_WP_PATH" eval-file tests/real-integration/module-disable-cancel-early-flush.php
-          restore_decision_fixture() {
-            PGR_CANCEL_FLUSH_PHASE=remove php "$WU008_WP_CLI" --path="$WU008_WP_PATH" eval-file tests/real-integration/module-disable-cancel-early-flush.php
-            PGR_DECISION_FIXTURE_PHASE=cleanup php "$WU008_WP_CLI" --path="$WU008_WP_PATH" eval-file tests/real-integration/module-disable-decision-fixture.php
-            php "$WU008_WP_CLI" option update WPLANG fa_IR --path="$WU008_WP_PATH"
-          }
-          trap restore_decision_fixture EXIT
-          php "$WU008_WP_CLI" option update WPLANG fa_IR --path="$WU008_WP_PATH"
-          PGR_DECISION_LOCALE=fa_IR PGR_DECISION_PHASE=used node tests/real-integration/module-disable-decision-browser.mjs
-          php "$WU008_WP_CLI" option delete WPLANG --path="$WU008_WP_PATH"
-          PGR_DECISION_LOCALE=en_US PGR_DECISION_PHASE=used node tests/real-integration/module-disable-decision-browser.mjs
-          PGR_DECISION_FIXTURE_PHASE=release php "$WU008_WP_CLI" --path="$WU008_WP_PATH" eval-file tests/real-integration/module-disable-decision-fixture.php
-          php "$WU008_WP_CLI" option update WPLANG fa_IR --path="$WU008_WP_PATH"
-          PGR_DECISION_LOCALE=fa_IR PGR_DECISION_PHASE=unused node tests/real-integration/module-disable-decision-browser.mjs
-          php "$WU008_WP_CLI" option delete WPLANG --path="$WU008_WP_PATH"
-          PGR_DECISION_LOCALE=en_US PGR_DECISION_PHASE=unused node tests/real-integration/module-disable-decision-browser.mjs
-          restore_decision_fixture
-          trap - EXIT
-          node tests/real-integration/module-disable-decision-summary.mjs
-
-      - name: Require native G011 picker qualification after independent regressions
         env:
           PGR12_PICKER_QUALIFICATION: ${{ steps.g011_picker.outputs.qualification }}
         shell: bash
         run: test "$PGR12_PICKER_QUALIFICATION" = PASS
-
-      - name: Stage privacy-checked bounded evidence for upload
-        if: always()
-        shell: bash
-        run: |
-          set -euo pipefail
-          upload_dir=/tmp/wu008-upload
-          rm -rf "$upload_dir"
-          if test -f "$WU008_ARTIFACT_DIR/g008-gravityview-source-probe.json"; then
-            node tests/real-integration/g008-gravityview-artifact-privacy.mjs
-          fi
-          mkdir -p "$upload_dir"
-          if test -d "$WU008_ARTIFACT_DIR"; then
-            cp -a "$WU008_ARTIFACT_DIR/." "$upload_dir/"
-          fi
-          if test -f /tmp/wu008-wp-server.log; then
-            cp /tmp/wu008-wp-server.log "$upload_dir/"
-          fi
-
-      - name: Upload bounded runtime evidence only
-        if: always()
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
-        with:
-          name: wu008-real-integration-${{ github.run_id }}-${{ github.run_attempt }}
-          path: /tmp/wu008-upload
-          if-no-files-found: ignore
-          retention-days: 30
-
-  publish-admin-ui-evidence:
-    name: Publish validated screenshots to a run-attempt-scoped evidence branch
-    needs: real-integration
-    if: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository }}
-    runs-on: ubuntu-24.04
-    permissions:
-      contents: write
-      actions: read
-    steps:
-      - name: Download completed exact-run evidence as DATA only
-        uses: actions/download-artifact@634f93cb2916e3fdff6788551b99b062d0335ce0 # v5
-        with:
-          name: wu008-real-integration-${{ github.run_id }}-${{ github.run_attempt }}
-          path: /tmp/wu008-downloaded-evidence
-
-      - name: Reject incomplete downloaded evidence before publication
-        shell: bash
-        env:
-          WU008_EVIDENCE_EXPECTED_HEAD: ${{ github.event.pull_request.head.sha }}
-          WU008_EVIDENCE_SOURCE_DIR: /tmp/wu008-downloaded-evidence/admin-ui-evidence
-        run: |
-          set -euo pipefail
-          node --input-type=module <<'WU008_EVIDENCE_GATE_JS'
-          // WU008_EVIDENCE_GATE_BEGIN
-          import fs from 'node:fs';
-          import path from 'node:path';
-          
-          const source = process.env.WU008_EVIDENCE_SOURCE_DIR;
-          const expectedHead = process.env.WU008_EVIDENCE_EXPECTED_HEAD;
-          function fail(message) { throw new Error('WU008_EVIDENCE_GATE: ' + message); }
-          function requireTrue(ok, message) { if (!ok) fail(message); }
-          requireTrue(typeof source === 'string' && source.length > 0, 'missing evidence source directory');
-          requireTrue(/^[0-9a-f]{40}$/.test(expectedHead || ''), 'missing/invalid exact PR Head');
-          requireTrue(fs.existsSync(source) && fs.lstatSync(source).isDirectory() && !fs.lstatSync(source).isSymbolicLink(), 'evidence root is not a real directory');
-          
-          const locales = ['fa_IR', 'en_US'];
-          const matrix = {
-            normal: {
-              1280: ['overview','profiles-list','profiles-new','profiles-edit','profiles-built-in','settings','system-status','module-confirm'],
-              390: ['overview','profiles-list','profiles-new','profiles-edit','profiles-built-in','settings','system-status','module-confirm'],
-              320: ['overview','profiles-edit','system-status','module-confirm'],
-            },
-            disabled: {
-              1280: ['overview-disabled','profiles-disabled-warning','settings-disabled-notice','system-status-disabled'],
-              390: ['overview-disabled','profiles-disabled-warning','settings-disabled-notice','system-status-disabled'],
-              320: ['profiles-disabled-warning','settings-disabled-notice'],
-            },
-          };
-          const expected = new Map(), screenshots = new Set(), manifests = new Set();
-          for (const locale of locales) for (const mode of ['normal','disabled']) {
-            const key = mode + '-' + locale;
-            manifests.add('manifest-' + key + '.json');
-            const cases = new Map();
-            for (const [width, names] of Object.entries(matrix[mode])) for (const name of names) {
-              const screenshot = 'ui-' + key + '-' + name + '-' + width + '.jpg';
-              cases.set(name + '@' + width, screenshot);
-              requireTrue(!screenshots.has(screenshot), 'duplicate expected filename ' + screenshot);
-              screenshots.add(screenshot);
-            }
-            requireTrue(cases.size === (mode === 'normal' ? 20 : 10), 'incorrect source-defined scenario matrix ' + key);
-            expected.set(key, cases);
-          }
-          const controls = new Set(locales.map(locale => 'ui-negative-control-' + locale + '-320.jpg'));
-          const requiredFiles = new Set(['CONTACT_SHEET.md', ...manifests, ...screenshots, ...controls]);
-          const actualEntries = fs.readdirSync(source, {withFileTypes:true});
-          for (const entry of actualEntries) {
-            requireTrue(entry.isFile() && !entry.isSymbolicLink(), 'unexpected/nonregular artifact entry: ' + entry.name);
-            requireTrue(requiredFiles.has(entry.name), 'unexpected artifact content: ' + entry.name);
-          const byteCount = fs.statSync(path.join(source, entry.name)).size;
-          requireTrue(byteCount > 0 && byteCount <= 4 * 1024 * 1024,
-            'empty/oversized evidence file: ' + entry.name);
-          }
-          const actualNames = new Set(actualEntries.map(entry => entry.name));
-          for (const filename of requiredFiles) requireTrue(actualNames.has(filename), 'missing required evidence file: ' + filename);
-          requireTrue(actualNames.size === 67, 'incorrect evidence file count: ' + actualNames.size + ', expected 67');
-          
-          // Validate real JPEG marker/segment structure rather than trusting names or magic bytes.
-          // No file from downloaded evidence is executed.
-          function checkJpeg(filename) {
-            const bytes = fs.readFileSync(path.join(source, filename));
-            requireTrue(bytes.length > 100 && bytes[0] === 0xff && bytes[1] === 0xd8, 'empty/invalid JPEG SOI: ' + filename);
-            requireTrue(bytes.at(-2) === 0xff && bytes.at(-1) === 0xd9, 'truncated JPEG EOI: ' + filename);
-            let cursor = 2, frame = false, scan = false, end = false, dimensions = null;
-            while (cursor < bytes.length) {
-              requireTrue(bytes[cursor++] === 0xff, 'invalid JPEG marker at ' + (cursor - 1) + ': ' + filename);
-              while (bytes[cursor] === 0xff) cursor++;
-              requireTrue(cursor < bytes.length, 'truncated JPEG marker: ' + filename);
-              const marker = bytes[cursor++];
-              if (marker === 0xd9) { end = true; break; }
-              requireTrue(marker !== 0xd8 && marker !== 0x00, 'invalid JPEG marker ' + marker + ': ' + filename);
-              if (marker >= 0xd0 && marker <= 0xd7 || marker === 0x01) continue;
-              requireTrue(cursor + 1 < bytes.length, 'truncated JPEG segment: ' + filename);
-              const size = bytes.readUInt16BE(cursor);
-              requireTrue(size >= 2 && cursor + size <= bytes.length, 'invalid JPEG segment length: ' + filename);
-              if ([0xc0,0xc1,0xc2,0xc3,0xc5,0xc6,0xc7,0xc9,0xca,0xcb,0xcd,0xce,0xcf].includes(marker)) {
-                const height = bytes.readUInt16BE(cursor + 3), width = bytes.readUInt16BE(cursor + 5);
-                requireTrue(size >= 8 && width > 0 && height > 0 && !frame,
-                  'invalid/duplicate JPEG frame dimensions: ' + filename);
-                dimensions = {width, height};
-                frame = true;
-              }
-              cursor += size;
-              if (marker === 0xda) {
-                scan = true;
-                while (cursor < bytes.length - 1) {
-                  if (bytes[cursor] !== 0xff) { cursor++; continue; }
-                  const next = bytes[cursor + 1];
-                  if (next === 0x00 || next >= 0xd0 && next <= 0xd7) { cursor += 2; continue; }
-                  if (next === 0xff) { cursor++; continue; }
-                  break;
-                }
-              }
-            }
-            requireTrue(frame && scan && end && cursor === bytes.length, 'invalid/incomplete JPEG structure: ' + filename);
-            return dimensions;
-          }
-          const imageDimensions = new Map();
-          for (const filename of [...screenshots, ...controls]) imageDimensions.set(filename, checkJpeg(filename));
-          const caseStates = new Set(['CAPTURED_NO_DETECTED_OVERFLOW','VISUAL_FINDING']);
-          let baselineRuntime = null;
-          for (const locale of locales) for (const mode of ['normal','disabled']) {
-            const key = mode + '-' + locale;
-            const filename = 'manifest-' + key + '.json';
-            let manifest;
-            try { manifest = JSON.parse(fs.readFileSync(path.join(source, filename), 'utf8')); }
-            catch (e) { fail('invalid manifest JSON: ' + filename + ': ' + e.message); }
-            requireTrue(manifest && typeof manifest === 'object' && !Array.isArray(manifest), 'invalid manifest body: ' + filename);
-            requireTrue(manifest.exact_head === expectedHead, 'PR Head mismatch: ' + filename);
-            requireTrue(manifest.locale === locale && manifest.mode === mode, 'locale/mode mismatch: ' + filename);
-            requireTrue(manifest.status === 'CAPTURED', 'incomplete manifest status: ' + filename);
-            requireTrue(manifest.evidence_class === 'AUTHENTIC_LICENSED_WU008_ADMIN_BROWSER', 'invalid evidence classification: ' + filename);
-            const runtime = JSON.stringify(manifest.runtime);
-            requireTrue(manifest.runtime && typeof manifest.runtime === 'object', 'missing runtime identity: ' + filename);
-            if (baselineRuntime === null) baselineRuntime = runtime;
-            else requireTrue(baselineRuntime === runtime, 'inconsistent installed runtime versions: ' + filename);
-            const requiredCases = expected.get(key);
-            requireTrue(Array.isArray(manifest.cases) && manifest.cases.length === requiredCases.size,
-              'incomplete scenario count in ' + filename + ': expected ' + requiredCases.size + ', got ' + manifest.cases?.length);
-            const visited = new Set();
-            for (const item of manifest.cases) {
-              requireTrue(item && typeof item === 'object', 'invalid capture entry: ' + filename);
-              const label = item.name + '@' + item.width;
-              requireTrue(requiredCases.has(label), 'unexpected scenario ' + label + ': ' + filename);
-              requireTrue(!visited.has(label), 'duplicate scenario ' + label + ': ' + filename);
-              visited.add(label);
-              const expectedScreenshot = requiredCases.get(label);
-              requireTrue(typeof item.screenshot === 'string' && /^[a-zA-Z0-9_-]+\.jpg$/.test(item.screenshot),
-                'unsafe screenshot filename: ' + filename + '/' + label);
-              requireTrue(item.screenshot === expectedScreenshot, 'wrong/duplicate screenshot reference: ' + filename + '/' + label);
-              requireTrue(item.locale === locale && item.mode === mode, 'capture identity mismatch: ' + filename + '/' + label);
-              requireTrue(item.dpr === 1 && item.height === (item.width === 1280 ? 900 : item.width === 390 ? 844 : 700),
-                'viewport/DPR identity mismatch: ' + filename + '/' + label);
-              requireTrue(caseStates.has(item.state), 'incomplete capture state: ' + filename + '/' + label);
-              requireTrue(item.measured && item.measured.viewport?.width === item.width,
-                'missing/inconsistent viewport measurements: ' + filename + '/' + label);
-              // Full-page screenshots may be wider than the viewport when a genuine
-              // overflow is present. Reject only undersized images: they cannot
-              // contain the captured viewport at the recorded device pixel ratio.
-              const image = imageDimensions.get(item.screenshot);
-              requireTrue(image.width >= item.width * item.dpr && image.height >= item.height * item.dpr,
-                'JPEG smaller than declared viewport: ' + item.screenshot + ' (' + image.width + 'x' +
-                image.height + '; expected at least ' + (item.width * item.dpr) + 'x' +
-                (item.height * item.dpr) + ')');
-            }
-            requireTrue(visited.size === requiredCases.size, 'missing required scenario: ' + filename);
-            if (mode === 'normal') {
-              const control = manifest.negative_control;
-              requireTrue(control && control.state === 'DETECTED' && control.detected === true &&
-                control.mode === 'ISOLATED_HTML_NOT_PRODUCT' && control.viewport_width === 320 &&
-                Number.isFinite(control.document_width) && control.document_width > 322,
-                'missing/failed 320px overflow negative control: ' + filename);
-              const controlImage = imageDimensions.get('ui-negative-control-' + locale + '-320.jpg');
-              requireTrue(controlImage.width >= control.viewport_width && controlImage.height >= 700,
-                'negative-control JPEG smaller than 320x700 viewport: ' + locale);
-            } else {
-              requireTrue(manifest.negative_control === null, 'unexpected disabled-mode negative-control claim: ' + filename);
-            }
-          }
-          const sheet = fs.readFileSync(path.join(source,'CONTACT_SHEET.md'),'utf8');
-          requireTrue(sheet.trim().length > 0, 'empty CONTACT_SHEET.md');
-          const imgSources = [...sheet.matchAll(/<img\s+src="([^"]+)"/g)].map(m => m[1]);
-          const imageLinks = [...sheet.matchAll(/\]\(([^)]+\.jpe?g)\)/g)].map(m => m[1]);
-          requireTrue((sheet.match(/<img\b/g) || []).length === 60 && imgSources.length === 60,
-            'contact sheet image count mismatch: found ' + imgSources.length + ', expected 60');
-          requireTrue(imageLinks.length === 60, 'contact sheet JPEG link count mismatch: ' + imageLinks.length);
-          const pairedLinks = [...sheet.matchAll(/\[<img\s+src="([^"]+)"[^>]*>\]\(([^)]+)\)/g)];
-          requireTrue(pairedLinks.length === 60, 'contact sheet paired thumbnail/link count mismatch: ' + pairedLinks.length);
-          for (const pair of pairedLinks) {
-            requireTrue(pair[1] === pair[2], 'contact sheet thumbnail/link mismatch: ' + pair[1] + ' vs ' + pair[2]);
-          }
-          const allImageLinks = (sheet.match(/\]\([^)]+\.(?:jpe?g|png|webp)\)/gi) || []);
-          requireTrue(allImageLinks.length === 60, 'unexpected/unresolved image links in contact sheet: ' + allImageLinks.length);
-          for (const group of [imgSources,imageLinks]) {
-            const seen = new Set();
-            for (const name of group) {
-              requireTrue(/^[a-zA-Z0-9_-]+\.jpg$/.test(name), 'unsafe/unresolved contact-sheet JPEG link: ' + name);
-              requireTrue(screenshots.has(name), 'unresolved/unexpected contact-sheet screenshot link: ' + name);
-              requireTrue(!seen.has(name), 'duplicate contact-sheet image reference: ' + name);
-              seen.add(name);
-            }
-            requireTrue(seen.size === screenshots.size, 'contact sheet missing required screenshot links');
-          }
-          console.log('WU008_EVIDENCE_GATE PASS: Head=' + expectedHead + ', manifests=4, product_jpegs=' +
-            screenshots.size + ', negative_controls=' + controls.size + ', files=' + requiredFiles.size);
-          // WU008_EVIDENCE_GATE_END
-          WU008_EVIDENCE_GATE_JS
-
-          WU008_STATUS_EVIDENCE_DIR=/tmp/wu008-downloaded-evidence/system-status-scroll-evidence \
-          node --input-type=module <<'WU008_STATUS_EVIDENCE_JS'
-          import fs from 'node:fs';
-          import path from 'node:path';
-          const root=process.env.WU008_STATUS_EVIDENCE_DIR;
-          const head=process.env.WU008_EVIDENCE_EXPECTED_HEAD;
-          const names=['normal-fa_IR','normal-en_US','disabled-fa_IR','disabled-en_US'];
-          const expectedWidths=[1280,390,320];
-          const required=new Set(['README.md']);
-          for(const name of names){
-            required.add('status-'+name+'.json');
-            for(const width of [1280,390,320])required.add('status-after-'+name+'-'+width+'.jpg');
-            required.add('status-stress-'+name+'-320.jpg');
-            required.add('status-negative-uncontained-'+name+'-320.jpg');
-          }
-          if(!fs.existsSync(root)||!fs.lstatSync(root).isDirectory())throw Error('Missing System Status evidence directory');
-          const entries=fs.readdirSync(root,{withFileTypes:true});
-          for(const e of entries){
-            if(!e.isFile()||e.isSymbolicLink()||!required.has(e.name))throw Error('Unexpected System Status artifact: '+e.name);
-            const len=fs.statSync(path.join(root,e.name)).size;
-            if(len===0||len>4*1024*1024)throw Error('Invalid System Status evidence size: '+e.name);
-            if(e.name.endsWith('.jpg')){
-              const bytes=fs.readFileSync(path.join(root,e.name));
-              if(bytes.length<100||bytes[0]!==255||bytes[1]!==216||bytes.at(-2)!==255||bytes.at(-1)!==217)
-                throw Error('Invalid System Status JPEG: '+e.name);
-            }
-          }
-          if(entries.length!==required.size)throw Error('Incomplete System Status evidence: expected '+required.size+', got '+entries.length);
-          for(const filename of required)if(!fs.existsSync(path.join(root,filename)))throw Error('Missing System Status evidence: '+filename);
-          const report=fs.readFileSync(path.join(root,'README.md'),'utf8');
-          for(const name of names){
-            const data=JSON.parse(fs.readFileSync(path.join(root,'status-'+name+'.json'),'utf8'));
-            const [mode,locale]=name.split('-');
-            if(data.head!==head||data.mode!==mode||data.locale!==locale||data.status!=='CAPTURED'
-              ||data.negative_control!=='DETECTED_AND_RESTORED'||data.cases.length!==expectedWidths.length)
-              throw Error('Incomplete System Status manifest identity: '+name);
-            const seenWidths=new Set();
-            for(const c of data.cases){
-              if(!expectedWidths.includes(c.width)||seenWidths.has(c.width))
-                throw Error('Duplicate or unexpected System Status viewport: '+name+' at '+c.width);
-              seenWidths.add(c.width);
-              if(c.status!=='PASS'||c.initial?.document_scroll_width>c.width
-                ||c.initial?.header_count!==5||c.initial?.data_cell_counts?.some(n=>n!==5)
-                ||c.long_values?.document_scroll_width>c.width)
-                throw Error('System Status scenario failed: '+name+' at '+c.width);
-              if(c.width<760&&!(Math.abs(c.keyboard?.scroll_left)>2&&Math.abs(c.pointer?.scroll_left)>2
-                &&Math.abs(c.touch?.scroll_left)>2))throw Error('System Status input accessibility failure: '+name);
-              const expectedScreenshot='status-after-'+name+'-'+c.width+'.jpg';
-              if(c.screenshot!==expectedScreenshot||!required.has(c.screenshot)||!report.includes(']('+c.screenshot+')'))
-                throw Error('Unresolved or misattributed System Status screenshot: '+name+' at '+c.width);
-              if(c.width===320&&(!(c.negative?.document_width>320)
-                ||c.negative_screenshot!=='status-negative-uncontained-'+name+'-320.jpg'
-                ||c.stress_screenshot!=='status-stress-'+name+'-320.jpg'
-                ||!required.has(c.negative_screenshot)||!required.has(c.stress_screenshot)
-                ||!report.includes(']('+c.negative_screenshot+')')||!report.includes(']('+c.stress_screenshot+')')))
-                throw Error('Missing negative or stress evidence: '+name);
-            }
-            if(seenWidths.size!==expectedWidths.length)
-              throw Error('Missing System Status viewport: '+name);
-          }
-          console.log('SYSTEM_STATUS_EVIDENCE_GATE PASS: 4 manifests, 12 viewports, 20 JPEGs and README');
-          WU008_STATUS_EVIDENCE_JS
-
-      - name: Validate bounded module-disable evidence before token-bearing publication
-        shell: bash
-        env:
-          PGR_DECISION_EVIDENCE_DIR: /tmp/wu008-downloaded-evidence/module-disable-evidence
-          PGR_DECISION_EXPECTED_HEAD: ${{ github.event.pull_request.head.sha }}
-        run: |
-          set -euo pipefail
-          node --input-type=module <<'PGR_DECISION_EVIDENCE_JS'
-          import fs from 'node:fs';
-          import path from 'node:path';
-          const root=process.env.PGR_DECISION_EVIDENCE_DIR, head=process.env.PGR_DECISION_EXPECTED_HEAD;
-          const names=['used-fa_IR','used-en_US','unused-fa_IR','unused-en_US'];
-          const expectedWidths=[1280,782,768,390,320];
-          const required=new Set(['README.md']);
-          for(const n of names){
-            required.add('decision-'+n+'.json');
-            for(const width of [1280,782,768,390,320]){
-              const stages=n.startsWith('used-')?
-                ['normal','all-enabled',...(width===320?['long']:[]),'decision','cancel','confirmed']:
-                ['normal','disabled'];
-              for(const stage of stages)
-                required.add('decision-'+n+'-'+width+'-'+stage+'.jpg');
-            }
-          }
-          if(!fs.existsSync(root)||!fs.lstatSync(root).isDirectory())throw Error('Decision evidence missing');
-          const actual=fs.readdirSync(root,{withFileTypes:true});
-          if(actual.length!==required.size)throw Error('Decision evidence incomplete');
-          const sheet=fs.readFileSync(path.join(root,'README.md'),'utf8');
-          for(const entry of actual){
-            if(!entry.isFile()||entry.isSymbolicLink()||!required.has(entry.name))throw Error('Unexpected decision artifact: '+entry.name);
-            const bytes=fs.readFileSync(path.join(root,entry.name));
-            if(bytes.length<100||bytes.length>4*1024*1024)throw Error('Invalid decision artifact size: '+entry.name);
-            if(entry.name.endsWith('.jpg') && !(bytes[0]===255&&bytes[1]===216&&bytes.at(-2)===255&&bytes.at(-1)===217))
-              throw Error('Malformed decision JPEG: '+entry.name);
-            if(entry.name.endsWith('.jpg')&&!sheet.includes(']('+entry.name+')'))
-              throw Error('Unlinked decision screenshot: '+entry.name);
-          }
-          for(const filename of required)if(!fs.existsSync(path.join(root,filename)))throw Error('Missing decision file: '+filename);
-          for(const n of names){
-            const data=JSON.parse(fs.readFileSync(path.join(root,'decision-'+n+'.json'),'utf8'));
-            const [phase,locale]=n.split('-');
-            if(data.exact_head!==head||data.phase!==phase||data.locale!==locale||data.status!=='CAPTURED'||data.cases.length!==expectedWidths.length)
-              throw Error('Decision identity/count mismatch: '+n);
-            const seenWidths=new Set();
-            for(const c of data.cases){
-              if(!expectedWidths.includes(c.width)||seenWidths.has(c.width))
-                throw Error('Duplicate or unexpected decision viewport: '+n+' at '+c.width);
-              seenWidths.add(c.width);
-              if(c.status!=='PASS'||c.normal?.document_scroll_width>c.width||c.original_g011_restored!==true)
-                throw Error('Decision viewport failed: '+n);
-              const expectedStages=phase==='used'
-                ?['normal','all-enabled',...(c.width===320?['long']:[]),'decision','cancel','confirmed']
-                :['normal','disabled'];
-              const expectedImages=expectedStages.map(stage=>'decision-'+n+'-'+c.width+'-'+stage+'.jpg');
-              if(!Array.isArray(c.images)||c.images.length!==expectedImages.length||
-                c.images.some((image,i)=>image!==expectedImages[i]||!required.has(image)))
-                throw Error('Decision screenshot identity mismatch: '+n+' at '+c.width);
-              if(phase==='used'&&!['all_enabled_inventory','decision_seven_total_distinct_module_identities','forged_get_rejected','mismatched_get_rejected','cancel_no_change','used_blocked','used_forged_confirm_blocked','unknown_second_post_disabled','currency_restored'].every(t=>c.checks.includes(t)))
-                throw Error('Decision safety scenario incomplete: '+n);
-              if(!c.checks.includes('seven_bilingual_module_rows'))throw Error('Inventory semantics absent: '+n);
-              if(!c.checks.includes('module_row_keyboard_focus_order'))throw Error('Module keyboard focus unverified: '+n);
-              if(phase==='used'&&c.width===320&&!c.checks.includes('long_content_no_overflow'))throw Error('Long content missing: '+n);
-              if(phase==='used'&&c.width===1280&&!['negative_missing_action_detected','negative_duplicate_decision_detected'].every(x=>c.checks.includes(x)))throw Error('Mutation controls missing: '+n);
-              if(phase==='unused'&&!c.checks.includes('unused_direct_disabled'))throw Error('UNUSED direct disable not proven: '+n);
-            }
-            if(seenWidths.size!==expectedWidths.length)
-              throw Error('Missing decision viewport: '+n);
-          }
-          console.log('MODULE_DISABLE_EVIDENCE_GATE PASS: 4 reports, 20 scenarios, 72 linked JPEGs');
-          PGR_DECISION_EVIDENCE_JS
-          node - <<'PGR_SCANNER_DELETE_EVIDENCE_GATE'
-          const fs=require('node:fs'),path=require('node:path');
-          const base='/tmp/wu008-downloaded-evidence';
-          const dir=path.join(base,'scanner-delete-evidence');
-          const expectedHead=process.env.PGR_DECISION_EXPECTED_HEAD;
-          function ok(value,message){if(!value)throw Error('SCANNER_DELETE_PUBLICATION_GATE: '+message);}
-          ok(/^[a-f0-9]{40}$/.test(expectedHead||''),'missing exact PR Head');
-          function rgb(css){
-            ok(typeof css==='string'&&/^rgba?\(/.test(css),'missing computed CSS color');
-            const parts=css.match(/\d+/g)?.slice(0,3).map(Number);
-            ok(parts?.length===3,'malformed computed CSS color');return parts;
-          }
-          function luminance(css){
-            const v=rgb(css).map(n=>{const x=n/255;return x<=0.04045?x/12.92:((x+0.055)/1.055)**2.4;});
-            return 0.2126*v[0]+0.7152*v[1]+0.0722*v[2];
-          }
-          function ratio(a,b){
-            const l=Math.max(luminance(a),luminance(b)),d=Math.min(luminance(a),luminance(b));
-            return (l+0.05)/(d+0.05);
-          }
-          function visualGate(c,locale,width){
-            const v=c.visual,scope=locale+'/'+width;
-            ok(c.checks.includes('destructive_visual_default_hover_focus_contrast')&&
-              v?.authority==='chromium-computed-style-wordpress','missing browser computed-style evidence '+scope);
-            for(const phase of ['default','hover','focus']){
-              const confirm=v.confirm?.[phase],cancel=v.cancel?.[phase];
-              ok(confirm&&cancel,'missing '+phase+' styles '+scope);
-              const [r,g,b]=rgb(confirm.background),cancelRGB=rgb(cancel.background);
-              ok(r>=100&&r>g*1.8&&r>b*1.6,'destructive solid-red style absent '+scope+'/'+phase);
-              ok(Math.max(...cancelRGB)-Math.min(...cancelRGB)<=24,'Cancel is not neutral '+scope+'/'+phase);
-              for(const [kind,style] of [['confirm',confirm],['cancel',cancel]]){
-                const actual=ratio(style.foreground,style.background);
-                ok(actual>=4.5,'insufficient text contrast '+scope+'/'+kind+'/'+phase);
-                const reported=v.contrast?.[kind+phase[0].toUpperCase()+phase.slice(1)];
-                ok(typeof reported==='number'&&Math.abs(actual-reported)<0.03,
-                  'unverifiable computed contrast '+scope+'/'+kind+'/'+phase);
-              }
-            }
-            ok(ratio(v.confirm.default.background,v.cancel.default.background)>=3&&
-              ratio(v.confirm.focus.background,v.cancel.focus.background)>=3,
-              'destructive action visually indistinguishable '+scope);
-            ok(ratio(v.confirm.hover.background,v.confirm.default.background)>=1.1,'hover invisible '+scope);
-            ok(typeof v.contrast?.backgrounds==='number'&&
-              Math.abs(ratio(v.confirm.default.background,v.cancel.default.background)-
-              v.contrast.backgrounds)<0.03,'invalid background ratio '+scope);
-            for(const kind of ['confirm','cancel']){
-              const focus=v[kind].focus;
-              ok(focus.focusVisible===true&&focus.outline!=='none'&&focus.outlineWidth>=2,
-                'keyboard focus invisible '+scope+'/'+kind);
-            }
-          }
-          const expected=new Set(['README.md']);
-          const readme=fs.readFileSync(path.join(dir,'README.md'),'utf8');
-          for(const locale of ['fa_IR','en_US']){
-            expected.add(locale+'-report.json');
-            expected.add(locale+'-persistence.json');
-            const report=JSON.parse(fs.readFileSync(path.join(dir,locale+'-report.json'),'utf8'));
-            const persistence=JSON.parse(fs.readFileSync(path.join(dir,locale+'-persistence.json'),'utf8'));
-            ok(report.exact_head===expectedHead&&report.locale===locale&&report.state==='PASS',
-              'report source/state mismatch: '+locale);
-            ok(persistence.locale===locale&&persistence.deleted_profile_absent===true&&
-              persistence.built_in_preserved===true&&persistence.form_mapping_unchanged===true,
-              'server persistence unproven: '+locale);
-            ok(report.cases?.length===3,'missing locale viewports: '+locale);
-            let images=[];
-            for(const width of [1280,390,320]){
-              const c=report.cases.find(x=>x.width===width);
-              ok(c?.state==='PASS'&&c.js_enabled===(width!==320),'unverified viewport: '+locale+'/'+width);
-              visualGate(c,locale,width);
-              ok(['destructive_get_no_mutation','keyboard_order_and_visible_focus','no_horizontal_overflow',
-                'built_in_non_deletable','snapshot_nonce_bound'].every(x=>c.checks.includes(x)), 'incomplete safety checks');
-              if(width===320)ok(['wrong_id_nonce_rejected','missing_nonce_rejected','wrong_label_rejected',
-                'built_in_post_rejected','anonymous_post_rejected','real_post_deleted','repeat_post_refused',
-                'stale_get_refused','wrong_snapshot_nonce_rejected','missing_snapshot_rejected',
-                'no_js_navigation_and_form'].every(x=>c.checks.includes(x)),
-                'destructive controls unverified');
-              for(const stage of ['list','confirmation','cancel','missing','built-in',...(width===320?['deleted','stale']:[])]){
-                const n=locale+'-'+width+'-'+stage+'.jpg';
-                images.push(n);expected.add(n);
-                ok(readme.includes(']('+n+')'),'missing permanent screenshot link: '+n);
-                const bytes=fs.readFileSync(path.join(dir,n));
-                ok(bytes.length>1000&&bytes[0]===255&&bytes[1]===216&&
-                  bytes[bytes.length-2]===255&&bytes[bytes.length-1]===217,'bad JPEG: '+n);
-              }
-            }
-            ok(JSON.stringify(report.screenshots)===JSON.stringify(images),'image manifest mismatch '+locale);
-          }
-          const actual=fs.readdirSync(dir,{withFileTypes:true});
-          ok(actual.every(x=>x.isFile()&&!x.isSymbolicLink()&&expected.has(x.name)),
-            'unexpected files or links in scanner evidence');
-          ok(actual.length===expected.size,'missing scanner evidence files');
-          console.log('SCANNER_DELETE_PUBLICATION_GATE PASS: complete source-bound 39-file evidence, six Chromium computed-style/contrast/focus proofs');
-          PGR_SCANNER_DELETE_EVIDENCE_GATE
-
-          node - <<'PGR_INCAR_QUALIFICATION_EVIDENCE_GATE'
-          const fs=require('node:fs'),path=require('node:path');
-          const dir='/tmp/wu008-downloaded-evidence/scanner-incarnation-evidence';
-          const head=process.env.PGR_DECISION_EXPECTED_HEAD;
-          const assert=(v,s)=>{if(!v)throw Error('INCAR_PUBLICATION_GATE: '+s);};
-          const report=JSON.parse(fs.readFileSync(path.join(dir,'report.json'),'utf8'));
-          const names=['unchanged','missing','changed_label','same_label','enabled_only','output_label_only','fresh_b','identical_content'];
-          assert(report.evidence_class==='AUTHENTIC_WORDPRESS_GFAPI_SCANNER_INCAR_QUALIFICATION',
-            'wrong evidence class');
-          assert(report.qualification_head===head &&
-            report.reviewed_production_head==='c7c5377e93f5f4f704acc797dc67ea8554b5dfd7',
-            'missing exact qualification and reviewed production heads');
-          assert(report.state==='QUALIFICATION_COMPLETE'&&report.cases?.length===8,
-            'incomplete runtime cases');
-          const cases=Object.fromEntries(report.cases.map(c=>[c.case,c]));
-          assert(Object.keys(cases).length===names.length&&names.every(x=>cases[x]?.state==='OBSERVED'),
-            'missing/duplicate observed case');
-          assert(cases.unchanged.response?.notice==='deleted'&&!cases.unchanged.after_post.exists,
-            'unchanged control missing');
-          assert(cases.missing.response?.notice==='delete_error'&&!cases.missing.after_post.exists,
-            'missing profile control missing');
-          assert(cases.changed_label.response?.notice==='delete_error'&&cases.changed_label.after_post.exists&&
-            cases.changed_label.after_post.label==='Beta'&&
-            cases.changed_label.after_post.keys?.join(',')==='replacement',
-            'changed-label control missing');
-          for(const name of ['changed_label','same_label','enabled_only','output_label_only','fresh_b']){
-            assert(cases[name].response?.notice==='delete_error'&&cases[name].after_post.exists===true,
-              'old A confirmation deleted changed validated B: '+name);
-          }
-          assert(cases.same_label.before_stale_post.exists===true &&
-            cases.same_label.before_stale_post.label==='Alpha' &&
-            cases.same_label.before_stale_post.keys?.join(',')==='replacement' &&
-            cases.same_label.before_stale_post.trim===false &&
-            cases.same_label.b_deleted_by_A_confirmation===false,
-            'same-ID/same-label different definition protection not proven');
-          assert(cases.enabled_only.before_stale_post.enabled===false &&
-            cases.enabled_only.before_stale_post.keys?.join(',')==='original',
-            'enabled-only snapshot difference not proven');
-          assert(cases.output_label_only.before_stale_post.outputs?.[0]?.label==='Replacement output label',
-            'output label snapshot difference not proven');
-          assert(cases.fresh_b.fresh_b?.notice==='deleted'&&cases.fresh_b.fresh_b?.deleted===true &&
-            cases.fresh_b.fresh_b?.gfapi_mapping_unchanged===true,
-            'fresh B-specific confirmation not proven');
-          assert(cases.identical_content.response?.notice==='delete_error'&&
-            cases.identical_content.before_stale_post.exists===true &&
-            cases.identical_content.after_post.exists===true,
-            'identical-content replacement was not protected');
-          assert(report.finding==='IDENTICAL_CONTENT_AND_PRE_CAS_INTERLEAVING_REJECTED','false repair classification');
-          const expected=new Set(['README.md','report.json']);
-          const readme=fs.readFileSync(path.join(dir,'README.md'),'utf8');
-          for(const name of names) {
-            const c=cases[name];
-            assert(c.nonce_present===true&&c.original_nonce_still_verified===true&&
-              c.after_post.gfapi_mapping_unchanged===true,
-              'real WordPress nonce or unchanged GF form not observed: '+name);
-            assert(c.images?.length===(name==='unchanged'||name==='missing'?2:3),
-              'screenshot count mismatch: '+name);
-            for(const filename of c.images) {
-              assert(filename.startsWith(name+'-')&&filename.endsWith('.jpg')&&!expected.has(filename),
-                'unexpected screenshot filename: '+filename);
-              expected.add(filename);
-              assert(readme.includes(']('+filename+')'),'unlinked screenshot: '+filename);
-              const data=fs.readFileSync(path.join(dir,filename));
-              assert(data.length>1000&&data[0]===255&&data[1]===216&&data.at(-2)===255&&data.at(-1)===217,
-                'not authentic JPEG: '+filename);
-            }
-          }
-          const race=report.boundary_interleaving;
-          assert(race?.state==='OBSERVED_CONFLICT_REJECTED' &&
-            race.notice==='delete_error' && race.old_a_confirmation_deleted_replacement_b===false &&
-            race.gfapi_mapping_unchanged===true && race.true_concurrent_workers==='NOT_PROVEN',
-            'interleaving test result missing or misclassified');
-          assert(race.marker?.probe==='WU008_REGISTRY_PRE_CAS_INTERLEAVING' &&
-            race.marker.replacement_persisted_before_cas===true &&
-            race.marker.replacement_content_differs===true &&
-            race.marker.actual_parallel_workers===false &&
-            Number.isFinite(race.marker.mutation_elapsed_ms),
-            'interleaving marker missing genuine Registry evidence');
-          assert(JSON.stringify(race.marker)===JSON.stringify(JSON.parse(fs.readFileSync(
-            path.join(dir,'interleaving-marker.json'),'utf8'))),
-            'interleaving marker not byte-equivalent to report object');
-          expected.add('interleaving-marker.json');
-          assert(race.images?.length===2,'missing interleaving screenshots');
-          for(const n of ['interleaved_replace-original-confirmation.jpg','interleaved_replace-after-old-POST.jpg']){
-            assert(race.images.includes(n)&&readme.includes(']('+n+')'),'missing race screenshot link '+n);
-            const b=fs.readFileSync(path.join(dir,n));
-            assert(b.length>1000&&b[0]===255&&b[1]===216&&b.at(-2)===255&&b.at(-1)===217,
-              'invalid race screenshot '+n);
-            expected.add(n);
-          }
-          assert(readme.includes('interleaving-marker.json') &&
-            readme.includes('true parallel workers=NOT_PROVEN'),
-            'report falsely claims concurrent-worker proof');
-          const files=fs.readdirSync(dir,{withFileTypes:true});
-          assert(files.length===expected.size&&files.every(x=>x.isFile()&&!x.isSymbolicLink()&&expected.has(x.name)),
-            'unverified/missing incarnation evidence files');
-          assert(readme.includes(head)&&readme.includes(report.finding),'summary not source bound');
-          console.log('SCANNER_INCAR_PUBLICATION_GATE QUALIFIED: '+report.finding+
-            ' cases=8 images=24 race=CAS_CONFLICT_REJECTED exactHead='+head);
-          PGR_INCAR_QUALIFICATION_EVIDENCE_GATE
-
-      - name: Verify Scanner real-worker and recovery artifacts against exact Head
-        shell: bash
-        env:
-          PGR_SCANNER_EXPECTED_HEAD: ${{ github.event.pull_request.head.sha }}
-        run: |
-          set -euo pipefail
-          node - <<'PGR_SCANNER_STORAGE_PUBLICATION_GATE'
-          const fs=require('node:fs'),path=require('node:path');
-          const root='/tmp/wu008-downloaded-evidence';
-          const head=process.env.PGR_SCANNER_EXPECTED_HEAD;
-          const workerDir=path.join(root,'scanner-cas-worker-evidence');
-          const recoveryDir=path.join(root,'scanner-registry-recovery-evidence');
-          const redisDir=path.join(root,'scanner-redis-cas-worker-evidence');
-          const worker=JSON.parse(fs.readFileSync(path.join(workerDir,'report.json'),'utf8'));
-          const redis=JSON.parse(fs.readFileSync(path.join(redisDir,'report.json'),'utf8'));
-          const recovery=JSON.parse(fs.readFileSync(path.join(recoveryDir,'report.json'),'utf8'));
-          const check=(ok,why)=>{if(!ok)throw Error('SCANNER_STORAGE_EVIDENCE: '+why);};
-          check(worker.evidence_class==='WU008_REAL_INDEPENDENT_PHP_WORKERS_MARIADB_CAS'&&
-            worker.old_confirmation==='rejected'&&worker.new_incarnation==='preserved'&&
-            worker.workers_distinct===true&&worker.worker_a_suspended_during_b_write===true&&
-            worker.worker_a_pid>0&&worker.worker_b_pid>0&&worker.worker_a_pid!==worker.worker_b_pid&&
-            worker.persistent_object_cache==='NOT_PROVEN','real-worker report missing or invalid');
-          check(redis.exact_head===head&&
-            redis.evidence_class==='WU008_REAL_INDEPENDENT_PHP_WORKERS_MARIADB_CAS'&&
-            redis.old_confirmation==='rejected'&&redis.new_incarnation==='preserved'&&
-            redis.workers_distinct===true&&redis.worker_a_suspended_during_b_write===true&&
-            redis.worker_a_pid>0&&redis.worker_b_pid>0&&redis.worker_a_pid!==redis.worker_b_pid&&
-            redis.persistent_object_cache==='REDIS_2_8_0_CROSS_PROCESS_PROVEN'&&
-            redis.fresh_get_option_reflects_B===true,
-            'persistent Redis cache and real worker evidence not proven');
-          const expected=['verified_raw_backup','no_automatic_migration','wrong_backup_hash_rejected',
-            'real_wpdb_query_failure_preserved_v1','lossless_v2_migration_gfapi_and_cache_readback',
-            'repeated_migration_idempotent','raw_backup_restored_with_post_backup_changes_lost',
-            'restored_backup_can_remigrate','original_test_registry_restored_byte_exact'];
-          check(recovery.exact_head===head&&recovery.evidence_class==='WU008_REAL_WPDB_MIGRATION_AND_RECOVERY'&&
-            Object.keys(recovery.checks||{}).length===expected.length&&
-            expected.every(x=>recovery.checks[x]===true)&&
-            recovery.matched_version_plugin_restore==='NOT_PROVEN'&&
-            recovery.production_restore==='NOT_ATTEMPTED'&&recovery.persistent_cache==='NOT_PROVEN'&&
-            recovery.backup_contents_in_artifact===false,
-            'recovery evidence lacks exact-Head, all controls, or truthful limitations');
-          check(fs.readdirSync(recoveryDir).join(',')==='report.json','recovery artifact contains unapproved files');
-          console.log('SCANNER_STORAGE_EVIDENCE_GATE PASS: MariaDB two-worker CAS, real cross-process Redis cache, 9 recovery checks; matched-version restore remains NOT_PROVEN');
-          PGR_SCANNER_STORAGE_PUBLICATION_GATE
-
-      - name: Reject incomplete or unsafe Scanner read-only UI data before publication
-        shell: bash
-        env:
-          # Trusted event metadata, never a value read from the downloaded evidence.
-          PGR_SCANNER_UI_EXPECTED_HEAD: ${{ github.event.pull_request.head.sha }}
-        run: |
-          set -euo pipefail
-          node <<'PGR_SCANNER_UI_GATE'
-          const fs=require('node:fs'), path=require('node:path'),crypto=require('node:crypto');
-          const dir='/tmp/wu008-downloaded-evidence/scanner-ui-readonly-evidence';
-          const trustedHead=process.env.PGR_SCANNER_UI_EXPECTED_HEAD;
-          const states=['list','create','edit','form-builder'],widths=[1280,390,320],locales=['fa_IR','en_US'];
-          const expected=new Set(['README.md','fixture.json']);
-          for(const locale of locales){
-            for(const filename of ['geometry-'+locale+'.json','CONTACT-'+locale+'.md','SHA256-'+locale+'.json'])expected.add(filename);
-            for(const state of states)for(const width of widths)expected.add(locale+'-'+state+'-'+width+'.png');
-            for(const width of widths){
-              expected.add(locale+'-form-builder-'+width+'-grid-one-column.png');
-              expected.add(locale+'-form-builder-'+width+'-preview-css-only.png');
-            }
-          }
-          function check(cond,reason){if(!cond)throw Error('SCANNER_UI_GATE: '+reason);}
-          check(/^[0-9a-f]{40}$/.test(trustedHead),'missing trusted event Head SHA');
-          // Each independent artifact must agree with event authority, not merely each
-          // other. This predicate is also exercised against a consistent forged set.
-          function matchesTrustedHead(fx,geometry,expectedHead){
-            return fx.expected_source_commit===expectedHead &&
-              fx.installed_release_manifest?.source_commit===expectedHead &&
-              geometry.length===2&&geometry.every(d=>d.head===expectedHead &&
-                d.source?.expected_source_commit===expectedHead &&
-                d.source?.installed_release_manifest?.source_commit===expectedHead);
-          }
-          check(fs.existsSync(dir),'missing evidence directory');
-          const actual=fs.readdirSync(dir).sort();
-          check(actual.length===expected.size,'unexpected evidence file count '+actual.length);
-          check(actual.every(x=>expected.has(x)),'unapproved filename');
-          for(const name of actual){
-            const stat=fs.lstatSync(path.join(dir,name));
-            check(stat.isFile()&&!stat.isSymbolicLink()&&stat.size>0&&stat.size<12000000,'invalid file '+name);
-          }
-          const fixture=JSON.parse(fs.readFileSync(path.join(dir,'fixture.json'),'utf8'));
-          const geometry=[];
-          check(fixture.expected_source_commit===trustedHead &&
-            fixture.installed_release_manifest?.source_commit===trustedHead,
-            'fixture and installed package do not match trusted PR Head');
-          check(fixture.evidence_class==='REAL_LICENSED_GF_BUILDER_READONLY_GEOMETRY_FIXTURE'&&
-            fixture.wordpress==='6.8.3'&&fixture.gravityforms==='3.1.1.1'&&
-            fixture.registry_unchanged===true&&
-            /^[0-9a-f]{40}$/.test(fixture.expected_source_commit),'invalid installed source fixture');
-          for(const locale of locales){
-            const data=JSON.parse(fs.readFileSync(path.join(dir,'geometry-'+locale+'.json'),'utf8'));
-            geometry.push(data);
-            check(data.head===trustedHead &&
-              data.source?.expected_source_commit===trustedHead &&
-              data.source?.installed_release_manifest?.source_commit===trustedHead,
-              'geometry and embedded installed source do not match trusted PR Head: '+locale);
-            check(data.source?.form_id===fixture.form_id &&
-              data.source?.native_form_id===fixture.native_form_id,
-              'geometry source fixture differs from independently verified fixture: '+locale);
-            check(data.class==='AUTHENTIC_LICENSED_GF_SCANNER_READONLY_UI'&&data.locale===locale&&
-              data.head===fixture.expected_source_commit&&data.read_only===true&&data.registry_mutation===false&&
-              data.form_submissions===0&&data.cases.length===12&&data.screenshots.length===18,'incomplete authenticated scenario matrix '+locale);
-            check(data.cases.every(x=>x.authentic===true&&x.qualification==='CAPTURED_FOR_REVIEW'&&
-              x.baseline?.html?.lang?.toLowerCase().replace('_','-')===(locale==='fa_IR'?'fa-ir':'en-us')&&
-              (x.state==='form-builder'||x.baseline?.html?.effectiveDirection===(locale==='fa_IR'?'rtl':'ltr'))&&
-              x.baseline?.fonts?.status==='loaded'&&x.baseline?.viewport?.dpr===1),'wrong locale/native browser/failed capture '+locale);
-            check(data.cases.filter(x=>x.state==='form-builder').every(x=>x.realGfFormModel?.scanner===true&&
-              x.oneVariable?.mutation&&x.oneVariable?.restored===true&&
-              x.oneVariable?.control?.count===7&&x.baseline?.mapping?.grid?.width>100&&
-              x.baseline?.panelState?.tabSelected===true&&
-              x.baseline?.panelState?.panelVisible===true&&
-              x.baseline?.panelState?.panel?.width>100&&
-              x.baseline?.mapping?.sidebar?.width>100&&
-              x.baseline?.mapping?.containingSidebarWidth>100&&
-              x.cssAttribution?.restored===true&&x.cssAttribution?.originallyLoaded===false&&
-              x.cssAttribution?.screenshot),'missing real visible Builder/control '+locale);
-            check(Number.isInteger(fixture.native_form_id)&&fixture.native_form_id>0&&
-              fixture.native_form_id!==fixture.form_id,'native-only control form missing');
-            check(Array.isArray(data.native_host_controls)&&data.native_host_controls.length===3,
-              'missing native GF-only JavaScript control captures '+locale);
-            for(const width of widths){
-              const native=data.native_host_controls.find(x=>x.width===width);
-              const scanner=data.cases.find(x=>x.state==='form-builder'&&x.width===width);
-              check(native?.status==='OBSERVED'&&native.locale===locale&&
-                native.nativeInteraction?.tabsReadyBeforeClick===true&&
-                scanner.nativeInteraction?.tabsReadyBeforeClick===true&&
-                !native.pageErrors.some(x=>x.includes('cannot call methods on tabs prior to initialization'))&&
-                !scanner.pageErrors.some(x=>x.includes('cannot call methods on tabs prior to initialization'))&&
-                native.model?.present===true&&native.model?.nativeText===true&&
-                native.model?.nativeTextarea===true&&native.model?.scanner===false&&
-                native.model?.fieldCount>=2&&
-                native.nativePanelVisible===true&&Array.isArray(native.pageErrors)&&
-                Array.isArray(native.pageErrorStacks)&&native.pageErrors.length===native.pageErrorStacks.length&&
-                Array.isArray(scanner?.pageErrors)&&Array.isArray(scanner?.pageErrorStacks)&&
-                scanner.pageErrors.length===scanner.pageErrorStacks.length,
-                'native/Scanner pageerror collection incomplete: '+locale+'/'+width);
-              const tabsError=x=>x.includes('cannot call methods on tabs prior to initialization');
-              const inScanner=scanner.pageErrors.some(tabsError),inNative=native.pageErrors.some(tabsError);
-              check(native.tabs_error_in_scanner===inScanner&&
-                native.tabs_error_in_native===inNative&&
-                native.attribution===(inNative?'ALSO_OBSERVED_WITH_NATIVE_GF_FIELD':
-                  'NOT_REPRODUCED_WITH_NATIVE_GF_FIELD_GLOBAL_CAUSE_UNPROVEN'),
-                'native GF tab-error reconciliation does not match captured errors: '+locale+'/'+width);
-            }
-            const hashes=JSON.parse(fs.readFileSync(path.join(dir,'SHA256-'+locale+'.json'),'utf8'));
-            check(hashes.length===18&&new Set(hashes.map(x=>x.name)).size===18,'incomplete image hash manifest '+locale);
-            for(const {name,sha256} of hashes){
-              check(expected.has(name),'unapproved screenshot '+name);
-              const b=fs.readFileSync(path.join(dir,name));
-              check(b.subarray(0,8).equals(Buffer.from('89504e470d0a1a0a','hex'))&&b.toString('ascii',12,16)==='IHDR','invalid PNG '+name);
-              const width=b.readUInt32BE(16),height=b.readUInt32BE(20);
-              const suffix=name.match(/-(1280|390|320)(?:-grid-one-column|-preview-css-only)?\.png$/);
-              check(!!suffix&&width>=Number(suffix[1])&&height>400,'not original resolution '+name);
-              check(crypto.createHash('sha256').update(b).digest('hex')===sha256,'screenshot hash mismatch '+name);
-            }
-            const contact=fs.readFileSync(path.join(dir,'CONTACT-'+locale+'.md'),'utf8');
-            check(data.screenshots.every(x=>contact.includes(x)),'contact sheet misses full screenshot '+locale);
-          }
-          check(matchesTrustedHead(fixture,geometry,trustedHead),'authentic evidence Head mismatch');
-          // Negative control: even when ALL evidence-internal Head values agree
-          // with a forged SHA, the event-bound publisher must reject the set.
-          const forgedHead=trustedHead==='0'.repeat(40)?'1'.repeat(40):'0'.repeat(40);
-          const forgedFixture=structuredClone(fixture),forgedGeometry=structuredClone(geometry);
-          forgedFixture.expected_source_commit=forgedHead;
-          forgedFixture.installed_release_manifest.source_commit=forgedHead;
-          for(const report of forgedGeometry){
-            report.head=forgedHead;
-            report.source.expected_source_commit=forgedHead;
-            report.source.installed_release_manifest.source_commit=forgedHead;
-          }
-          check(forgedGeometry.every(d=>d.head===forgedFixture.expected_source_commit &&
-            d.source.expected_source_commit===forgedHead &&
-            d.source.installed_release_manifest.source_commit===forgedHead),
-            'forged-set negative control is not internally consistent');
-          check(!matchesTrustedHead(forgedFixture,forgedGeometry,trustedHead),
-            'CRITICAL: internally consistent forged evidence bypassed the trusted Head gate');
-          console.log('SCANNER_UI_GATE PASS: authentic matching Head accepted; consistent forged Head REJECTED; 24 native pages, 12 CSS controls, 6 native GF-only tabs probes');
-          PGR_SCANNER_UI_GATE
-
-      - name: Require exact-Head native GF tabs lifecycle diagnostic evidence
-        shell: bash
-        env:
-          PGR_TABS_TRUSTED_HEAD: ${{ github.event.pull_request.head.sha }}
-        run: |
-          set -euo pipefail
-          node <<'PGR_TABS_LIFECYCLE_GATE'
-          const fs=require('node:fs'),path=require('node:path');
-          const dir='/tmp/wu008-downloaded-evidence/scanner-tabs-lifecycle-evidence';
-          const head=process.env.PGR_TABS_TRUSTED_HEAD;
-          const ok=(v,msg)=>{if(!v)throw Error('TABS_LIFECYCLE_GATE: '+msg);};
-          ok(/^[a-f0-9]{40}$/.test(head),'trusted PR Head missing');
-          const required=['README.md','tabs-fa_IR.json','tabs-en_US.json'];
-          const names=fs.readdirSync(dir).sort();
-          ok(names.join('|')===required.slice().sort().join('|'),'unexpected or missing diagnostic files');
-          for(const name of names) {
-            const st=fs.lstatSync(path.join(dir,name));
-            ok(st.isFile()&&!st.isSymbolicLink()&&st.size>0&&st.size<9000000,'unsafe diagnostic artifact: '+name);
-          }
-          const widths=[1280,390,320], kinds=['scanner','native'],modes=['direct','synchronized'];
-          for(const locale of ['fa_IR','en_US']){
-            const d=JSON.parse(fs.readFileSync(path.join(dir,'tabs-'+locale+'.json'),'utf8'));
-            ok(d.evidence_class==='AUTHENTIC_GF_TABS_LIFECYCLE_DIAGNOSTIC'&&d.exact_head===head&&
-              d.locale===locale&&d.source?.wordpress==='6.8.3'&&d.source?.gravityforms==='3.1.1.1'&&
-              d.form_submissions===0&&d.scanner_registry_mutations===0&&d.cases?.length===12,
-              'head/provenance/scenario mismatch: '+locale);
-            const keys=new Set();
-            for(const c of d.cases) {
-              const key=c.kind+'-'+c.mode+'-'+c.width;
-              ok(widths.includes(c.width)&&kinds.includes(c.kind)&&modes.includes(c.mode)&&
-                !keys.has(key)&&c.status==='OBSERVED'&&c.locale===locale&&
-                c.model?.scanner===(c.kind==='scanner')&&c.model?.nativeTextarea===true,
-                'incomplete or duplicate browser control: '+locale+'/'+key);
-              keys.add(key);
-              ok(Array.isArray(c.events)&&c.events.some(e=>e.name==='before-click')&&
-                c.events.some(e=>e.name==='after-click')&&
-                c.beforeClick?.tabsFunction===true&&c.afterClick?.tabsFunction===true&&
-                c.navigation?.domContentLoadedEnd!==null&&
-                Array.isArray(c.tabsCalls)&&Array.isArray(c.errors)&&
-                c.tabsError===c.errors.some(e=>e.message.includes('cannot call methods on tabs prior to initialization')),
-                'unverified tab timing/error trace: '+locale+'/'+key);
-              if(c.mode==='synchronized')ok(c.comparison?.directTabsError===
-                d.cases.find(x=>x.width===c.width&&x.kind===c.kind&&x.mode==='direct')?.tabsError&&
-                c.comparison?.synchronizedTabsError===c.tabsError&&
-                c.readiness!==undefined&&c.waitedTarget!==undefined,
-                'synchronized control is not paired with direct click: '+locale+'/'+key);
-              if(c.kind==='scanner') {
-                ok(c.geometry?.mappingCount===7&&c.geometry?.inkCollisions&&
-                  c.priorGeometry?.baselineDrift?.comparable===true,
-                  'Scanner UI geometry not comparable: '+locale+'/'+key);
-                if(c.mode==='synchronized')ok(c.css?.matchingInstalledBytes===true&&
-                  c.css?.originallyLoaded===false&&c.css?.restored===true&&
-                  c.css.after?.inkCollisions&&c.css.delta?.comparable===true,
-                  'synchronized preview CSS experiment not source-verified: '+locale+'/'+key);
-              }
-            }
-            ok(keys.size===12,'missing expected direct/synchronized cases: '+locale);
-          }
-          console.log('GF_TABS_LIFECYCLE_GATE PASS: exact PR Head, 24 browser comparisons, timeline and geometry/CSS controls');
-          PGR_TABS_LIFECYCLE_GATE
-
-      - name: Verify Scanner saved-form evidence for publication
-        shell: bash
-        env:
-          PGR_SCANNER_EXPECTED_HEAD: ${{ github.event.pull_request.head.sha }}
-        run: |
-          set -euo pipefail
-          node <<'PGR_SAVE_PUBLICATION_CHECK'
-          const fs=require('node:fs'),path=require('node:path');
-          const dir='/tmp/wu008-downloaded-evidence/scanner-save-recovery-evidence';
-          for (const locale of ['fa_IR','en_US']) {
-            const report=JSON.parse(fs.readFileSync(path.join(dir,'report-'+locale+'.json'),'utf8'));
-            if(report.status!=='PASS'||report.head!==process.env.PGR_SCANNER_EXPECTED_HEAD||
-               report.evidence_class!=='AUTHENTIC_SCANNER_SAVE_RECOVERY'||report.mode!=='repaired'||report.locale!==locale)
-              throw Error('wrong Scanner browser evidence identity '+locale);
-            for(const name of ['invalid_create_after','corrected_create_retry','invalid_edit_retention','corrected_edit_retry','stale_edit_conflict','controlled_write_failure','mismatched_edit_id_retains_original_identity','mismatched_edit_id_corrected_retry'])
-              if(!report.scenarios.some(x=>x.name===name)) throw Error('missing scenario '+locale+'/'+name);
-            for(const x of report.scenarios) {
-              if(x.gf_mapping_unchanged!==true) throw Error('GFAPI mapping mutation');
-              if(['invalid_create_after','invalid_edit_retention','stale_edit_conflict','controlled_write_failure','mismatched_edit_id_retains_original_identity'].includes(x.name)&&x.registry_before!==x.registry_after)
-                throw Error('rejected save unexpectedly mutated Registry');
-            }
-            if(!Array.isArray(report.screenshots)||report.screenshots.length!==15) throw Error('missing PNG matrix');
-            const seen=new Set();
-            for(const x of report.screenshots) {
-              const match=x.filename.match(/^(fa_IR|en_US)-after-(invalid-create|invalid-edit|stale-edit|write-failure|immutable-id-mismatch)-(1280|390|320)[.]png$/);
-              if(!match||match[1]!==locale||seen.has(x.filename)||x.width!==Number(match[3])||
-                 x.direction!==(locale==='fa_IR'?'rtl':'ltr')) throw Error('wrong screenshot metadata');
-              seen.add(x.filename);
-              const png=fs.readFileSync(path.join(dir,x.filename));
-              if(png.length<500||png.subarray(0,8).toString('hex')!=='89504e470d0a1a0a') throw Error('bad PNG bytes');
-            }
-            console.log('SCANNER_SAVE_PUBLICATION_GATE PASS '+locale);
-          }
-          PGR_SAVE_PUBLICATION_CHECK
-
-      - name: Publish verified evidence with exact commit links
-        shell: bash
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          set -euo pipefail
-          source_dir=/tmp/wu008-downloaded-evidence/admin-ui-evidence
-          mkdir -p /tmp/wu008-evidence-repo
-          cd /tmp/wu008-evidence-repo
-          git init -q
-          git config user.name "github-actions[bot]"
-          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git remote add origin "https://x-access-token:${GH_TOKEN}@github.com/${GITHUB_REPOSITORY}.git"
-          publication_branch="evidence/wu008-admin-ui-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"
-          # Never replace an existing run-attempt branch, including reruns of a
-          # publisher job. The non-force push also fails closed on remote races.
-          if git ls-remote --exit-code --heads origin "refs/heads/${publication_branch}" > /dev/null; then
-            echo "Evidence branch already exists; refusing to overwrite: ${publication_branch}" >&2
-            exit 1
-          fi
-          git checkout --orphan "${publication_branch}"
-          mkdir -p admin-ui-evidence
-          cp -a "$source_dir/." admin-ui-evidence/
-          mkdir -p system-status-scroll-evidence
-          cp -a "$source_dir/../system-status-scroll-evidence/." system-status-scroll-evidence/
-          mkdir -p module-disable-evidence
-          cp -a "$source_dir/../module-disable-evidence/." module-disable-evidence/
-          mkdir -p scanner-delete-evidence
-          cp -a "$source_dir/../scanner-delete-evidence/." scanner-delete-evidence/
-          mkdir -p scanner-incarnation-evidence
-          cp -a "$source_dir/../scanner-incarnation-evidence/." scanner-incarnation-evidence/
-          # Publish only minimal verified JSON, never synchronization markers or raw backups.
-          mkdir -p scanner-cas-worker-evidence scanner-registry-recovery-evidence
-          cp -a "$source_dir/../scanner-cas-worker-evidence/report.json" scanner-cas-worker-evidence/
-          cp -a "$source_dir/../scanner-registry-recovery-evidence/report.json" scanner-registry-recovery-evidence/
-          mkdir -p scanner-redis-cas-worker-evidence
-          cp -a "$source_dir/../scanner-redis-cas-worker-evidence/report.json" scanner-redis-cas-worker-evidence/
-          mkdir -p scanner-ui-readonly-evidence
-          cp -a "$source_dir/../scanner-ui-readonly-evidence/." scanner-ui-readonly-evidence/
-          mkdir -p scanner-tabs-lifecycle-evidence
-          cp -a "$source_dir/../scanner-tabs-lifecycle-evidence/." scanner-tabs-lifecycle-evidence/
-          mkdir -p scanner-save-recovery-evidence
-          cp -a "$source_dir/../scanner-save-recovery-evidence/." scanner-save-recovery-evidence/
-          git add -- scanner-save-recovery-evidence scanner-tabs-lifecycle-evidence scanner-ui-readonly-evidence admin-ui-evidence system-status-scroll-evidence module-disable-evidence scanner-delete-evidence scanner-incarnation-evidence scanner-cas-worker-evidence scanner-registry-recovery-evidence scanner-redis-cas-worker-evidence
-          git commit -m "evidence: WU008 admin UI run ${GITHUB_RUN_ID} attempt ${GITHUB_RUN_ATTEMPT}"
-          evidence_commit="$(git rev-parse HEAD)"
-          git push origin "HEAD:refs/heads/${publication_branch}"
-          remote_commit="$(git ls-remote origin "refs/heads/${publication_branch}" | cut -f1)"
-          test "${remote_commit}" = "${evidence_commit}"
-          echo "Run-attempt branch (mutable reference): ${publication_branch}" >> "$GITHUB_STEP_SUMMARY"
-          echo "Exact published commit SHA: ${evidence_commit}" >> "$GITHUB_STEP_SUMMARY"
-          echo "Commit-addressed Contact Sheet: https://github.com/${GITHUB_REPOSITORY}/blob/${evidence_commit}/admin-ui-evidence/CONTACT_SHEET.md" >> "$GITHUB_STEP_SUMMARY"
-          echo "Commit-addressed evidence tree: https://github.com/${GITHUB_REPOSITORY}/tree/${evidence_commit}/admin-ui-evidence" >> "$GITHUB_STEP_SUMMARY"
-          echo "Scanner PR106 original-resolution UI/contact sheets: https://github.com/${GITHUB_REPOSITORY}/blob/${evidence_commit}/scanner-ui-readonly-evidence/README.md" >> "$GITHUB_STEP_SUMMARY"
-          echo "Scanner save recovery screenshots: https://github.com/${GITHUB_REPOSITORY}/tree/${evidence_commit}/scanner-save-recovery-evidence" >> "$GITHUB_STEP_SUMMARY"
-          echo "Scanner tabs lifecycle diagnostic: https://github.com/${GITHUB_REPOSITORY}/blob/${evidence_commit}/scanner-tabs-lifecycle-evidence/README.md" >> "$GITHUB_STEP_SUMMARY"
-          echo "Module-disable decision evidence: https://github.com/${GITHUB_REPOSITORY}/blob/${evidence_commit}/module-disable-evidence/README.md" >> "$GITHUB_STEP_SUMMARY"
-          echo "Scanner deletion decision screenshots and tests: https://github.com/${GITHUB_REPOSITORY}/blob/${evidence_commit}/scanner-delete-evidence/README.md" >> "$GITHUB_STEP_SUMMARY"
-          echo "Stale nonce and same-ID recreation qualification: https://github.com/${GITHUB_REPOSITORY}/blob/${evidence_commit}/scanner-incarnation-evidence/README.md" >> "$GITHUB_STEP_SUMMARY"
-          echo "Actual two-PHP-worker MariaDB CAS report: https://github.com/${GITHUB_REPOSITORY}/blob/${evidence_commit}/scanner-cas-worker-evidence/report.json" >> "$GITHUB_STEP_SUMMARY"
-          echo "Raw-backup recovery and wpdb failure report: https://github.com/${GITHUB_REPOSITORY}/blob/${evidence_commit}/scanner-registry-recovery-evidence/report.json" >> "$GITHUB_STEP_SUMMARY"
-          echo "Real cross-worker Redis object-cache coherence report: https://github.com/${GITHUB_REPOSITORY}/blob/${evidence_commit}/scanner-redis-cas-worker-evidence/report.json" >> "$GITHUB_STEP_SUMMARY"
