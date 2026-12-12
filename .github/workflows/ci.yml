@@ -59,6 +59,7 @@ jobs:
           node --test tests/real-integration/qualification-reconciliation.test.mjs
           node --test tests/real-integration/g008-claim-classification.test.mjs
           node --test tests/real-integration/g008-gravityview-source-evidence.test.mjs
+          node --test tests/real-integration/wu008-transfer-boundary.test.mjs
 
       - name: WU008 product-content witness controls
         run: python3 -m unittest discover -s tests/real-integration -p test_verify_product_content.py -v

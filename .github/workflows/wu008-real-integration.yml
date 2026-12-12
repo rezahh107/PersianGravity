@@ -205,6 +205,7 @@ jobs:
           node --check tests/real-integration/scanner-save-recovery-browser.mjs
           node --test tests/real-integration/browser-diagnostics.test.mjs
           node --test tests/real-integration/admin-ui-evidence-publish-gate.test.mjs
+          node --test tests/real-integration/wu008-transfer-boundary.test.mjs
           node --test tests/js/flow-workflow-info-persian-digits.test.js
           node --test tests/real-integration/qualification-reconciliation.test.mjs
           node --test tests/real-integration/g008-gravityview-source-evidence.test.mjs
@@ -451,7 +452,7 @@ jobs:
             if curl -fsS "$WU008_BASE_URL/" >/dev/null; then exit 0; fi
             sleep 1
           done
-          cat /tmp/wu008-wp-server.log >&2
+          echo WU008_HTTP_READINESS_FAILED >&2
           exit 1
 
       # Reciprocal notices only: reuse this existing licensed WU008 host, not
@@ -1206,6 +1207,7 @@ jobs:
         run: test "$PGR12_PICKER_QUALIFICATION" = PASS
 
       - name: Stage privacy-checked bounded evidence for upload
+        id: stage_evidence
         if: always()
         shell: bash
         run: |
@@ -1224,7 +1226,7 @@ jobs:
           fi
 
       - name: Upload bounded runtime evidence only
-        if: always()
+        if: ${{ always() && steps.stage_evidence.outcome == 'success' }}
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
           name: wu008-real-integration-${{ github.run_id }}-${{ github.run_attempt }}
