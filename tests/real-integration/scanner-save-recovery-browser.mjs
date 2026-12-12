@@ -2,6 +2,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { execFileSync } from 'node:child_process';
 import { chromium } from 'playwright';
+import { correctedCreateState, correctedEditState } from './scanner-save-state-oracle.mjs';
 
 const root = process.env.WU008_ARTIFACT_DIR;
 const password = process.env.WU008_ADMIN_PASSWORD;
@@ -24,6 +25,8 @@ const getState = (expr) => execFileSync('php', [
   'eval', expr
 ], { encoding: 'utf8', timeout: 30000 }).trim();
 const registryHash = () => getState('echo hash("sha256", serialize(get_option(PGR_Scanner_Profile_Registry::OPTION)));');
+// Fresh independent read of raw v2 storage; never serialize the Registry into report or logs.
+const registryState = () => JSON.parse(getState('echo wp_json_encode(get_option(PGR_Scanner_Profile_Registry::OPTION), JSON_THROW_ON_ERROR);'));
 const gfHash = () => getState('echo hash("sha256", serialize(GFAPI::get_form(' + Number(fixture.form_id) + ')));');
 const current = id => getState('$p=PGR_Scanner_Profile_Registry::get(' + JSON.stringify(id) +
   '); echo wp_json_encode($p ? array("label"=>$p["label"],"revision"=>$p["revision"],"incarnation_id"=>$p["incarnation_id"]) : null);');
@@ -47,7 +50,8 @@ const capture = async name => {
   await page.setViewportSize({width: 1280, height: 900});
 };
 const evidence = (name, before, after, details) => report.scenarios.push({ name, registry_before: before,
-  registry_after: after, gf_mapping_unchanged: details.gf_mapping_unchanged, observed: details.observed });
+  registry_after: after, gf_mapping_unchanged: details.gf_mapping_unchanged, observed: details.observed,
+  ...(details.state_transition ? { state_transition: details.state_transition } : {}) });
 try {
   await page.goto(fixture.login_url);
   await page.locator('#user_login').fill('runtime_admin');
@@ -95,13 +99,18 @@ try {
     if (locale === 'fa_IR' ? !/[آ-ی]/.test(err) : !err.includes('not saved')) throw Error('Expected translated actionable save error missing');
     evidence('invalid_create_after', before, registryHash(), {
       gf_mapping_unchanged: gfHash() === gfBefore, observed: 'INLINE_EDITABLE_RETAINED_VALUES_AND_ERROR' });
-    await page.locator('input[name="profile[id]"]').fill('wu008_save_recovery_' + (locale === 'fa_IR' ? 'fa' : 'en'));
+    const retryId = 'wu008_save_recovery_' + (locale === 'fa_IR' ? 'fa' : 'en');
+    await page.locator('input[name="profile[id]"]').fill(retryId);
+    const createBaseline = registryState();
     await Promise.all([page.waitForNavigation(), page.locator('.pgr-profile-form input[type="submit"]').click()]);
-    if (!page.url().includes('pgr_notice=saved') || !JSON.parse(current('wu008_save_recovery_' + (locale === 'fa_IR' ? 'fa' : 'en')))) {
-      throw new Error('Corrected create retry did not persist exactly once');
-    }
+    if (!page.url().includes('pgr_notice=saved')) throw new Error('Corrected create retry did not report saved');
+    const createTransition = correctedCreateState(createBaseline, registryState(), {
+      id: retryId, label: 'Unsaved synthetic browser create value',
+      outputKey: 'example_key', outputLabel: 'Unsaved synthetic output',
+    }, gfBefore, gfHash());
     evidence('corrected_create_retry', before, registryHash(), {
-      gf_mapping_unchanged: gfHash() === gfBefore, observed: 'RETRY_SAVED' });
+      gf_mapping_unchanged: createTransition.gf_mapping_unchanged, observed: 'RETRY_SAVED',
+      state_transition: createTransition });
     await page.goto(url('&action=edit&profile=wu008_ui_long_label'));
     await page.locator('.pgr-profile-form').waitFor();
     const editBefore = registryHash();
@@ -120,11 +129,16 @@ try {
     evidence('invalid_edit_retention', editBefore, registryHash(), {
       gf_mapping_unchanged: gfHash() === gfBefore, observed: 'IMMUTABLE_CONTRACT_REJECTED_WITH_EDITABLE_VALUES' });
     await page.locator('input[name="profile[outputs][0][key]"]').fill(originalKey);
+    const editBaseline = registryState();
     await Promise.all([page.waitForNavigation(), page.locator('.pgr-profile-form input[type="submit"]').click()]);
-    if (!page.url().includes('pgr_notice=saved') || !JSON.parse(current('wu008_ui_long_label'))?.label.includes('Unsaved synthetic edit label'))
-      throw new Error('Corrected edit retry failed');
+    if (!page.url().includes('pgr_notice=saved')) throw new Error('Corrected edit retry did not report saved');
+    const editTransition = correctedEditState(editBaseline, registryState(), {
+      id: 'wu008_ui_long_label', label: 'Unsaved synthetic edit label',
+      outputKey: originalKey, outputLabel: 'Unsaved synthetic edit output',
+    }, gfBefore, gfHash());
     evidence('corrected_edit_retry', editBefore, registryHash(), {
-      gf_mapping_unchanged: gfHash() === gfBefore, observed: 'RETRY_EDIT_SAVED' });
+      gf_mapping_unchanged: editTransition.gf_mapping_unchanged, observed: 'RETRY_EDIT_SAVED',
+      state_transition: editTransition });
 
     // A manipulated immutable profile[id] must be rejected by Registry v2,
     // but the recovery form must bind its hidden identity/CAS fields to the

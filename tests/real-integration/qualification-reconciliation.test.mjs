@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import './g009-frontend-oracle.test.mjs';
 import './g008-inbox-cell-oracle.test.mjs';
+import './scanner-save-state-oracle.test.mjs';
 import {
   EvidenceReconciliationError,
   deriveG008SourceRequirements,
