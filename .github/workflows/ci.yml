@@ -63,6 +63,9 @@ jobs:
       - name: WU008 product-content witness controls
         run: python3 -m unittest discover -s tests/real-integration -p test_verify_product_content.py -v
 
+      - name: WU008 Redis lifecycle controls
+        run: python3 -m unittest discover -s tests/real-integration -p test_redis_fixture_lifecycle.py -v
+
       - name: Check out pinned current WordPress Core
         uses: actions/checkout@v7
         with:
