@@ -17,24 +17,28 @@ if ( ! is_array( $form ) || ! is_array( $entry ) ) {
 }
 $before_form  = wp_json_encode( $form );
 $before_entry = wp_json_encode( $entry );
-$datetime     = '۱۴۰۵/۰۱/۰۱، ۰۱:۰۰';
-$date         = '۱۴۰۵/۰۱/۰۱';
-$time         = '۰۱:۰۰';
+// Use a disposable in-memory variant of the saved synthetic fixture. Distinct
+// source dates expose a swap without changing the historical stored fixture.
+$matrix_entry = array_replace( $entry, array(
+	'date_created' => '2026-03-20 21:30:00',
+	'date_updated' => '2026-03-22 09:00:00',
+	'payment_date' => '2026-03-23 10:15:00',
+) );
 $cases        = array(
-	'{pgr_jdate_created}'      => $datetime,
-	'{pgr_jdate_created_date}' => $date,
-	'{pgr_jdate_created_time}' => $time,
-	'{pgr_jdate_updated}'      => $datetime,
-	'{pgr_jdate_updated_date}' => $date,
-	'{pgr_jdate_updated_time}' => $time,
-	'{pgr_jdate_payment}'      => $datetime,
-	'{pgr_jdate_payment_date}' => $date,
-	'{pgr_jdate_payment_time}' => $time,
+	'{pgr_jdate_created}'      => '۱۴۰۵/۰۱/۰۱، ۰۱:۰۰',
+	'{pgr_jdate_created_date}' => '۱۴۰۵/۰۱/۰۱',
+	'{pgr_jdate_created_time}' => '۰۱:۰۰',
+	'{pgr_jdate_updated}'      => '۱۴۰۵/۰۱/۰۲، ۱۲:۳۰',
+	'{pgr_jdate_updated_date}' => '۱۴۰۵/۰۱/۰۲',
+	'{pgr_jdate_updated_time}' => '۱۲:۳۰',
+	'{pgr_jdate_payment}'      => '۱۴۰۵/۰۱/۰۳، ۱۳:۴۵',
+	'{pgr_jdate_payment_date}' => '۱۴۰۵/۰۱/۰۳',
+	'{pgr_jdate_payment_time}' => '۱۳:۴۵',
 	'{pgr_jdate_field_2}'      => '۱۴۰۴/۱۲/۲۹',
 );
 $results = array();
 foreach ( $cases as $token => $expected ) {
-	$actual = GFCommon::replace_variables( $token, $form, $entry );
+	$actual = GFCommon::replace_variables( $token, $form, $matrix_entry );
 	if ( $actual !== $expected ) {
 		throw new RuntimeException( 'G011 exact tag failed: ' . $token . ', actual=' . $actual );
 	}

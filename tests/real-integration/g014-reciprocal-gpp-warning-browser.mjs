@@ -194,11 +194,29 @@ async function warning(page,expected,problem){
  const actual=await box.getAttribute('data-pgr-gpp-compatibility');
  const issue=await box.getAttribute('data-pgr-gpp-problem');
  requireTrue(actual===expected&&issue===problem,'RECIPROCAL_WARNING_WRONG_'+JSON.stringify({actual,issue,expected,problem}));
- requireTrue(await box.locator('details summary').count()===1,'ACCESSIBLE_EVIDENCE_DETAIL_MISSING');
- requireTrue(await page.locator('#pgr-g014-compatibility [role="group"][aria-label]').count()===2,'ORIGINAL_MODE_SCHEMATICS_MISSING');
- const details=await box.textContent(); // Includes collapsed accessible <details> copy.
- requireTrue(details.includes('Inbox 1')&&details.includes('Inbox 2'),'INBOX1_INBOX2_DISTINCTION_MISSING');
- report.cases.push({id:'warning-'+problem+'-'+report.cases.length,status:'PASS',verdict:actual,issue});
+ requireTrue(await box.isVisible(),'RECIPROCAL_WARNING_NOT_VISIBLE');
+ const heading=box.locator(':scope > p').first(), message=box.locator(':scope > p').nth(1);
+ requireTrue(await heading.isVisible()&&(await heading.innerText()).includes('Inbox 1')&&
+  await message.isVisible()&&(await message.innerText()).trim().length>0,'VISIBLE_WARNING_TEXT_MISSING');
+ const details=box.locator('details'), summary=details.locator('summary');
+ requireTrue(await details.count()===1&&await summary.count()===1&&await summary.isVisible(),'ACCESSIBLE_EVIDENCE_DETAIL_MISSING');
+ requireTrue(!(await details.evaluate(el=>el.open)),'EVIDENCE_DETAIL_EXPECTED_COLLAPSED');
+ await summary.scrollIntoViewIfNeeded();
+ await summary.focus();
+ requireTrue(await summary.evaluate(el=>el===document.activeElement),'EVIDENCE_DETAIL_FOCUS_MISSING');
+ await summary.press('Enter');
+ requireTrue(await details.evaluate(el=>el.open),'EVIDENCE_DETAIL_KEYBOARD_EXPANSION_FAILED');
+ const paragraphs=details.locator(':scope > p');
+ requireTrue(await paragraphs.count()===2&&await paragraphs.nth(0).isVisible()&&await paragraphs.nth(1).isVisible(),'EXPANDED_EVIDENCE_NOT_VISIBLE');
+ const copy=await details.innerText();
+ requireTrue(copy.includes('Inbox 1')&&copy.includes('Inbox 2'),'INBOX1_INBOX2_DISTINCTION_MISSING');
+ await summary.press('Enter');
+ requireTrue(!(await details.evaluate(el=>el.open)),'EVIDENCE_DETAIL_KEYBOARD_COLLAPSE_FAILED');
+ const groups=page.locator('#pgr-g014-compatibility [role="group"][aria-label]');
+ requireTrue(await groups.count()===2,'ORIGINAL_MODE_SCHEMATICS_MISSING');
+ for(const group of await groups.all()) requireTrue(await group.isVisible()&&(await group.innerText()).trim().length>0,'ORIGINAL_MODE_SCHEMATIC_NOT_VISIBLE');
+ report.cases.push({id:'warning-'+problem+'-'+report.cases.length,status:'PASS',verdict:actual,issue,
+  visible_warning:true,keyboard_details:true,visible_schematics:true});
 }
 
 async function guidance(page,language,id){

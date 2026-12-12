@@ -1,5 +1,6 @@
 import fs from 'node:fs';
 import path from 'node:path';
+import { inboxRenderedCellFailures } from './g008-inbox-cell-oracle.mjs';
 
 const artifactDir = process.env.WU008_ARTIFACT_DIR;
 if (!artifactDir) throw new Error('WU008_ARTIFACT_DIR is required.');
@@ -192,6 +193,14 @@ const disabledDueInvocations = dueInvocationEvidence(disabledBrowser);
 const expectedIds = baselineEntries.map((entry) => entry.id).sort((a, b) => a - b);
 const baseFailures = [];
 const dueFailures = [];
+const renderedCellFailures = {
+  enabled: inboxRenderedCellFailures(baseline.entries, enabledBrowser.rendered_cells, 'enabled'),
+  disabled: inboxRenderedCellFailures(baseline.entries, disabledBrowser.rendered_cells, 'disabled'),
+};
+for (const failures of Object.values(renderedCellFailures)) {
+  baseFailures.push(...failures.base);
+  dueFailures.push(...failures.due);
+}
 
 if (baseline.gravityflow_version !== '3.1.0') baseFailures.push('baseline Gravity Flow version is not exact 3.1.0');
 if (enabledState.gravityflow_version !== '3.1.0' || disabledState.gravityflow_version !== '3.1.0') baseFailures.push('runtime Gravity Flow version drifted');
@@ -296,6 +305,7 @@ const result = {
     'gravityflow.inbox.due-date': failures.length ? 'NOT_PROVEN' : 'ADMITTED_VERIFIED',
   },
   hard_gate_result: failures.length ? 'FAIL' : 'PASS',
+  rendered_cell_failures: renderedCellFailures,
   base_failures: baseFailures,
   due_date_failures: dueFailures,
   failures,

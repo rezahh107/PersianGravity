@@ -207,6 +207,46 @@ if (clearedFilterIds.length !== rows.length) {
   throw new Error(`Quick filter did not restore all rows after keyboard clearing: ${JSON.stringify(clearedFilterIds)}`);
 }
 
+// Observe the actual painted cell belonging to each synthetic Entry/column,
+// separately from the already-qualified rowData and raw sort/filter values.
+// Never retain arbitrary unexpected text from the page in evidence.
+const safeCellTexts = new Set(manifest.g008_flow_entries.flatMap(entry =>
+  ['created', 'updated', 'due'].flatMap(field => ['jalali', 'native'].map(suffix => entry[`expected_${field}_${suffix}`]))
+).filter(value => typeof value === 'string'));
+const renderedCells = [];
+for (const fixture of manifest.g008_flow_entries) {
+  const entryId = Number(fixture.id);
+  if (!Number.isSafeInteger(entryId) || entryId <= 0) throw new Error('Invalid Inbox fixture Entry identity');
+  for (const columnId of ['date_created', 'last_updated', 'due_date']) {
+    const cell = grid.locator(`.ag-center-cols-container .ag-row[row-id="${entryId}"] .ag-cell[col-id="${columnId}"]`);
+    const count = await cell.count();
+    if (count !== 1) {
+      renderedCells.push({ entry_id: entryId, column_id: columnId, count, visible: false, text: null });
+      continue;
+    }
+    let observation = null;
+    try {
+      await cell.scrollIntoViewIfNeeded({ timeout: 5000 });
+      observation = await cell.evaluate(el => {
+        const rect = el.getBoundingClientRect();
+        const style = getComputedStyle(el);
+        const left = Math.max(0, rect.left), right = Math.min(innerWidth, rect.right);
+        const top = Math.max(0, rect.top), bottom = Math.min(innerHeight, rect.bottom);
+        const hit = right > left && bottom > top ? document.elementFromPoint((left + right) / 2, (top + bottom) / 2) : null;
+        const visible = rect.width > 0 && rect.height > 0 && style.display !== 'none'
+          && style.visibility === 'visible' && Number(style.opacity) > 0
+          && !!hit && (hit === el || el.contains(hit))
+          && (typeof el.checkVisibility !== 'function' || el.checkVisibility({ opacityProperty: true, visibilityProperty: true }));
+        return { row: Number(el.closest('.ag-row')?.getAttribute('row-id')), column: el.getAttribute('col-id'), visible, text: el.innerText };
+      });
+    } catch { /* Missing or unobservable cells remain explicit failures at reconciliation. */ }
+    renderedCells.push({ entry_id: observation?.row === entryId ? entryId : null,
+      column_id: observation?.column === columnId ? columnId : null, count,
+      visible: observation?.visible === true,
+      text: safeCellTexts.has(observation?.text) ? observation.text : null });
+  }
+}
+
 if (diagnostics.pageErrors.length || diagnostics.requestFailures.length) {
   throw new Error(`Browser diagnostics failed: ${JSON.stringify(diagnostics)}`);
 }
@@ -224,6 +264,7 @@ const evidence = {
   grid_id: embedded.gridId,
   column_defs: embedded.columnDefs,
   rows,
+  rendered_cells: renderedCells,
   sort: { date_created: dateCreatedSort, last_updated: lastUpdatedSort, due_date: dueDateSort },
   quick_filter: { raw_field: 'due_date', query: betaRawDueDate, visible_entry_ids: filteredIds, cleared_visible_entry_ids: clearedFilterIds },
   operational_due_filter_invocations: embedded.dueInvocationEvidence,
@@ -232,4 +273,4 @@ const evidence = {
 fs.writeFileSync(path.join(artifactDir, `g008-flow-inbox-browser-${mode}.json`), `${JSON.stringify(evidence, null, 2)}\n`);
 await page.screenshot({ path: path.join(artifactDir, `g008-flow-inbox-${mode}.png`), fullPage: true });
 await browser.close();
-console.log(`G008_FLOW_INBOX_BROWSER_${mode.toUpperCase()} PASS`);
+console.log(`G008_FLOW_INBOX_BROWSER_${mode.toUpperCase()} ROW_DATA_SORT_FILTER_PASS_RENDERED_CELLS_CAPTURED`);
