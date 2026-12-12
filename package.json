@@ -1,0 +1,8 @@
+{
+  "name": "pgr-wu008-browser-harness",
+  "version": "1.0.0",
+  "private": true,
+  "devDependencies": {
+    "playwright": "1.55.0"
+  }
+}

@@ -435,9 +435,11 @@ jobs:
         run: |
           set -euo pipefail
           test "$(node --version)" = "v22.19.0"
-          npm install --no-save --package-lock=false playwright@1.55.0
-          npx playwright install --with-deps chromium
-          node -e "const p=require('playwright/package.json'); if(p.version!=='1.55.0') process.exit(1);"
+          npm ci --ignore-scripts --include=dev --no-fund --registry=https://registry.npmjs.org
+          git diff --exit-code -- package.json package-lock.json
+          node -e "for (const n of ['playwright','playwright-core']) { if(require(n+'/package.json').version!=='1.55.0') process.exit(1); }"
+          ./node_modules/.bin/playwright install --with-deps chromium
+          printf 'WU008 locked browser runtime: node %s, npm %s, Playwright/core 1.55.0\n' "$(node --version)" "$(npm --version)"
 
       - name: Start disposable WordPress HTTP server
         shell: bash

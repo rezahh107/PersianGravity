@@ -69,6 +69,36 @@ jobs:
       - name: WU008 module-decision lifecycle controls
         run: python3 -m unittest discover -s tests/real-integration -p 'test_module_decision_*.py' -v
 
+      - name: Set up WU008 pinned browser Node
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: '22.19.0'
+
+      - name: Verify WU008 lock against npm registry and frozen install
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(node --version)" = "v22.19.0"
+          node --input-type=module <<'NODE'
+          import fs from 'node:fs';
+          import {execFileSync} from 'node:child_process';
+          const lock=JSON.parse(fs.readFileSync('package-lock.json','utf8'));
+          const expected={'playwright':'1.55.0','playwright-core':'1.55.0','fsevents':'2.3.2'};
+          if(lock.lockfileVersion!==3 || Object.keys(lock.packages).sort().join('|')!==['',...Object.keys(expected).map(n=>'node_modules/'+n)].sort().join('|')) throw Error('WU008_LOCK_INVENTORY');
+          for(const [name,version] of Object.entries(expected)){
+            const row=lock.packages['node_modules/'+name];
+            if(row.version!==version) throw Error('WU008_LOCK_VERSION');
+            const dist=JSON.parse(execFileSync('npm',['view',name+'@'+version,'dist','--json','--registry=https://registry.npmjs.org'],{encoding:'utf8',timeout:60000,stdio:['ignore','pipe','pipe']}));
+            if(typeof dist.integrity!=='string' || dist.integrity!==row.integrity || dist.tarball!==row.resolved) throw Error('WU008_LOCK_REGISTRY_IDENTITY');
+          }
+          console.log('WU008_LOCK_REGISTRY_IDENTITY_PASS 3');
+          NODE
+          npm ci --ignore-scripts --include=dev --no-fund --registry=https://registry.npmjs.org
+          git diff --exit-code -- package.json package-lock.json
+          node -e "for (const n of ['playwright','playwright-core']) { if(require(n+'/package.json').version!=='1.55.0') process.exit(1); }"
+          node --input-type=module -e "import {chromium} from 'playwright'; if(typeof chromium.launch!=='function') process.exit(1);"
+          printf 'WU008_LOCK_FROZEN_INSTALL_PASS node %s npm %s\n' "$(node --version)" "$(npm --version)"
+
       - name: Check out pinned current WordPress Core
         uses: actions/checkout@v7
         with:
