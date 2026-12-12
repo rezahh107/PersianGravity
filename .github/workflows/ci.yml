@@ -66,6 +66,9 @@ jobs:
       - name: WU008 Redis lifecycle controls
         run: python3 -m unittest discover -s tests/real-integration -p test_redis_fixture_lifecycle.py -v
 
+      - name: WU008 module-decision lifecycle controls
+        run: python3 -m unittest discover -s tests/real-integration -p 'test_module_decision_*.py' -v
+
       - name: Check out pinned current WordPress Core
         uses: actions/checkout@v7
         with:
