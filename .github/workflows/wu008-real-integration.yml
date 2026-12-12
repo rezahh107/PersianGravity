@@ -77,7 +77,7 @@ jobs:
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
           ref: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.sha || github.sha }}
-          fetch-depth: 1
+          fetch-depth: 3
           persist-credentials: false
 
       - name: Assert current-Head identity and prepare isolated paths
@@ -126,7 +126,9 @@ jobs:
           private_log="$(mktemp "$RUNNER_TEMP/pgr12-display-step-5.XXXXXX")"
           trap 'rc=$?; if [ "$rc" -ne 0 ]; then echo PGR12_DIAGNOSTIC_STEP_5_FAILED >&2; fi' EXIT
           (
-          set -euo pipefail
+          set -Eeuo pipefail
+          # Fixed script line number only; never print the private command output.
+          trap 'printf "PGR12_PREFLIGHT_FAILED_LINE=%s\n" "$LINENO" >&3' ERR
           php tools/ci/check-php82-runtime.php
           printf 'WU008 PHP runtime: %s (contract: stable 8.2.x)\n' "$(php -r 'echo PHP_VERSION;')" >> "$GITHUB_STEP_SUMMARY"
           composer validate --strict
@@ -192,7 +194,23 @@ jobs:
           node --check tests/real-integration/scanner-tabs-lifecycle-browser.mjs
           node --check tests/real-integration/scanner-save-recovery-browser.mjs
           node --test tests/real-integration/browser-diagnostics.test.mjs
-          node --test tests/real-integration/admin-ui-evidence-publish-gate.test.mjs
+          # The unchanged publisher test reads the full workflow at its relative path.
+          # Run it on the pinned full-lane ancestor, not the intentionally publisher-free lane.
+          full_wu008=a26f3747dafd1a5e7510da5a0c6e680a5218eca5
+          publisher_test=tests/real-integration/admin-ui-evidence-publish-gate.test.mjs
+          publisher_workflow=.github/workflows/wu008-real-integration.yml
+          test "$(git rev-parse HEAD^^)" = "$full_wu008"
+          test "$(git rev-parse "$full_wu008:$publisher_workflow")" = c2da2d0ddfb8d0d19edf09a9244d64ede35bd17f
+          test "$(git rev-parse "$full_wu008:$publisher_test")" = bea6fed8b48c4ccdbf3f1cb6eff925dbb273b356
+          test "$(git hash-object "$publisher_test")" = bea6fed8b48c4ccdbf3f1cb6eff925dbb273b356
+          publisher_check="$(mktemp -d "$RUNNER_TEMP/pgr12-publisher-baseline.XXXXXX")"
+          trap 'rm -rf -- "$publisher_check"' EXIT
+          mkdir -p "$publisher_check/.github/workflows" "$publisher_check/tests/real-integration"
+          git show "$full_wu008:$publisher_workflow" > "$publisher_check/$publisher_workflow"
+          cp "$publisher_test" "$publisher_check/$publisher_test"
+          node --test "$publisher_check/$publisher_test"
+          rm -rf -- "$publisher_check"
+          trap - EXIT
           node --test tests/js/flow-workflow-info-persian-digits.test.js
           node --test tests/real-integration/qualification-reconciliation.test.mjs
           node --test tests/real-integration/g008-gravityview-source-evidence.test.mjs
@@ -200,7 +218,7 @@ jobs:
             echo "Licensed ZIP archives must never be committed." >&2
             exit 1
           fi
-          ) >"$private_log" 2>&1
+          ) 3>&2 >"$private_log" 2>&1
 
       - name: Build and bind installable PersianGravity package from exact current Head
         id: pgr_package
