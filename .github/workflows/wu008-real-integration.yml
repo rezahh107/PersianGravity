@@ -447,11 +447,9 @@ jobs:
         run: |
           set -euo pipefail
           php "$WU008_WP_CLI" server --path="$WU008_WP_PATH" --host=127.0.0.1 --port=8080 >/tmp/wu008-wp-server.log 2>&1 &
-          echo $! >/tmp/wu008-wp-server.pid
-          for i in $(seq 1 30); do
-            if curl -fsS "$WU008_BASE_URL/" >/dev/null; then exit 0; fi
-            sleep 1
-          done
+          server_pid=$!
+          printf '%s\n' "$server_pid" >/tmp/wu008-wp-server.pid
+          if bash tests/real-integration/wait-wu008-http.sh "$server_pid" "$WU008_BASE_URL" 30; then exit 0; fi
           echo WU008_HTTP_READINESS_FAILED >&2
           exit 1
 

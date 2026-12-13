@@ -70,6 +70,9 @@ jobs:
       - name: WU008 module-decision lifecycle controls
         run: python3 -m unittest discover -s tests/real-integration -p 'test_module_decision_*.py' -v
 
+      - name: WU008 HTTP readiness controls
+        run: python3 -m unittest discover -s tests/real-integration -p test_wait_wu008_http.py -v
+
       - name: WU008 private source and transfer containment controls
         run: |
           python3 -m unittest discover -s tests/real-integration -p test_project_source_evidence.py -v
