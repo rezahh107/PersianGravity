@@ -1213,17 +1213,31 @@ jobs:
         run: |
           set -euo pipefail
           upload_dir=/tmp/wu008-upload
-          rm -rf "$upload_dir"
+          # Temporary fail-closed containment on this qualification branch. The
+          # complete admitted artifact set is not yet established. Do not copy raw
+          # artifacts or publish a partial set as full qualification evidence.
+          if test -e "$upload_dir" || test -L "$upload_dir"; then
+            echo WU008_TRANSFER_STALE_DESTINATION >&2
+            exit 1
+          fi
+          source_status=0
+          python3 tests/real-integration/prepare_source_privacy.py || source_status=$?
+          printf 'WU008_PRIVATE_SOURCE_EXIT=%s\n' "$source_status"
+          # Retain the existing original-data GravityView privacy check, with private
+          # diagnostics, and keep it independent of other source projection failures.
           if test -f "$WU008_ARTIFACT_DIR/g008-gravityview-source-probe.json"; then
-            node tests/real-integration/g008-gravityview-artifact-privacy.mjs
+            if (umask 077; gv_log="$(mktemp "$RUNNER_TEMP/wu008-gv-privacy.XXXXXX")"; node tests/real-integration/g008-gravityview-artifact-privacy.mjs > "$gv_log" 2>&1); then
+              echo WU008_ORIGINAL_GV_PRIVACY_PASS
+            else
+              echo WU008_ORIGINAL_GV_PRIVACY_FAIL >&2
+            fi
+          else
+            echo WU008_ORIGINAL_GV_PRIVACY_NOT_RUN
           fi
-          mkdir -p "$upload_dir"
-          if test -d "$WU008_ARTIFACT_DIR"; then
-            cp -a "$WU008_ARTIFACT_DIR/." "$upload_dir/"
-          fi
-          if test -f /tmp/wu008-wp-server.log; then
-            cp /tmp/wu008-wp-server.log "$upload_dir/"
-          fi
+          # The publisher contract and its prerequisites are unchanged. Hold upload
+          # until content admission and the required evidence set are both verified.
+          echo WU008_TRANSFER_HOLD_INCOMPLETE_ADMISSION >&2
+          exit 1
 
       - name: Upload bounded runtime evidence only
         if: ${{ always() && steps.stage_evidence.outcome == 'success' }}

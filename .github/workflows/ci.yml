@@ -70,6 +70,12 @@ jobs:
       - name: WU008 module-decision lifecycle controls
         run: python3 -m unittest discover -s tests/real-integration -p 'test_module_decision_*.py' -v
 
+      - name: WU008 private source and transfer containment controls
+        run: |
+          python3 -m unittest discover -s tests/real-integration -p test_project_source_evidence.py -v
+          python3 -m unittest discover -s tests/real-integration -p test_prepare_source_privacy.py -v
+          python3 -m unittest discover -s tests/real-integration -p test_private_stage_boundary.py -v
+
       - name: Set up WU008 pinned browser Node
         uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
         with:
