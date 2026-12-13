@@ -12,6 +12,9 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
+        with:
+          fetch-depth: 2
+          persist-credentials: false
 
       - name: Set up PHP 8.3
         uses: shivammathur/setup-php@v2
@@ -59,7 +62,9 @@ jobs:
           node --test tests/real-integration/qualification-reconciliation.test.mjs
           node --test tests/real-integration/g008-claim-classification.test.mjs
           node --test tests/real-integration/g008-gravityview-source-evidence.test.mjs
-          node --test tests/real-integration/wu008-transfer-boundary.test.mjs
+          node --test tests/real-integration/g011-natural-receipt.test.mjs
+          node --check tests/real-integration/g011-native-picker.mjs
+          node --check tests/real-integration/g011-natural-diagnostic-projection.mjs
 
       - name: WU008 product-content witness controls
         run: python3 -m unittest discover -s tests/real-integration -p test_verify_product_content.py -v
@@ -77,7 +82,23 @@ jobs:
         run: |
           python3 -m unittest discover -s tests/real-integration -p test_project_source_evidence.py -v
           python3 -m unittest discover -s tests/real-integration -p test_prepare_source_privacy.py -v
-          python3 -m unittest discover -s tests/real-integration -p test_private_stage_boundary.py -v
+          # Full-lane staging and publisher checks still run against the exact
+          # preserved parent. This temporary lane intentionally has no upload.
+          full_wu008=d9dcb770724a8ef86b9f26b6547562c5c57dab06
+          test "$(git rev-parse HEAD^)" = "$full_wu008"
+          test "$(git rev-parse "$full_wu008:.github/workflows/wu008-real-integration.yml")" = 25f4e64f54adb3a281e46b375d6230909402ee5b
+          full_check="$(mktemp -d "$RUNNER_TEMP/pgr12-full-check.XXXXXX")"
+          trap 'rm -rf -- "$full_check"' EXIT
+          mkdir -p "$full_check/.github/workflows" "$full_check/tests/real-integration"
+          git show "$full_wu008:.github/workflows/wu008-real-integration.yml" > "$full_check/.github/workflows/wu008-real-integration.yml"
+          for test_file in admin-ui-evidence-publish-gate.test.mjs wu008-transfer-boundary.test.mjs test_private_stage_boundary.py; do
+            git show "$full_wu008:tests/real-integration/$test_file" > "$full_check/tests/real-integration/$test_file"
+          done
+          node --test "$full_check/tests/real-integration/admin-ui-evidence-publish-gate.test.mjs"
+          node --test "$full_check/tests/real-integration/wu008-transfer-boundary.test.mjs"
+          python3 "$full_check/tests/real-integration/test_private_stage_boundary.py"
+          python3 -m unittest discover -s tests/real-integration -p test_natural_receipt.py -v
+          python3 -m unittest discover -s tests/real-integration -p test_natural_diagnostic_boundary.py -v
 
       - name: Set up WU008 pinned browser Node
         uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
