@@ -111,6 +111,76 @@ final class UpstreamCompatibilityRadarPersistenceBoundaryTest extends TestCase {
 		$this->assertTrue( $scanner < $post, 'Post-execution mutation guard must remain after scanner execution.' );
 	}
 
+
+	public function test_workflow_prepares_divergent_branch_and_persists_only_observations_without_global_identity(): void {
+		list( $repository ) = $this->makeRepository();
+		$scratch = sys_get_temp_dir() . '/pgr-radar-workflow-' . bin2hex( random_bytes( 6 ) );
+		mkdir( $scratch, 0777, true );
+		$this->temporary_directories[] = $scratch;
+		$remote = $scratch . '/origin.git';
+		$runner = $scratch . '/runner';
+		$branch = 'automation/upstream-radar-observations';
+
+		$this->assertCommandSuccess( $repository, array( 'git', 'branch', '-M', 'main' ) );
+		$this->assertCommandSuccess( $scratch, array( 'git', 'init', '--bare', '--initial-branch=main', $remote ) );
+		$this->assertCommandSuccess( $repository, array( 'git', 'remote', 'add', 'origin', $remote ) );
+		$this->assertCommandSuccess( $repository, array( 'git', 'push', 'origin', 'main' ) );
+		$this->assertCommandSuccess( $repository, array( 'git', 'switch', '-c', $branch ) );
+		$this->writeObservation( $repository, 'gravityforms/3.1.2.json', array( 'schema_version' => 1 ) );
+		$this->commitAll( $repository, 'synthetic observation' );
+		$this->assertCommandSuccess( $repository, array( 'git', 'push', 'origin', $branch ) );
+
+		$this->assertCommandSuccess( $repository, array( 'git', 'switch', 'main' ) );
+		file_put_contents( $repository . '/README.md', "canonical main advanced\n" );
+		$this->commitAll( $repository, 'advance canonical main' );
+		$main = trim( $this->assertCommandSuccess( $repository, array( 'git', 'rev-parse', 'HEAD' ) )['stdout'] );
+		$this->assertCommandSuccess( $repository, array( 'git', 'push', 'origin', 'main' ) );
+
+		$this->assertCommandSuccess( $scratch, array( 'git', 'clone', '--branch', 'main', $remote, $runner ) );
+		$this->assertCommandSuccess( $runner, array( 'git', 'config', 'user.useConfigOnly', 'true' ) );
+		$isolated = array( 'env', '-i', 'PATH=' . getenv( 'PATH' ), 'GIT_CONFIG_GLOBAL=/dev/null', 'GIT_CONFIG_NOSYSTEM=1', 'RADAR_BRANCH=' . $branch, 'bash', '-c' );
+		$prepare = $this->workflowShell( 'Prepare bounded observation branch' );
+		$this->assertCommandSuccess( $runner, array_merge( $isolated, array( $prepare ) ) );
+		$parents = trim( $this->assertCommandSuccess( $runner, array( 'git', 'rev-list', '--parents', '-n', '1', 'HEAD' ) )['stdout'] );
+		$this->assertCount( 3, explode( ' ', $parents ), 'Divergence must require an actual merge commit.' );
+		$author = trim( $this->assertCommandSuccess( $runner, array( 'git', 'show', '-s', '--format=%an <%ae>', 'HEAD' ) )['stdout'] );
+		$this->assertSame( 'github-actions[bot] <41898282+github-actions[bot]@users.noreply.github.com>', $author );
+		$committed = $this->runGuard( $runner, array( 'committed', 'origin/main', 'HEAD' ) );
+		$this->assertSame( 0, $committed['exit_code'], $committed['stderr'] );
+		$unchanged = $this->runGuard( $runner, array( 'working-tree' ) );
+		$this->assertSame( 0, $unchanged['exit_code'], $unchanged['stderr'] );
+		$this->assertSame( 'false', trim( $unchanged['stdout'] ) );
+
+		$this->writeObservation( $runner, 'gravityflow/3.1.1.1.json', array( 'schema_version' => 1 ) );
+		$changed = $this->runGuard( $runner, array( 'working-tree' ) );
+		$this->assertSame( 0, $changed['exit_code'], $changed['stderr'] );
+		$this->assertSame( 'true', trim( $changed['stdout'] ) );
+		$persist = $this->workflowShell( 'Commit and push bounded observation changes' );
+		$this->assertCommandSuccess( $runner, array_merge( $isolated, array( $persist ) ) );
+		$head = trim( $this->assertCommandSuccess( $runner, array( 'git', 'rev-parse', 'HEAD' ) )['stdout'] );
+		$this->assertSame( $head, trim( $this->assertCommandSuccess( $remote, array( 'git', 'rev-parse', $branch ) )['stdout'] ) );
+		$this->assertSame( $main, trim( $this->assertCommandSuccess( $remote, array( 'git', 'rev-parse', 'main' ) )['stdout'] ) );
+		$committed = $this->runGuard( $runner, array( 'committed', 'origin/main', 'HEAD' ) );
+		$this->assertSame( 0, $committed['exit_code'], $committed['stderr'] );
+
+		file_put_contents( $runner . '/README.md', "out of scope\n" );
+		$rejected = $this->runGuard( $runner, array( 'working-tree' ) );
+		$this->assertNotSame( 0, $rejected['exit_code'] );
+		$this->assertSame( $head, trim( $this->assertCommandSuccess( $remote, array( 'git', 'rev-parse', $branch ) )['stdout'] ) );
+	}
+
+	private function workflowShell( string $name ): string {
+		$workflow = (string) file_get_contents( $this->root . '/.github/workflows/upstream-compatibility-radar.yml' );
+		$start = strpos( $workflow, "      - name: $name\n" );
+		$this->assertNotFalse( $start );
+		$end = strpos( $workflow, "\n      - name: ", $start + 1 );
+		$block = false === $end ? substr( $workflow, $start ) : substr( $workflow, $start, $end - $start );
+		$marker = "        run: |\n";
+		$script = strpos( $block, $marker );
+		$this->assertNotFalse( $script );
+		return (string) preg_replace( '/^          /m', '', substr( $block, $script + strlen( $marker ) ) );
+	}
+
 	private function makeRepository(): array {
 		$repository = sys_get_temp_dir() . '/pgr-radar-boundary-' . bin2hex( random_bytes( 6 ) );
 		mkdir( $repository, 0777, true );
