@@ -4,8 +4,19 @@ import path from 'node:path';
 import { createHash, randomUUID } from 'node:crypto';
 import { keyboardPicker, richProjection, expectedRich, visualSelection, focusIdentity, boundedSaveBody, messagePostValue, consumerProjection, visibleConsumer } from './g011-picker-observations.mjs';
 import { checkVisualStorage, checkVisualReopen, checkVisualConsumer } from './g011-picker-evidence-contract.mjs';
+import { naturalRichDiagnostic } from './g011-natural-receipt.mjs';
 import { execFileSync } from 'node:child_process';
-import { chromium } from 'playwright';
+// Admission-only entrypoint: no host, browser, evidence, or qualification side effects.
+const naturalOnly=process.env.PGR12_NATURAL_DIAGNOSTIC==='1';
+if(naturalOnly&&(process.env.GITHUB_EVENT_NAME!=='workflow_dispatch'||process.env.GITHUB_REF!=='refs/heads/test/pgr12-natural-diagnostic-v3-20261213')){
+  console.error('PGR12_NATURAL_EVENT');
+  process.exit(1);
+}
+if(process.argv.length===3&&process.argv[2]==='--natural-guard-preflight'){
+  console.log('PGR12_NATURAL_GUARD_PASS');
+  process.exit(0);
+}
+const { chromium } = await import('playwright');
 
 const wp = process.env.WU008_WP_PATH;
 const cli = process.env.WU008_WP_CLI;
@@ -79,6 +90,7 @@ let operation = 'SETUP', detail = {};
 const outcomes = new Map();
 const observer = path.join(wp,'wp-content/mu-plugins/pgr12-picker-locale-observer-'+fixtureToken+'.php');
 let observerInstalled = false;
+let naturalDirectory;
 const record = (name, evidence = {}) => report.cases.push({ name, status: 'PASS', operation, ...evidence });
 const contentHash = value => createHash('sha256').update(value, 'utf8').digest('hex');
 const recordId = kind => ({notification:'pgr12notify',default:'pgr12default',conditional:'pgr12conditional'})[kind];
@@ -282,7 +294,7 @@ async function observeConsumerDisplay(kind, which, entryId, value, mode) {
   finally{await displayPage.close();}
   return evidence;
 }
-async function visualRoundtrip(kind, ui, editable, token, style, which) {
+async function visualRoundtrip(kind, ui, editable, token, style, which, diagnosticOnly=false) {
   const trace={editor:kind,form_id:fixture.id,record_id:recordId(kind),which,token,style,module:which==='jalali',status:'NOT_PROVEN',requests:[]};
   report.visual_roundtrips.push(trace);
   const snapshot=async value=>typeof value==='string'?{sha256:contentHash(value),bytes:Buffer.byteLength(value,'utf8'),...await boundedSaveBody(page,value,kind)}:{status:'UNAVAILABLE',reason:'BODY_NOT_STRING'};
@@ -341,6 +353,8 @@ async function visualRoundtrip(kind, ui, editable, token, style, which) {
       reopened={text,visual,identity:validRead(after),stored_sha256:contentHash(after[kind])};
       return reopened;
     });
+    // A diagnostic observes the first natural submission, without creating a fixed Entry.
+    if(diagnosticOnly)return trace;
     operation='VISUAL_SAME_STATE_RENDER';
     await observe('render',async()=>{
       const before=runtime('read',fixture.id);check(validRead(before)&&contentHash(before[kind])===hash,'VISUAL_TRACE_SAME_STATE');
@@ -405,7 +419,18 @@ try {
   const phpLiteral=value=>"'"+value.replaceAll('\\','\\\\').replaceAll("'","\\'")+"'";
   const consumerPath=path.resolve('tests/real-integration/g011-picker-consumer.php');
   const ownerPath=path.resolve('tests/real-integration/g011-picker-fixture-ownership.php');
-  const displayObserver="\nrequire_once "+phpLiteral(consumerPath)+";\nrequire_once "+phpLiteral(ownerPath)+";\npgr12_register_consumer_display("+phpLiteral(fixtureToken)+","+fixture.id+","+fixture.pages.ordinary.id+","+fixture.admin+");\n";
+  let displayObserver="\nrequire_once "+phpLiteral(consumerPath)+";\nrequire_once "+phpLiteral(ownerPath)+";\npgr12_register_consumer_display("+phpLiteral(fixtureToken)+","+fixture.id+","+fixture.pages.ordinary.id+","+fixture.admin+");\n";
+  if(naturalOnly){
+    check(typeof process.env.RUNNER_TEMP==='string'&&path.isAbsolute(process.env.RUNNER_TEMP),'NATURAL_PRIVATE_ROOT');
+    const root=fs.realpathSync(process.env.RUNNER_TEMP);
+    check(root!==wp&&!root.startsWith(wp+'/'),'NATURAL_PRIVATE_ROOT');
+    naturalDirectory=fs.mkdtempSync(path.join(root,'pgr12-natural-receipt-'));
+    fs.chmodSync(naturalDirectory,0o700);
+    // Local disposable test instrumentation only; no request parameters,
+    // rendering override or change to the existing protected observer.
+    const naturalPath=path.resolve('tests/real-integration/g011-natural-receipt.php');
+    displayObserver+="\nrequire_once "+phpLiteral(naturalPath)+";\npgr12_register_natural_receipt("+phpLiteral(fixtureToken)+","+fixture.id+","+fixture.pages.ordinary.id+","+phpLiteral(naturalDirectory)+");\n";
+  }
   try { fs.writeFileSync(observer,"<?php\nadd_action('admin_head',static function(){if(!in_array((int)rgget('id'),array("+fixture.id+","+fixture.other+"),true)||!in_array(GFForms::get_page(),array('notification_edit','confirmation'),true))return;echo '<meta name=\"pgr12-effective-locales\" content=\"'.esc_attr(get_locale().'/'.determine_locale()).'\">';});\n"+displayObserver,{flag:'wx'}); } catch(e) { if(e.code==='EEXIST')observerInstalled=false; throw e; }
   report.form_id = fixture.id;
   report.other_form_id = fixture.other;
@@ -419,6 +444,44 @@ try {
   await page.locator('#user_login').fill('runtime_admin');
   await page.locator('#user_pass').fill(process.env.WU008_ADMIN_PASSWORD);
   await Promise.all([page.waitForNavigation({waitUntil:'domcontentloaded'}),page.locator('#wp-submit').click()]);
+  if(naturalOnly){
+    failure=true;
+    const d=report.natural_diagnostic={insertion:false,storage:false,reopen:false,observation:null};
+    stage='NATURAL_DIAGNOSTIC_DEFAULT_JALALI';
+    const kind='default';
+    setModule(true);
+    const visualFixture=async()=>{
+      const ui=await open(kind);
+      await ui.textarea.fill('<p><strong>LEFT </strong>xx<em> RIGHT</em></p><p>TAIL-'+kind+'</p>');
+      await page.locator('#'+editor+'-tmce').click();
+      const editable=page.frameLocator('#'+editor+'_ifr').locator('body');
+      await editable.waitFor({state:'visible'});
+      await editable.evaluate(el=>{
+        const walker=el.ownerDocument.createTreeWalker(el,4);let node;
+        while((node=walker.nextNode())&&node.nodeValue!=='xx'){}
+        if(!node)throw Error('RICH_SENTINEL_MISSING');
+        el.focus();const range=el.ownerDocument.createRange();range.selectNodeContents(node);
+        const sel=el.ownerDocument.getSelection();sel.removeAllRanges();sel.addRange(range);
+      });
+      const before=await richProjection(page,await editable.innerHTML()),selection=await visualSelection(editable);
+      detail.initial={before,selection};
+      check(same(before,expectedRich(kind,'xx','n'))&&same(selection,{start:5,end:7}),'RICH_INITIAL_FIXTURE');
+      return {ui,editable,before,selection};
+    };
+    const {ui,editable,before,selection}=await visualFixture();
+    await choose(ui,expected[0][0],expected[0][1]);
+    const after=await richProjection(page,await editable.innerHTML()),caret=await visualSelection(editable);
+    // Pinned previous native bold insertion is the diagnostic input oracle.
+    // The full qualification still requires fresh actual native controls.
+    d.insertion=same(after,expectedRich(kind,expected[0][1],'b'))&&same(caret,{start:5+expected[0][1].length,end:5+expected[0][1].length});
+    check(d.insertion,'NATURAL_DIAGNOSTIC_INSERTION');
+    const trace=await visualRoundtrip(kind,ui,editable,expected[0][1],'b','jalali',true);
+    d.storage=checkVisualStorage(trace,kind,'jalali',fixture.id,'b');
+    d.reopen=checkVisualReopen(trace,kind,'jalali',fixture.id,'b');
+    check(d.storage&&d.reopen,'NATURAL_DIAGNOSTIC_SAVE_REOPEN');
+    d.observation=await naturalRichDiagnostic({browser,fixture,runtime,directory:naturalDirectory,bodyHash:trace.stored.body.sha256,visibleConsumer,dateParts});
+    report.status='NOT_PROVEN';
+  } else {
   const baseline = {};
   // Independent editor cases continue after a failure. State transitions
   // remain fail-fast because subsequent observations would be invalid.
@@ -842,6 +905,7 @@ try {
   report.saved_kinds=savedKinds;
   if(report.visual_roundtrips.length!==6||report.visual_roundtrips.some(t=>t.status!=='OBSERVED'))failure=true;
   report.status= failure ? 'NOT_PROVEN' : 'PASS';
+  }
 
 } catch (error) {
   failure=true;
@@ -857,6 +921,17 @@ try {
   await cleanup('observer-absent',async()=>{
     if(observerInstalled && fs.existsSync(observer))fs.unlinkSync(observer);
     check(!fs.existsSync(observer),'CLEANUP_OBSERVER');
+    if(naturalDirectory){
+      const names=fs.readdirSync(naturalDirectory);
+      check(names.every(n=>['receipt.jsonl','mail.jsonl'].includes(n)),'CLEANUP_NATURAL_RECEIPT_OWNERSHIP');
+      for(const name of names){
+        const owned=path.join(naturalDirectory,name);
+        check(fs.lstatSync(owned).isFile(),'CLEANUP_NATURAL_RECEIPT_KIND');
+        fs.unlinkSync(owned);
+      }
+      fs.rmdirSync(naturalDirectory);
+      check(!fs.existsSync(naturalDirectory),'CLEANUP_NATURAL_RECEIPT_DIRECTORY');
+    }
   });
   await cleanup('owned-resources-and-state',async()=>{
     check(!!sharedBaseline,'CLEANUP_BASELINE_IDENTITY');
