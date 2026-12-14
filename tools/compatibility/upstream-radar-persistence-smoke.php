@@ -49,8 +49,11 @@ foreach ($seen as $key => $candidate) {
 
 $firstBaseline = radarEvidenceHashes($firstRunRoot);
 $profiles = PGR_Upstream_Radar::loadProfiles();
-$expectedHashes = radarExpectedHashes($firstBaseline, $seen, $firstRunRoot, $decisions);
+[$expectedHashes, $decisions] = radarExpectedHashes($firstBaseline, $seen, $firstRunRoot);
 $first = PGR_Upstream_Radar::persistValidatedResults($summary, $profiles, $firstRunRoot);
+if ($first !== $decisions) {
+    throw new RuntimeException('first persistence decisions differ from preflight');
+}
 foreach ($seen as $key => $candidate) {
     $status = $first[$key] ?? null;
     $expected = $key === 'gravityperks' ? 'REVIEWED_CURRENT_SOURCE_ATTESTED' : 'CREATED';
@@ -71,8 +74,11 @@ radarAssertHashes($expectedHashes, $firstRunRoot);
 
 // A separate complete committed-state fixture must exercise existing records,
 // not a tree where the candidates were removed and then recreated.
-$expectedHashes = radarExpectedHashes($pristine, $seen, $committedRoot, $decisions);
+[$expectedHashes, $decisions] = radarExpectedHashes($pristine, $seen, $committedRoot);
 $committed = PGR_Upstream_Radar::persistValidatedResults($summary, $profiles, $committedRoot);
+if ($committed !== $decisions) {
+    throw new RuntimeException('committed persistence decisions differ from preflight');
+}
 foreach ($seen as $key => $candidate) {
     $status = $committed[$key] ?? null;
     if ($key === 'gravityperks') {

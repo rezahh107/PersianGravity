@@ -54,8 +54,22 @@ function radarReadScan(string $dir): array {
         $baseline = PGR_Upstream_Radar::resolveBaseline($profiles[$key]);
         $version = $result['latest_upstream_version'];
         $outcome = PGR_Upstream_Radar::compareVersions($version, $baseline['version']);
-        if (($result['baseline'] ?? null) !== $baseline || ($result['result'] ?? null) !== $outcome
-            || !array_key_exists('observation_candidate', $result) || empty($result['official_sources'])
+        $profile = $profiles[$key];
+        $urls = array_values(array_unique(array_merge([$profile['release_source']['url']], $profile['documentation_sources'])));
+        $sources = $result['official_sources'] ?? null;
+        if (!is_array($sources) || !array_is_list($sources) || count($sources) !== count($urls)
+            || array_column($sources, 'url') !== $urls) {
+            throw new RuntimeException("$key: incomplete first-party source set");
+        }
+        foreach ($sources as $source) {
+            if (preg_match('/^[a-f0-9]{64}$/D', $source['sha256'] ?? '') !== 1) {
+                throw new RuntimeException("$key: missing source fingerprint");
+            }
+        }
+        if (($result['product_name'] ?? null) !== $profile['name']
+            || ($result['release_mode'] ?? null) !== ($profile['release_source']['mode'] ?? 'rolling')
+            || ($result['baseline'] ?? null) !== $baseline || ($result['result'] ?? null) !== $outcome
+            || !array_key_exists('observation_candidate', $result)
             || !is_array($result['documented_identifiers'] ?? null)) {
             throw new RuntimeException("$key: incomplete scan result");
         }
@@ -73,7 +87,8 @@ function radarReadScan(string $dir): array {
         }
         PGR_Upstream_Radar::validateObservation($candidate);
         radarRequireAutomatic($candidate, $path);
-        if ($candidate['product_key'] !== $key || $candidate['detected_upstream_version'] !== $version
+        if ($candidate['product_name'] !== $result['product_name'] || ($candidate['upstream_release_mode'] ?? null) !== $result['release_mode']
+            || $candidate['product_key'] !== $key || $candidate['detected_upstream_version'] !== $version
             || $candidate['project_baseline'] !== $baseline || $candidate['official_sources'] !== $result['official_sources']
             || ($candidate['capability_observations'][0]['documented_identifiers'] ?? null) !== $result['documented_identifiers']) {
             throw new RuntimeException("$key: inconsistent scan identity or provenance");
@@ -88,7 +103,7 @@ function radarReadScan(string $dir): array {
 }
 
 /** Compute from the pre-write snapshot only. Dedup keeps the original byte hash. */
-function radarExpectedHashes(array $before, array $seen, string $root, &$decisions): array {
+function radarExpectedHashes(array $before, array $seen, string $root): array {
     $decisions = [];
     foreach ($seen as $key => $record) {
         $status = PGR_Upstream_Radar::persistCandidate($record, $root, true);
@@ -103,7 +118,7 @@ function radarExpectedHashes(array $before, array $seen, string $root, &$decisio
         }
     }
     ksort($before);
-    return $before;
+    return [$before, $decisions];
 }
 
 function radarAssertHashes(array $expected, string $root): void {
@@ -115,6 +130,9 @@ function radarAssertHashes(array $expected, string $root): void {
 }
 
 if (realpath($_SERVER['SCRIPT_FILENAME'] ?? '') === __FILE__) {
+    if (!in_array($argc, [3, 5], true)) {
+        throw new RuntimeException('expected CANONICAL TARGET [PRE_SCAN EVIDENCE]');
+    }
     // The shell exports these snapshots from the exact structurally approved commits.
     [, $canonical, $target] = $argv;
     PGR_Upstream_Radar::validateObservationDirectory($canonical);
@@ -131,7 +149,7 @@ if (realpath($_SERVER['SCRIPT_FILENAME'] ?? '') === __FILE__) {
         [, , , $pre, $dir] = $argv;
         [$summary, $seen] = radarReadScan($dir);
         $before = radarEvidenceHashes($pre);
-        $expected = radarExpectedHashes($before, $seen, $pre, $decisions);
+        [$expected, $decisions] = radarExpectedHashes($before, $seen, $pre);
         foreach ($summary['results'] as $result) {
             $key = $result['product_key'];
             if (($result['persistence'] ?? null) !== ($decisions[$key] ?? null)) {

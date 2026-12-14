@@ -52,8 +52,8 @@ read_reviews() {
     read -r old_base old_head <<< "$snapshot"
     frozen=$(git ls-remote --exit-code origin "refs/pull/$number/head")
     [[ "${frozen%%[[:space:]]*}" == "$old_head" ]] || hold "changed closure #$number"
-    git merge-base --is-ancestor "$old_base" "$old_head" || hold "unknown closure history #$number"
-    delta "$old_base" "$old_head" > "$dir/refused"
+    ancestor_at_review=$(git merge-base "$old_base" "$old_head") || hold "unknown closure history #$number"
+    delta "$ancestor_at_review" "$old_head" > "$dir/refused"
     provider_files "$number" > "$dir/reported"
     [[ -s "$dir/refused" ]] && cmp -s "$dir/refused" "$dir/reported" || hold "unknown closure diff #$number"
     awk 'NR==FNR{seen[$1]=1;next} $1 in seen{print $1}' "$dir/refused" "$dir/pending" > "$dir/overlap"
@@ -64,7 +64,7 @@ read_reviews() {
 check_refs "$remote"
 delta "$base" "$final" > "$dir/pending"
 if [[ ! -s "$dir/pending" ]]; then
-  echo 'No unintegrated observation content. No push or PR.'
+  echo 'No unintegrated observation content. No push or PR creation.'
   exit 0
 fi
 cat "$dir/pending"
@@ -77,8 +77,9 @@ fi
 publish=$final
 if [[ "$remote" != absent && "$final" == "$RADAR_PRE" ]]; then
   ancestor=$(git merge-base "$base" "$remote")
-  delta "$ancestor" "$remote" > "$dir/old"
-  if cmp -s "$dir/old" "$dir/pending"; then
+  git diff --raw --no-abbrev --no-renames "$ancestor" "$remote" > "$dir/old"
+  git diff --raw --no-abbrev --no-renames "$base" "$final" > "$dir/new"
+  if cmp -s "$dir/old" "$dir/new"; then
     publish=$remote
   fi
 fi
