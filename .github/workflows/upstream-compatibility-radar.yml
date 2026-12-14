@@ -16,6 +16,8 @@ on:
     paths:
       - '.github/workflows/upstream-compatibility-radar.yml'
       - '.github/scripts/upstream-radar-observation-boundary.sh'
+      - '.github/scripts/upstream-radar-review.sh'
+      - 'tools/compatibility/upstream-radar-publication.php'
       - 'tools/compatibility/upstream-radar.php'
       - 'tools/compatibility/upstream-radar-persistence-smoke.php'
       - 'tools/compatibility/upstream-perks-source-review.php'
@@ -61,6 +63,15 @@ jobs:
           php-version: '8.3'
           coverage: none
 
+      - name: Establish read-only live tree baseline
+        shell: bash
+        run: |
+          set -euo pipefail
+          install -m 0755 .github/scripts/upstream-radar-observation-boundary.sh "$RUNNER_TEMP/upstream-radar-live-boundary.sh"
+          bash "$RUNNER_TEMP/upstream-radar-live-boundary.sh" read-only
+          live_head="$(git rev-parse --verify HEAD^{commit})"
+          echo "RADAR_LIVE_BASE_HEAD=$live_head" >> "$GITHUB_ENV"
+
       - name: Validate governed profiles and observations
         run: php tools/compatibility/upstream-radar.php validate
 
@@ -102,7 +113,16 @@ jobs:
             cp -a tools/compatibility/upstream-source-reviews "$isolated/tools/compatibility/"
           done
           php tools/compatibility/upstream-radar-persistence-smoke.php "$first_run" "$committed" radar-evidence/candidates
-          git diff --exit-code -- tools/compatibility/upstream-observations tools/compatibility/gravityflow-package.json
+
+      - name: Enforce read-only live tree boundary
+        if: always()
+        shell: bash
+        run: |
+          set -euo pipefail
+          : "${RADAR_LIVE_BASE_HEAD:?missing initial live tree identity}"
+          live_head="$(git rev-parse --verify HEAD^{commit})"
+          [[ "$live_head" == "$RADAR_LIVE_BASE_HEAD" ]] || { echo "Live tree commit changed" >&2; exit 1; }
+          bash "$RUNNER_TEMP/upstream-radar-live-boundary.sh" read-only radar-evidence
 
       - name: Upload machine-readable radar evidence
         if: always()
@@ -116,8 +136,10 @@ jobs:
   persist-observations:
     name: Persist observation-only PR
     if: >-
-      github.event_name == 'schedule' ||
-      (github.event_name == 'workflow_dispatch' && inputs.persist_observations)
+      success() && github.repository == 'rezahh107/PersianGravity' &&
+      github.ref == 'refs/heads/main' &&
+      (github.event_name == 'schedule' ||
+      (github.event_name == 'workflow_dispatch' && inputs.persist_observations))
     needs: live-radar
     runs-on: ubuntu-24.04
     timeout-minutes: 12
@@ -131,7 +153,7 @@ jobs:
       - name: Check out canonical main
         uses: actions/checkout@v7
         with:
-          ref: main
+          ref: ${{ github.sha }}
           fetch-depth: 0
 
       - name: Pin canonical observation boundary guard
@@ -153,20 +175,43 @@ jobs:
           set -euo pipefail
           git config user.name 'github-actions[bot]'
           git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
-          git fetch origin main
-          if git ls-remote --exit-code --heads origin "$RADAR_BRANCH" >/dev/null 2>&1; then
-            git fetch origin "$RADAR_BRANCH"
-            git switch --create "$RADAR_BRANCH" --track "origin/$RADAR_BRANCH"
+          echo "event=$GITHUB_EVENT_NAME run=$GITHUB_RUN_ID attempt=$GITHUB_RUN_ATTEMPT workflow=$GITHUB_WORKFLOW_SHA base=$GITHUB_SHA pending=UNKNOWN"
+          git fetch origin refs/heads/main:refs/remotes/origin/main
+          current=$(git rev-parse origin/main)
+          checkout=$(git rev-parse HEAD)
+          [[ "$current" == "$GITHUB_SHA" && "$checkout" == "$current" && "$GITHUB_WORKFLOW_SHA" == "$current" ]]
+          bash "$RADAR_BOUNDARY_GUARD" read-only
+          if ref=$(git ls-remote --exit-code --heads origin "refs/heads/$RADAR_BRANCH"); then
+            remote=${ref%%[[:space:]]*}
+            git fetch origin "refs/heads/$RADAR_BRANCH"
+            fetched=$(git rev-parse FETCH_HEAD)
+            [[ "$remote" == "$fetched" ]]
+            git switch --create "$RADAR_BRANCH" "$remote"
             git merge --no-edit origin/main
           else
+            status=$?
+            [[ "$status" == 2 ]] || exit "$status"
+            remote=absent
             git switch --create "$RADAR_BRANCH" origin/main
           fi
+          echo "RADAR_REMOTE=$remote" >> "$GITHUB_ENV"
 
       - name: Enforce committed observation-only branch boundary
         shell: bash
         run: |
           set -euo pipefail
-          bash "$RADAR_BOUNDARY_GUARD" committed origin/main HEAD
+          pre=$(git rev-parse HEAD)
+          bash "$RADAR_BOUNDARY_GUARD" committed "$GITHUB_SHA" "$pre"
+          bash "$RADAR_BOUNDARY_GUARD" read-only
+          for snapshot in canonical pre; do
+            commit=$GITHUB_SHA
+            if [[ "$snapshot" == pre ]]; then commit=$pre; fi
+            mkdir "$RUNNER_TEMP/$snapshot"
+            git archive "$commit" tools/compatibility/upstream-{observations,source-reviews} | tar -x -C "$RUNNER_TEMP/$snapshot"
+          done
+          echo "pre=$pre remote=$RADAR_REMOTE"
+          php tools/compatibility/upstream-radar-publication.php "$RUNNER_TEMP/canonical" "$RUNNER_TEMP/pre"
+          echo "RADAR_PRE=$pre" >> "$GITHUB_ENV"
 
       - name: Re-run radar and persist only informational observations
         shell: bash
@@ -184,33 +229,34 @@ jobs:
           exit "$status"
 
       - name: Enforce observation-only mutation boundary
-        id: changes
         shell: bash
         run: |
           set -euo pipefail
+          current=$(git rev-parse HEAD)
+          [[ "$current" == "$RADAR_PRE" ]]
           has_changes="$(bash "$RADAR_BOUNDARY_GUARD" working-tree)"
-          echo "has_changes=$has_changes" >> "$GITHUB_OUTPUT"
-
-      - name: Commit and push bounded observation changes
-        if: steps.changes.outputs.has_changes == 'true'
-        shell: bash
-        run: |
-          set -euo pipefail
-          git add tools/compatibility/upstream-observations
-          git commit -m 'chore: record detected upstream observations'
-          git push origin "HEAD:$RADAR_BRANCH"
-
-      - name: Open observation-only pull request when needed
-        if: steps.changes.outputs.has_changes == 'true'
-        shell: bash
-        run: |
-          set -euo pipefail
-          if gh pr list --head "$RADAR_BRANCH" --base main --state open --json number --jq '.[0].number // empty' | grep -q .; then
-            echo 'An observation-only PR is already open; branch was updated.'
-            exit 0
+          if [[ "$has_changes" == true ]]; then
+            git add tools/compatibility/upstream-observations
+            git commit -m 'chore: record detected upstream observations'
           fi
-          gh pr create \
-            --base main \
-            --head "$RADAR_BRANCH" \
-            --title 'chore: record detected upstream observations' \
-            --body $'Automated **DETECTED_ONLY** upstream observations.\n\nThese records are informational research maps only. No package was acquired, tested, qualified, admitted, or enabled. Review is required before any semantic or compatibility conclusion.'
+          final=$(git rev-parse HEAD)
+          echo "final=$final"
+          bash "$RADAR_BOUNDARY_GUARD" committed "$GITHUB_SHA" "$final"
+          bash "$RADAR_BOUNDARY_GUARD" committed "$RADAR_PRE" "$final"
+          bash "$RADAR_BOUNDARY_GUARD" read-only
+          mkdir "$RUNNER_TEMP/final"
+          git archive "$final" tools/compatibility/upstream-{observations,source-reviews} | tar -x -C "$RUNNER_TEMP/final"
+          php tools/compatibility/upstream-radar-publication.php "$RUNNER_TEMP/canonical" "$RUNNER_TEMP/final" "$RUNNER_TEMP/pre" "$RUNNER_TEMP/radar-evidence"
+          echo "RADAR_FINAL=$final" >> "$GITHUB_ENV"
+
+      - name: Reconcile observation review
+        shell: bash
+        run: |
+          set -euo pipefail
+          bash .github/scripts/upstream-radar-review.sh
+
+      - name: Record persistence outcome
+        if: always()
+        shell: bash
+        run: |
+          echo "Radar run $GITHUB_RUN_ID attempt $GITHUB_RUN_ATTEMPT status=${{ job.status }} base=$GITHUB_SHA pre=${RADAR_PRE:-UNKNOWN} final=${RADAR_FINAL:-UNKNOWN}. See persistence logs for pending content and remote readback." >> "$GITHUB_STEP_SUMMARY"

@@ -128,20 +128,7 @@ final class PGR_Upstream_Radar_Consistency {
 
 		$observations = array();
 		foreach ( glob( $directory . '/*.json' ) ?: array() as $path ) {
-			$content = @file_get_contents( $path );
-			if ( $content === false ) {
-				throw new RuntimeException( 'cannot read observation: ' . $path );
-			}
-			try {
-				$observation = json_decode( $content, true, 512, JSON_THROW_ON_ERROR );
-			} catch ( JsonException $exception ) {
-				throw new RuntimeException( 'observation is not valid JSON: ' . $path, 0, $exception );
-			}
-			if ( ! is_array( $observation ) || array_is_list( $observation ) ) {
-				throw new RuntimeException( 'observation root must be an object: ' . $path );
-			}
-			PGR_Upstream_Radar::validateObservation( $observation );
-			$observations[] = $observation;
+			$observations[] = PGR_Upstream_Radar::readObservation( $path, $root );
 		}
 
 		return $observations;

@@ -182,6 +182,38 @@ final class UpstreamRadarPersistenceSelfCollisionTest extends TestCase {
         PGR_Upstream_Radar::persistValidatedResults( $summary, PGR_Upstream_Radar::loadProfiles(), $this->root );
     }
 
+    public function test_existing_identity_is_checked_even_on_dedup_or_inactive_history(): void {
+        foreach ( ['gravityflow' => '3.1.2', 'gravityperks' => '2.3.17'] as $key => $version ) {
+            $path = $this->observationPath( $key, $version );
+            $bytes = file_get_contents( $path );
+            $record = json_decode( $bytes, true, 512, JSON_THROW_ON_ERROR );
+            $wrong = $record;
+            $wrong['detected_upstream_version'] = '7.8.9';
+            PGR_Upstream_Radar::validateObservation( $wrong );
+            file_put_contents( $path, json_encode( $wrong, JSON_THROW_ON_ERROR ) );
+            $checks = [
+                fn() => PGR_Upstream_Radar::validateObservationDirectory( $this->root ),
+                fn() => PGR_Upstream_Radar::persistCandidate( $record, $this->root ),
+            ];
+            if ( $key === 'gravityflow' ) {
+                foreach ( ['3.1.2', '3.8.0'] as $latest ) {
+                    $checks[] = fn() => PGR_Upstream_Radar_Consistency::hasUnresolvedMatchingObservation(
+                        $key, $latest, $record['official_sources'][0]['url'], $this->root
+                    );
+                }
+            }
+            foreach ( $checks as $check ) {
+                try {
+                    $check();
+                    $this->fail( 'accepted mismatched observation ' . $path );
+                } catch ( RuntimeException $error ) {
+                    $this->assertStringContainsString( 'path identity mismatch', $error->getMessage() );
+                }
+            }
+            file_put_contents( $path, $bytes );
+        }
+    }
+
     public function test_workflow_never_rechecks_consistency_against_mutated_observation_tree(): void {
         $workflow = (string) file_get_contents( dirname( __DIR__ ) . '/.github/workflows/upstream-compatibility-radar.yml' );
         $persistenceJob = substr( $workflow, (int) strpos( $workflow, "\n  persist-observations:" ) );

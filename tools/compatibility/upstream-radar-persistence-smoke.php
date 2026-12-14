@@ -3,7 +3,7 @@
 
 declare(strict_types=1);
 
-require_once __DIR__ . '/upstream-radar.php';
+require_once __DIR__ . '/upstream-radar-publication.php';
 
 // Replay the *same live scan results* through first-run and repeat-run
 // persistence in an isolated copy. PR jobs never write canonical observations.
@@ -15,79 +15,10 @@ if (!is_string($firstRunRoot) || !is_string($committedRoot) || !is_string($candi
     exit(1);
 }
 
-/** Snapshot every observation and source-review byte, not a fixed list of historical filenames. */
-function pgrRadarSmokeEvidenceHashes(string $root): array {
-    $base = rtrim($root, '/') . '/tools/compatibility/';
-    $hashes = array();
-    foreach (array('upstream-observations', 'upstream-source-reviews') as $directory) {
-        $path = $base . $directory;
-        if (!is_dir($path)) {
-            throw new RuntimeException('missing isolated evidence directory: ' . $directory);
-        }
-        $iterator = new RecursiveIteratorIterator(new RecursiveDirectoryIterator($path, FilesystemIterator::SKIP_DOTS));
-        foreach ($iterator as $file) {
-            if (!$file->isFile()) {
-                continue;
-            }
-            $hash = hash_file('sha256', $file->getPathname());
-            if ($hash === false) {
-                throw new RuntimeException('unreadable isolated evidence: ' . $file->getPathname());
-            }
-            $hashes[substr($file->getPathname(), strlen($base))] = $hash;
-        }
-    }
-    ksort($hashes);
-    return $hashes;
-}
+[$summary, $seen] = radarReadScan(dirname(rtrim($candidateDir, '/')));
 
-/** Only the explicitly tested automated candidate paths may differ between snapshots. */
-function pgrRadarSmokeAssertOtherEvidenceUnchanged(array $before, array $after, array $candidates): void {
-    foreach ($candidates as $key => $candidate) {
-        if ($key !== 'gravityperks') {
-            $relative = 'upstream-observations/' . $key . '/' . $candidate['detected_upstream_version'] . '.json';
-            unset($before[$relative], $after[$relative]);
-        }
-    }
-    if ($before !== $after) {
-        throw new RuntimeException('unrelated, historical, reviewed or source-review evidence changed in isolation');
-    }
-}
-
-$summaryPath = dirname(rtrim($candidateDir, '/')) . '/summary.json';
-$summary = json_decode((string) file_get_contents($summaryPath), true, 512, JSON_THROW_ON_ERROR);
-$seen = array();
-$files = glob(rtrim($candidateDir, '/') . '/*/*.json') ?: array();
-if ($files === array()) {
-    throw new RuntimeException('live radar produced no candidates to exercise');
-}
-foreach ($files as $path) {
-    $candidate = json_decode((string) file_get_contents($path), true, 512, JSON_THROW_ON_ERROR);
-    PGR_Upstream_Radar::validateObservation($candidate);
-    if (basename(dirname($path)) !== $candidate['product_key']
-        || basename($path) !== $candidate['detected_upstream_version'] . '.json'
-        || isset($seen[$candidate['product_key']])) {
-        throw new RuntimeException('ambiguous candidate identity or duplicate: ' . $path);
-    }
-    $seen[$candidate['product_key']] = $candidate;
-}
-
-$scanned = array();
-foreach ($summary['results'] ?? array() as $result) {
-    if ($result['observation_candidate'] === null) {
-        continue;
-    }
-    $key = $result['product_key'];
-    if (!isset($seen[$key]) || $seen[$key] !== $result['observation_candidate']) {
-        throw new RuntimeException('live candidate file differs from scanned summary: ' . $key);
-    }
-    $scanned[$key] = true;
-}
-if (count($scanned) !== count($seen) || !isset($seen['gravityperks'], $seen['gravityflow'])) {
-    throw new RuntimeException('incomplete or unmatched live candidates');
-}
-
-$pristine = pgrRadarSmokeEvidenceHashes($committedRoot);
-if (pgrRadarSmokeEvidenceHashes($firstRunRoot) !== $pristine) {
+$pristine = radarEvidenceHashes($committedRoot);
+if (radarEvidenceHashes($firstRunRoot) !== $pristine) {
     throw new RuntimeException('first-run and committed fixtures did not start from identical evidence');
 }
 
@@ -116,8 +47,9 @@ foreach ($seen as $key => $candidate) {
     }
 }
 
-$firstBaseline = pgrRadarSmokeEvidenceHashes($firstRunRoot);
+$firstBaseline = radarEvidenceHashes($firstRunRoot);
 $profiles = PGR_Upstream_Radar::loadProfiles();
+$expectedHashes = radarExpectedHashes($firstBaseline, $seen, $firstRunRoot, $decisions);
 $first = PGR_Upstream_Radar::persistValidatedResults($summary, $profiles, $firstRunRoot);
 foreach ($seen as $key => $candidate) {
     $status = $first[$key] ?? null;
@@ -127,6 +59,7 @@ foreach ($seen as $key => $candidate) {
     }
     fwrite(STDOUT, $key . ': ' . $status . " (isolated first run)\n");
 }
+radarAssertHashes($expectedHashes, $firstRunRoot);
 $repeat = PGR_Upstream_Radar::persistValidatedResults($summary, $profiles, $firstRunRoot);
 foreach ($seen as $key => $candidate) {
     $expected = $key === 'gravityperks' ? 'REVIEWED_CURRENT_SOURCE_ATTESTED' : 'AUTOMATED_DEDUPLICATED';
@@ -134,10 +67,11 @@ foreach ($seen as $key => $candidate) {
         throw new RuntimeException($key . ': unexpected repeat-run persistence outcome');
     }
 }
-pgrRadarSmokeAssertOtherEvidenceUnchanged($firstBaseline, pgrRadarSmokeEvidenceHashes($firstRunRoot), $seen);
+radarAssertHashes($expectedHashes, $firstRunRoot);
 
 // A separate complete committed-state fixture must exercise existing records,
 // not a tree where the candidates were removed and then recreated.
+$expectedHashes = radarExpectedHashes($pristine, $seen, $committedRoot, $decisions);
 $committed = PGR_Upstream_Radar::persistValidatedResults($summary, $profiles, $committedRoot);
 foreach ($seen as $key => $candidate) {
     $status = $committed[$key] ?? null;
@@ -163,6 +97,7 @@ foreach ($seen as $key => $candidate) {
     }
     fwrite(STDOUT, $key . ': ' . $status . " (isolated committed state)\n");
 }
+radarAssertHashes($expectedHashes, $committedRoot);
 $committedRepeat = PGR_Upstream_Radar::persistValidatedResults($summary, $profiles, $committedRoot);
 foreach ($seen as $key => $candidate) {
     $expected = $key === 'gravityperks' ? 'REVIEWED_CURRENT_SOURCE_ATTESTED' : 'AUTOMATED_DEDUPLICATED';
@@ -170,5 +105,5 @@ foreach ($seen as $key => $candidate) {
         throw new RuntimeException($key . ': committed-state repeat was not safely deduplicated');
     }
 }
-pgrRadarSmokeAssertOtherEvidenceUnchanged($pristine, pgrRadarSmokeEvidenceHashes($committedRoot), $seen);
+radarAssertHashes($expectedHashes, $committedRoot);
 fwrite(STDOUT, "Live persistence first/repeat/committed-state verified: all reviewed and unrelated evidence unchanged\n");

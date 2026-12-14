@@ -138,7 +138,10 @@ final class UpstreamCompatibilityRadarPersistenceBoundaryTest extends TestCase {
 
 		$this->assertCommandSuccess( $scratch, array( 'git', 'clone', '--branch', 'main', $remote, $runner ) );
 		$this->assertCommandSuccess( $runner, array( 'git', 'config', 'user.useConfigOnly', 'true' ) );
-		$isolated = array( 'env', '-i', 'PATH=' . getenv( 'PATH' ), 'GIT_CONFIG_GLOBAL=/dev/null', 'GIT_CONFIG_NOSYSTEM=1', 'RADAR_BRANCH=' . $branch, 'bash', '-c' );
+		$isolated = array( 'env', '-i', 'PATH=' . getenv( 'PATH' ), 'GIT_CONFIG_GLOBAL=/dev/null', 'GIT_CONFIG_NOSYSTEM=1', 'RADAR_BRANCH=' . $branch,
+			'GITHUB_SHA=' . $main, 'GITHUB_WORKFLOW_SHA=' . $main, 'GITHUB_EVENT_NAME=schedule',
+			'GITHUB_RUN_ID=1', 'GITHUB_RUN_ATTEMPT=1', 'GITHUB_ENV=' . $scratch . '/env',
+			'RADAR_BOUNDARY_GUARD=' . $this->guard, 'bash', '-c' );
 		$prepare = $this->workflowShell( 'Prepare bounded observation branch' );
 		$this->assertCommandSuccess( $runner, array_merge( $isolated, array( $prepare ) ) );
 		$parents = trim( $this->assertCommandSuccess( $runner, array( 'git', 'rev-list', '--parents', '-n', '1', 'HEAD' ) )['stdout'] );
@@ -155,8 +158,9 @@ final class UpstreamCompatibilityRadarPersistenceBoundaryTest extends TestCase {
 		$changed = $this->runGuard( $runner, array( 'working-tree' ) );
 		$this->assertSame( 0, $changed['exit_code'], $changed['stderr'] );
 		$this->assertSame( 'true', trim( $changed['stdout'] ) );
-		$persist = $this->workflowShell( 'Commit and push bounded observation changes' );
-		$this->assertCommandSuccess( $runner, array_merge( $isolated, array( $persist ) ) );
+		// Structural fixture only. The full workflow model uses genuine scan records.
+		$this->commitAll( $runner, 'structural observation fixture' );
+		$this->assertCommandSuccess( $runner, array( 'git', 'push', 'origin', 'HEAD:' . $branch ) );
 		$head = trim( $this->assertCommandSuccess( $runner, array( 'git', 'rev-parse', 'HEAD' ) )['stdout'] );
 		$this->assertSame( $head, trim( $this->assertCommandSuccess( $remote, array( 'git', 'rev-parse', $branch ) )['stdout'] ) );
 		$this->assertSame( $main, trim( $this->assertCommandSuccess( $remote, array( 'git', 'rev-parse', 'main' ) )['stdout'] ) );

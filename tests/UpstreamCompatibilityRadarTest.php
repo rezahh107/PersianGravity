@@ -241,11 +241,13 @@ final class UpstreamCompatibilityRadarTest extends TestCase {
 		$workflow = (string) file_get_contents( $this->root . '/.github/workflows/upstream-compatibility-radar.yml' );
 		$guard    = (string) file_get_contents( $this->root . '/.github/scripts/upstream-radar-observation-boundary.sh' );
 		$this->assertStringContainsString( 'automation/upstream-radar-observations', $workflow );
-		$this->assertStringContainsString( 'gh pr list --head "$RADAR_BRANCH"', $workflow );
+		$this->assertStringContainsString( 'bash .github/scripts/upstream-radar-review.sh', $workflow );
+		$workflow .= file_get_contents( $this->root . '/.github/scripts/upstream-radar-review.sh' );
+		$this->assertStringContainsString( 'gh api --paginate', $workflow );
 		$this->assertStringContainsString( 'gh pr create', $workflow );
 		$this->assertStringContainsString( '$RUNNER_TEMP/radar-evidence', $workflow );
 		$this->assertStringContainsString( '^tools/compatibility/upstream-observations/', $guard );
-		$this->assertStringContainsString( 'committed origin/main HEAD', $workflow );
+		$this->assertStringContainsString( 'committed "$GITHUB_SHA" "$pre"', $workflow );
 		$this->assertStringContainsString( 'working-tree', $workflow );
 		$this->assertStringNotContainsString( 'git push origin main', $workflow );
 		$this->assertStringNotContainsString( 'HEAD:main', $workflow );

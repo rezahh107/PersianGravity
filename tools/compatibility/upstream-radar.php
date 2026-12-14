@@ -585,6 +585,9 @@ final class PGR_Upstream_Radar {
             throw new RuntimeException("cannot create observation directory: {$directory}");
         }
 
+        if (is_link($path) || is_link($directory) || is_link($observationRoot)) {
+            throw new RuntimeException("linked observation path: {$path}");
+        }
         if (!file_exists($path)) {
             if (!$dryRun) {
                 self::writeJson($path, $candidate);
@@ -592,8 +595,7 @@ final class PGR_Upstream_Radar {
             return 'CREATED';
         }
 
-        $existing = self::readJsonObject($path, 'existing observation');
-        self::validateObservation($existing);
+        $existing = self::readObservation($path, $root);
         if (($existing['review_state'] ?? null) === 'MODEL_REVIEWED' || empty($existing['automation_generated'])) {
             $existingFingerprints = array_filter(self::sourceFingerprints($existing['official_sources']));
             if ($existingFingerprints === []) {
@@ -694,6 +696,17 @@ final class PGR_Upstream_Radar {
         }
     }
 
+    public static function readObservation(string $path, string $root): array {
+        $record = self::readJsonObject($path, 'observation');
+        self::validateObservation($record);
+        $expected = self::joinRepositoryPath($root, 'tools/compatibility/upstream-observations')
+            . '/' . $record['product_key'] . '/' . $record['detected_upstream_version'] . '.json';
+        if ($path !== $expected || is_link($path) || is_link(dirname($path)) || is_link(dirname($path, 2))) {
+            throw new RuntimeException("observation path identity mismatch: {$path}");
+        }
+        return $record;
+    }
+
     public static function validateObservationDirectory(?string $root = null): int {
         $root ??= self::repositoryRoot();
         $observationRoot = self::joinRepositoryPath($root, 'tools/compatibility/upstream-observations');
@@ -706,8 +719,7 @@ final class PGR_Upstream_Radar {
             if (!$file->isFile() || $file->getExtension() !== 'json') {
                 continue;
             }
-            $observation = self::readJsonObject($file->getPathname(), 'observation');
-            self::validateObservation($observation);
+            self::readObservation($file->getPathname(), $root);
             ++$count;
         }
         return $count;
@@ -898,7 +910,7 @@ final class PGR_Upstream_Radar {
 
     private static function writeJson(string $path, array $data): void {
         $encoded = json_encode($data, JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE | JSON_THROW_ON_ERROR) . "\n";
-        if (file_put_contents($path, $encoded) === false) {
+        if (file_put_contents($path, $encoded) !== strlen($encoded)) {
             throw new RuntimeException("cannot write observation: {$path}");
         }
     }
