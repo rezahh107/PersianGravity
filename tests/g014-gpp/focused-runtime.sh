@@ -191,10 +191,14 @@ test "$(php -r '$x=json_decode(file_get_contents($argv[1]),true);echo $x["source
 test "$(php -r '$x=json_decode(file_get_contents($argv[1]),true);echo $x["source_tree"];' "$plugins/persian-gravityforms/release-manifest.json")" = "$(git rev-parse HEAD^{tree})"
 stage activate-candidate wp plugin activate persian-gravityforms
 stage candidate-native isolated env G014_PHASE=candidate node "$R/tests/focused-inbox-browser.mjs"
-stage enable-jalali wp eval 'if(!PGR_Module_Registry::set_enabled("jalali_presentation",true))throw new RuntimeException("enable");'
+# The fixture has already enabled this module. Registry returns the WP option-write
+# result, which is false on an unchanged value. Assert persisted state instead.
+stage enable-jalali wp eval '$before=PGR_Module_Registry::is_enabled("jalali_presentation");$changed=PGR_Module_Registry::set_enabled("jalali_presentation",true);if(!PGR_Module_Registry::is_enabled("jalali_presentation"))throw new RuntimeException("enable readback");echo $before&&!$changed?"already-enabled-noop":"enabled";'
+stage enable-jalali-fresh-request wp eval 'if(!PGR_Module_Registry::is_enabled("jalali_presentation"))throw new RuntimeException("enable persistence");'
 stage enabled-state isolated env WU008_G008_MODE=enabled php "$WPCLI" --path="$WP" eval-file "$R/tests/g008-flow-inbox-state.php"
 stage enabled-browser isolated env WU008_G008_MODE=enabled node "$R/tests/g008-flow-inbox-browser.mjs"
-stage disable-jalali wp eval 'if(!PGR_Module_Registry::set_enabled("jalali_presentation",false))throw new RuntimeException("disable");'
+stage disable-jalali wp eval 'if(!PGR_Module_Registry::is_enabled("jalali_presentation"))throw new RuntimeException("missing enabled precondition");PGR_Module_Registry::set_enabled("jalali_presentation",false);if(PGR_Module_Registry::is_enabled("jalali_presentation"))throw new RuntimeException("disable readback");'
+stage disable-jalali-fresh-request wp eval 'if(PGR_Module_Registry::is_enabled("jalali_presentation"))throw new RuntimeException("disable persistence");'
 stage disabled-state isolated env WU008_G008_MODE=disabled php "$WPCLI" --path="$WP" eval-file "$R/tests/g008-flow-inbox-state.php"
 stage disabled-browser isolated env WU008_G008_MODE=disabled node "$R/tests/g008-flow-inbox-browser.mjs"
 stage compare-state isolated python3 - "$R/state/baseline-state.json" "$R/state/g008-flow-inbox-state-enabled.json" "$R/state/g008-flow-inbox-state-disabled.json" "$R/state/g014-baseline.json" "$R/state/g014-candidate.json" <<'PY'
