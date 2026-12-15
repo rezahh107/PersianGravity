@@ -169,3 +169,7 @@ A first authenticated, nonce-verified UNKNOWN POST issues a **short-lived, user-
 ## Module inventory readability (unreleased draft)
 
 Overview presents the seven existing modules as aligned, responsive rows instead of equally weighted cards. Each row keeps both Persian and English names/descriptions, its technical ID, native enabled/disabled state, exactly one WordPress POST toggle, and its existing Help destination. The action and Help labels reference that row's module heading for accessible identification; the G-011 Jalali Merge Tag example remains in its original module. On a valid UNKNOWN disable request, the one top-level decision still represents the target and the inventory lists the other six modules—seven distinct identities in total, without duplicate actions or risk warnings. No module semantics, storage or translation catalogs change. Visual acceptance remains with the Owner.
+
+### G-011 native picker addendum (PGR-12 candidate)
+
+On exact Gravity Forms 3.1.1.1, the enabled Jalali presentation module supplies a Persian group to the native Notification Message and Text Confirmation message editor via `gform_merge_tags`. It exposes the existing twelve system tokens and the current form's native Gregorian Date fields (with IDs in their labels). The existing `get_locale()` Persian processing gate and replacement contract are unchanged. Other editor targets and unqualified host versions receive no new group. Candidate qualification, including mixed locale and actual native save/render, is pending; this is not a release or acceptance claim.
