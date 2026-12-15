@@ -182,6 +182,7 @@ else: raise SystemExit(1)
 PY
 stage baseline-native isolated env G014_PHASE=baseline node "$R/tests/focused-inbox-browser.mjs"
 stage baseline-operational isolated env WU008_G008_MODE=enabled php "$WPCLI" --path="$WP" eval-file "$R/tests/g008-flow-inbox-state.php"
+stage baseline-browser isolated env WU008_G008_MODE=enabled WU008_PGR_SHA="$BASE" WU008_PGR_PACKAGE_SHA256="$(sha256sum "$baseline" | cut -d' ' -f1)" node "$R/tests/g008-flow-inbox-browser.mjs"
 stage baseline-snapshot isolated cp "$R/state/g008-flow-inbox-state-enabled.json" "$R/state/baseline-state.json"
 stage deactivate-baseline wp plugin deactivate persian-gravityforms
 rm -rf -- "$plugins/persian-gravityforms"
