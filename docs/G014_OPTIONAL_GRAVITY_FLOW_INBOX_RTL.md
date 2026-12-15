@@ -6,7 +6,7 @@ Status: PR #114 MERGED into main at `bd855a7790504acf7ec68888c0266127e6ec4238`. 
 
 Under PersianGravity → Settings, the existing pgr_settings gravity_flow_inbox_rtl checkbox defaults OFF. New sites and old options with no key remain OFF. While OFF (or invalid), no gravityflow_js_config_shared filter is registered and no enableRtl, WordPress option, vendor Grid state or GPP setting is written.
 
-When ON (strict integer 1), the existing production adapter is loaded at gform_loaded after Gravity Forms initialises. It only admits the authentic Gravity Flow 3.1.0 host with the canonical basename gravityflow/gravityflow.php. The filter priority is 11, after the native producer's priority 10, and it only adds a missing enableRtl value for producer-verified authentic Inbox Grid IDs. A preexisting enableRtl of any value is retained as owned by the host/other integration. Request locale uses is_rtl(), not the site option or document CSS. Native Inbox auth, sort, page, saved state, row data and AG Grid construction remain host-owned.
+When ON (strict integer 1), the existing production adapter is loaded at gform_loaded after Gravity Forms initialises. The canonical basename gravityflow/gravityflow.php and a bounded version observation identify the host, without requiring exact version equality. The shared-config native producer runs at priority 10 on the qualified baseline. Frontend and registered grids require an exact request-local Task Grid/args pair; default Admin requires an Inbox list request, a singleton new ID observed across priorities 9/11, native wp-admin context and a matching native Task ID. Only a missing enableRtl is supplied. Contract failure leaves native behavior unchanged. A preexisting enableRtl of any value is retained as owned by the host/other integration. Request locale uses is_rtl(), not the site option or document CSS. Native Inbox auth, sort, page, saved state, row data and AG Grid construction remain host-owned.
 
 ## Public read-only PHP integration API — version 1
 
@@ -17,7 +17,7 @@ Return keys and stable values:
 - api_version: integer 1.
 - capability: supported (this PersianGravity source contains G-014); if function does not exist, GPP must handle older/absent PersianGravity as unknown.
 - requested: on, off, unknown; missing setting defaults off; malformed stored settings return unknown but fail closed OFF at runtime.
-- host: admitted (exact Gravity Flow 3.1.0 + canonical basename), unsupported (known mismatched identity/version), absent (no vendor identity after plugins_loaded), unknown (early lifecycle or incomplete identity).
+- host: admitted (exact Gravity Flow 3.1.0 + canonical basename), unsupported (known mismatched identity/version), absent (no vendor identity after plugins_loaded), unknown (early lifecycle or incomplete identity). This v1 enum preserves the historical exact-host warning scope, not runtime eligibility.
 - request_rtl: true/false from effective WordPress request locale after init, or null while lifecycle/locale not yet ready. Admin-user and site locales may differ.
 - grid_mode: always not_observed. Browser AG Grid mode must be observed independently after native Grid load; ON is never proof of ag-rtl or GPP compatibility.
 
@@ -35,7 +35,7 @@ Sample optional consumer:
 
 The function only returns non-sensitive enums/Boolean state, not a REST endpoint, user records or a permission grant. Never automatically expose admin links to low-privilege users. PersianGravity Settings UI uses manage_options and the Settings API for writes. GPP must not duplicate the setting or write into private pgr_settings.
 
-Supported source ownership: PHP status reports PGR capability/intention/host identity; the browser must prove actual Grid mode and GPP must qualify presentation compatibility. Other filters may take precedence; PGR never silently overwrites an explicit option.
+Supported source ownership: PHP status reports PGR capability/intention/historical host evidence; the browser must prove actual Grid mode and GPP must qualify presentation compatibility. Other filters may take precedence; PGR never silently overwrites an explicit option.
 
 ## RTL-UX-EXPLAIN-001 presentation
 

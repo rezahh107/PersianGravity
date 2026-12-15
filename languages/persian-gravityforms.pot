@@ -821,7 +821,7 @@ msgid "Enable native Inbox RTL (default: off)"
 msgstr ""
 
 #: admin/class-pgr-admin.php
-msgid "Only the identified Gravity Flow 3.1.0 host is admitted. ON does not prove GPP compatibility."
+msgid "Gravity Flow 3.1.0 is the tested reference. Runtime eligibility depends on the Inbox contract. ON does not prove GPP compatibility."
 msgstr ""
 
 #: admin/class-pgr-admin.php
@@ -841,7 +841,7 @@ msgid "Requested:"
 msgstr ""
 
 #: admin/class-pgr-admin.php
-msgid "— Host:"
+msgid "— Historical host evidence:"
 msgstr ""
 
 #: admin/class-pgr-admin.php
@@ -849,7 +849,7 @@ msgid "— Browser Grid:"
 msgstr ""
 
 #: admin/class-pgr-admin.php
-msgid "This reports intent and host identity only. Inspect the loaded browser ag-rtl/ag-ltr and separately qualify GPP."
+msgid "This reports intent and historical host evidence only, not runtime eligibility. Inspect the loaded browser ag-rtl/ag-ltr and separately qualify GPP."
 msgstr ""
 
 #: admin/class-pgr-admin.php

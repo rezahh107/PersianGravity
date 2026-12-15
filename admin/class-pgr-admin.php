@@ -243,7 +243,7 @@ final class PGR_Admin {
 			<?php echo esc_html( __( 'Enable native Inbox RTL (default: off)', 'persian-gravityforms' ) ); ?>
 		</label>
 		<p class="description">
-			<?php echo esc_html( __( 'Only the identified Gravity Flow 3.1.0 host is admitted. ON does not prove GPP compatibility.', 'persian-gravityforms' ) ); ?>
+			<?php echo esc_html( __( 'Gravity Flow 3.1.0 is the tested reference. Runtime eligibility depends on the Inbox contract. ON does not prove GPP compatibility.', 'persian-gravityforms' ) ); ?>
 		</p>
 		<div class="notice notice-warning inline" role="note">
 			<p><?php echo esc_html( __( 'RTL compatibility warning: this option changes actual Gravity Flow Grid direction, not only Persian text alignment. An unqualified GPP version may cause header/row scrolling divergence, reversed five-column order or lost saved layout. Check compatibility before enabling; keep the default OFF until qualified.', 'persian-gravityforms' ) ); ?></p>
@@ -278,10 +278,10 @@ final class PGR_Admin {
 			<summary><?php echo esc_html( __( 'Technical details and verification', 'persian-gravityforms' ) ); ?></summary>
 			<p>
 				<?php echo esc_html( __( 'Requested:', 'persian-gravityforms' ) ); ?> <code><?php echo esc_html( $status['requested'] ); ?></code>
-				<?php echo esc_html( __( '— Host:', 'persian-gravityforms' ) ); ?> <code><?php echo esc_html( $status['host'] ); ?></code>
+				<?php echo esc_html( __( '— Historical host evidence:', 'persian-gravityforms' ) ); ?> <code><?php echo esc_html( $status['host'] ); ?></code>
 				<?php echo esc_html( __( '— Browser Grid:', 'persian-gravityforms' ) ); ?> <code><?php echo esc_html( $status['grid_mode'] ); ?></code>
 			</p>
-			<p><?php echo esc_html( __( 'This reports intent and host identity only. Inspect the loaded browser ag-rtl/ag-ltr and separately qualify GPP.', 'persian-gravityforms' ) ); ?></p>
+			<p><?php echo esc_html( __( 'This reports intent and historical host evidence only, not runtime eligibility. Inspect the loaded browser ag-rtl/ag-ltr and separately qualify GPP.', 'persian-gravityforms' ) ); ?></p>
 			<div class="pgr-card-grid">
 				<section class="pgr-card" role="group" aria-label="<?php echo esc_attr( __( 'Mode A (intended): an LTR Grid engine with RTL Persian text and a right-to-left five-column presentation. Header/row scroll alignment and saved-layout recovery are goals to verify, not proven guarantees.', 'persian-gravityforms' ) ); ?>">
 					<h3><?php echo esc_html( __( 'Mode A — LTR engine, RTL Persian text', 'persian-gravityforms' ) ); ?></h3>

@@ -14,13 +14,21 @@ use PHPUnit\Framework\TestCase;
  * is separately exercised in the WU008 licensed integration job.
  */
 final class PGR_G014_Task_Double {
+	public function get_all_stored_shortcodes() {
+		return $GLOBALS['pgr_g014_registered'] ?? array();
+	}
+
 	public function get_unique_grid_id_from_args( $args ) {
+		++$GLOBALS['pgr_g014_id_calls'];
 		return $GLOBALS['pgr_g014_produced_ids'][ $args['fixture'] ?? '' ] ?? '';
 	}
 }
 
 final class PGR_G014_Container_Double {
 	public function get( $key ) {
+		if ( ! empty( $GLOBALS['pgr_g014_model_failure'] ) ) {
+			throw new RuntimeException( 'Controlled model lookup failure.' );
+		}
 		return new PGR_G014_Task_Double();
 	}
 }
@@ -32,6 +40,10 @@ final class PGR_G014_Flow_Double {
 
 	public function container() {
 		return new PGR_G014_Container_Double();
+	}
+
+	public function is_workflow_detail_page() {
+		return $GLOBALS['pgr_g014_detail'] ?? false;
 	}
 }
 
@@ -86,11 +98,39 @@ final class G014GravityFlowInboxRTLTest extends TestCase {
 	#[RunInSeparateProcess]
 	#[PreserveGlobalState( false )]
 	public function test_admitted_flow_uses_native_producer_and_preserves_other_grids() {
+		$this->exercise_native_contract( '3.1.0' );
+	}
+
+	#[RunInSeparateProcess]
+	#[PreserveGlobalState( false )]
+	public function test_version_only_drift_preserves_runtime_but_not_historical_warning_admission() {
+		$this->exercise_native_contract( '3.2.0' );
+	}
+
+	private function exercise_native_contract( $version ) {
 		$this->load_integration();
-		define( 'GRAVITY_FLOW_VERSION', '3.1.0' );
+		define( 'GRAVITY_FLOW_VERSION', $version );
 		define( 'GRAVITY_FLOW_PLUGIN_BASENAME', 'gravityflow/gravityflow.php' );
 		class_alias( PGR_G014_Flow_Double::class, 'Gravity_Flow' );
 		class_alias( PGR_G014_Provider_Double::class, 'Gravity_Flow\\Gravity_Flow\\Inbox\\Inbox_Service_Provider' );
+		class_alias( PGR_G014_Task_Double::class, 'Gravity_Flow\\Gravity_Flow\\Inbox\\Models\\Task' );
+		if ( ! function_exists( 'is_admin' ) ) {
+			function is_admin() {
+				return $GLOBALS['pgr_g014_admin'] ?? false;
+			}
+		}
+		if ( ! function_exists( 'rgget' ) ) {
+			function rgget( $key ) {
+				return $GLOBALS['pgr_g014_query'][ $key ] ?? null;
+			}
+		}
+		$GLOBALS['pgr_g014_id_calls'] = 0;
+		$GLOBALS['pgr_g014_admin'] = false;
+		$GLOBALS['pgr_g014_registered'] = array(
+			'user_id_1_inbox_shortcode_15_4de0e646' => array( 'fixture' => 'frontend-a' ),
+			'user_id_1_inbox_shortcode_15_4ef4e6b3' => array( 'fixture' => 'frontend-b' ),
+			'user_id_1_inbox_block_15_1234abcd' => array( 'fixture' => 'block' ),
+		);
 
 		$GLOBALS['pgr_test_options']['pgr_settings'] = array( 'gravity_flow_inbox_rtl' => 1 );
 		$GLOBALS['pgr_g014_produced_ids'] = array(
@@ -117,6 +157,7 @@ final class G014GravityFlowInboxRTLTest extends TestCase {
 
 		$adapter = new PGR_Gravity_Flow_Inbox_RTL();
 		$adapter->hooks();
+		$this->assertCount( 1, $GLOBALS['pgr_test_filters']['gravityflow_js_config_shared'][9] );
 		$this->assertCount( 1, $GLOBALS['pgr_test_filters']['gravityflow_js_config_shared'][11] );
 
 		$original = array(
@@ -136,7 +177,7 @@ final class G014GravityFlowInboxRTLTest extends TestCase {
 		$GLOBALS['pgr_test_is_rtl'] = true;
 		$actual = $adapter->inbox_grid_config( $original );
 		$this->assertTrue( $actual['grids']['user_id_1_inbox_shortcode_15_4de0e646']['grid_options']['enableRtl'] );
-		$this->assertTrue( $actual['grids']['user_id_1_inbox_default_admin_1a2b3c4d']['grid_options']['enableRtl'] );
+		$this->assertSame( $original['grids']['user_id_1_inbox_default_admin_1a2b3c4d'], $actual['grids']['user_id_1_inbox_default_admin_1a2b3c4d'] );
 		$this->assertFalse( $actual['grids']['user_id_1_inbox_shortcode_15_4ef4e6b3']['grid_options']['enableRtl'] );
 		$this->assertTrue( $actual['grids']['user_id_1_inbox_block_15_1234abcd']['grid_options']['enableRtl'] );
 		foreach ( array(
@@ -152,8 +193,49 @@ final class G014GravityFlowInboxRTLTest extends TestCase {
 		$GLOBALS['pgr_test_is_rtl'] = false;
 		$english = $adapter->inbox_grid_config( $original );
 		$this->assertFalse( $english['grids']['user_id_1_inbox_shortcode_15_4de0e646']['grid_options']['enableRtl'] );
-		$this->assertFalse( $english['grids']['user_id_1_inbox_default_admin_1a2b3c4d']['grid_options']['enableRtl'] );
-		$this->assertSame( $original, $original );
+		$this->assertSame( $original['grids']['user_id_1_inbox_default_admin_1a2b3c4d'], $english['grids']['user_id_1_inbox_default_admin_1a2b3c4d'] );
+		$this->assertSame( 0, $GLOBALS['pgr_g014_id_calls'] );
+		$wrong = $original;
+		$wrong['grids']['user_id_1_inbox_shortcode_15_4de0e646']['grid_options']['searchArgs'] = array( 'fixture' => 'frontend-b' );
+		$this->assertSame( $wrong['grids']['user_id_1_inbox_shortcode_15_4de0e646'], $adapter->inbox_grid_config( $wrong )['grids']['user_id_1_inbox_shortcode_15_4de0e646'] );
+		$GLOBALS['pgr_g014_model_failure'] = true;
+		$this->assertSame( $original, $adapter->inbox_grid_config( $original ) );
+		$GLOBALS['pgr_g014_model_failure'] = false;
+
+		$GLOBALS['pgr_g014_admin'] = true;
+		$GLOBALS['pgr_g014_registered'] = array();
+		$GLOBALS['pgr_g014_query'] = array( 'page' => 'gravityflow-inbox' );
+		$id = 'user_id_1_inbox_default_admin_1a2b3c4d';
+		$admin = array( 'grids' => array( $id => $grid( 'admin', array( 'searchArgs' => array( 'fixture' => 'admin', 'context_key' => 'wp-admin' ) ) ) ) );
+		$GLOBALS['pgr_test_is_rtl'] = true;
+		$expected = $admin;
+		$expected['grids'][ $id ]['grid_options']['enableRtl'] = true;
+		$this->assertSame( array(), $adapter->observe_incoming_grid_ids( array() ) );
+		$this->assertSame( $expected, $adapter->inbox_grid_config( $admin ) );
+		$this->assertSame( $admin, $adapter->inbox_grid_config( $admin ) );
+		$this->assertSame( $admin, $adapter->observe_incoming_grid_ids( $admin ) );
+		$this->assertSame( $admin, $adapter->inbox_grid_config( $admin ) );
+		$GLOBALS['pgr_g014_query']['page'] = 'gravityflow-status';
+		$adapter->observe_incoming_grid_ids( array() );
+		$this->assertSame( $admin, $adapter->inbox_grid_config( $admin ) );
+		$GLOBALS['pgr_g014_query']['page'] = 'gravityflow-inbox';
+		$GLOBALS['pgr_g014_detail'] = true;
+		$adapter->observe_incoming_grid_ids( array() );
+		$this->assertSame( $admin, $adapter->inbox_grid_config( $admin ) );
+		$GLOBALS['pgr_g014_detail'] = false;
+		$GLOBALS['pgr_g014_query']['view'] = 'entry';
+		$adapter->observe_incoming_grid_ids( array() );
+		$this->assertSame( $admin, $adapter->inbox_grid_config( $admin ) );
+		unset( $GLOBALS['pgr_g014_query']['view'] );
+		$ambiguous = $admin;
+		$ambiguous['grids']['foreign'] = $admin['grids'][ $id ];
+		$adapter->observe_incoming_grid_ids( array() );
+		$this->assertSame( $ambiguous, $adapter->inbox_grid_config( $ambiguous ) );
+		$wrong = $admin;
+		$wrong['grids'][ $id ]['grid_options']['searchArgs']['context_key'] = 'other';
+		$adapter->observe_incoming_grid_ids( array() );
+		$this->assertSame( $wrong, $adapter->inbox_grid_config( $wrong ) );
+		$this->assertSame( '3.1.0' === $version ? 'admitted' : 'unsupported', pgr_gravity_flow_inbox_rtl_status()['host'] );
 	}
 
 	#[RunInSeparateProcess]
