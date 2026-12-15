@@ -1,6 +1,6 @@
 # G-014 — Optional native Gravity Flow Inbox RTL and read-only status v1
 
-Status: PR #114 OPEN / Ready for Review / UNMERGED / UNRELEASED. Last *executed* product Head was `53379268ca554b0dd81e40a3ee9d3cb74884c5e1` with GPP `c8cf9fd7bb615075402b78eaa1f01dd33d855d28`; 35/35 reciprocal Settings controls PASS in WU008 #42597965918 (not 27/27). The successor guidance/documentation commit requires its own exact-Head checks. GPP/G-013/vendor and host Grid remain unchanged.
+Status: PR #114 MERGED into main at `bd855a7790504acf7ec68888c0266127e6ec4238`. At the historical reciprocal Settings qualification checkpoint, the executed product Head was `53379268ca554b0dd81e40a3ee9d3cb74884c5e1` with GPP `c8cf9fd7bb615075402b78eaa1f01dd33d855d28`; 35/35 reciprocal Settings controls PASS in WU008 #42597965918 (not 27/27). These historical controls do not establish current release-package qualification or complete Mode B compatibility. GPP/G-013/vendor and host Grid remain unchanged.
 
 ## Native implementation carried forward from qualified PR #102
 

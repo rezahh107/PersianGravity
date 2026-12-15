@@ -1,6 +1,6 @@
 # Scanner Profile Registry v2 — candidate safety and migration procedure
 
-**Current status (2026-11-01):** [PR #106](https://github.com/rezahh107/PersianGravity/pull/106) **MERGED** into `main` (merge commit `810ed1eabf956f7073ea7f568fc7d1c24a69b661`); Registry v2 code is present in `main`. **No new public release is established**: the latest public tag is still `v4.10.0` (published 2026-10-29 before the merge). No production migration, deployment, site-specific rollback qualification or Owner rollout acceptance is implied. This document preserves the historical candidate architecture, tests and guarded migration/rollback procedure. Scope: Scanner Profiles only; no changes to G-013, G-014, GPP or Vazir.
+**Historical merge checkpoint (2026-11-01):** [PR #106](https://github.com/rezahh107/PersianGravity/pull/106) **MERGED** into `main` (merge commit `810ed1eabf956f7073ea7f568fc7d1c24a69b661`); Registry v2 code is present in `main`. That merge did not itself publish a new release; the public `v4.10.0` baseline was published on 2026-10-29 before the merge. No production migration, deployment, site-specific rollback qualification or Owner rollout acceptance is implied. This document preserves the historical candidate architecture, tests and guarded migration/rollback procedure. Scope: Scanner Profiles only; no changes to G-013, G-014, GPP or Vazir.
 
 ## Defect and correction
 
