@@ -14,8 +14,9 @@ test "$R" != /tmp
 private="$R/private"
 mkdir -p "$private" "$R/state/tmp" "$R/home" "$R/packages" "$R/wp"
 cleanup() {
-  if id pgr-g014 >/dev/null 2>&1; then
-    sudo pkill -u pgr-g014 2>/dev/null || true
+  if [[ -n "${server:-}" ]]; then
+    kill "$server" 2>/dev/null || true
+    wait "$server" 2>/dev/null || true
   fi
   sudo rm -rf -- "$R"
 }
@@ -119,6 +120,21 @@ sudo nsenter -t "$pid" -n ip -6 route flush table main
 test "$(sudo nsenter -t "$pid" -n ip -o link show up | awk -F': ' '{print $2}' | cut -d@ -f1)" = lo
 sudo nsenter -t "$pid" -n ip -4 route get 192.0.2.1 >/dev/null 2>&1 && exit 1
 sudo nsenter -t "$pid" -n ip -6 route get 2001:db8::1 >/dev/null 2>&1 && exit 1
+printf '{"login_url":"http://127.0.0.1:8080/wp-login.php"}\n' >"$R/state/manifest.json"
+# Test-only explicit host option from a later-registered priority-10 integration.
+# It is not a vendor edit or a substitute producer.
+cat >"$WP/wp-content/mu-plugins/g014-explicit-option-fixture.php" <<'PHP'
+<?php
+add_action('wp_loaded',static function(){
+ add_filter('gravityflow_js_config_shared',static function($c){
+  $v=get_option('pgr_g014_test_override','absent');
+  if(!in_array($v,array('true','false'),true)||!is_array($c)||!isset($c['grids'])||!is_array($c['grids']))return $c;
+  foreach($c['grids'] as &$g){if(isset($g['grid_options'])&&is_array($g['grid_options']))$g['grid_options']['enableRtl']='true'===$v;}
+  unset($g);return $c;
+ },10);
+});
+PHP
+chmod a+r "$WP/wp-content/mu-plugins/g014-explicit-option-fixture.php"
 chmod 755 "$R"; chmod -R a+rX "$WP" "$R/tests" "$R/node_modules" "$R/browsers"
 chmod a+r "$WPCLI"
 chmod 700 "$private" "$R/packages"
@@ -147,27 +163,12 @@ for addr in [('192.0.2.1',443),('2001:db8::1',443)]:
 PY
 wp() { isolated php "$WPCLI" --path="$WP" "$@"; }
 # No vendor bootstrap occurs before successful network preflight.
+stage no-cli-opcache isolated php -r 'if(filter_var(ini_get("opcache.enable_cli"),FILTER_VALIDATE_BOOLEAN))exit(1);'
 stage activate-baseline wp plugin activate gravityforms gravityflow persian-gravityforms
 stage installed-identities wp eval 'if(!defined("GRAVITY_FLOW_VERSION")||GRAVITY_FLOW_VERSION!=="3.1.0"||GFForms::$version!=="3.1.1.1")throw new RuntimeException("host identity");'
 stage viewer wp user create g014_reciprocal_viewer viewer@example.invalid --role=subscriber --user_pass="$viewer_password"
-printf '{"login_url":"http://127.0.0.1:8080/wp-login.php"}\n' >"$R/state/manifest.json"
-sudo chown pgr-g014:pgr-g014 "$R/state/manifest.json"
 stage fixture wp eval-file "$R/tests/g008-flow-inbox-setup-runtime.php" --user=1
 stage block-fixture wp eval '$m=json_decode(file_get_contents(getenv("WU008_MANIFEST_PATH")),true);$a=array("selectedFormsJson"=>wp_json_encode(array(array("value"=>(int)$m["g008_flow_form_id"]))),"idColumn"=>true,"lastUpdated"=>true,"dueDate"=>true);$id=wp_insert_post(array("post_type"=>"page","post_status"=>"publish","post_title"=>"G014 synthetic block","post_content"=>"<!-- wp:gravityflow/inbox ".wp_json_encode($a)." /-->"),true);if(is_wp_error($id)||!$id)throw new RuntimeException("fixture");$m["g014_block_url"]=add_query_arg("page_id",$id,home_url("/"));file_put_contents(getenv("WU008_MANIFEST_PATH"),wp_json_encode($m));'
-# Test-only explicit host option from a later-registered priority-10 integration.
-# It is not a vendor edit or a substitute producer.
-cat >"$WP/wp-content/mu-plugins/g014-explicit-option-fixture.php" <<'PHP'
-<?php
-add_action('wp_loaded',static function(){
- add_filter('gravityflow_js_config_shared',static function($c){
-  $v=get_option('pgr_g014_test_override','absent');
-  if(!in_array($v,array('true','false'),true)||!is_array($c)||!isset($c['grids'])||!is_array($c['grids']))return $c;
-  foreach($c['grids'] as &$g){if(isset($g['grid_options'])&&is_array($g['grid_options']))$g['grid_options']['enableRtl']='true'===$v;}
-  unset($g);return $c;
- },10);
-});
-PHP
-chmod a+r "$WP/wp-content/mu-plugins/g014-explicit-option-fixture.php"
 isolated php "$WPCLI" server --path="$WP" --host=127.0.0.1 --port=8080 >"$private/server.log" 2>&1 &
 server=$!
 stage http-readiness isolated python3 - <<'PY'
@@ -181,7 +182,7 @@ else: raise SystemExit(1)
 PY
 stage baseline-native isolated env G014_PHASE=baseline node "$R/tests/focused-inbox-browser.mjs"
 stage baseline-operational isolated env WU008_G008_MODE=enabled php "$WPCLI" --path="$WP" eval-file "$R/tests/g008-flow-inbox-state.php"
-sudo cp "$R/state/g008-flow-inbox-state-enabled.json" "$private/baseline-state.json"
+stage baseline-snapshot isolated cp "$R/state/g008-flow-inbox-state-enabled.json" "$R/state/baseline-state.json"
 stage deactivate-baseline wp plugin deactivate persian-gravityforms
 rm -rf -- "$plugins/persian-gravityforms"
 stage unpack-candidate unzip -q "$candidate" -d "$plugins"
@@ -196,7 +197,7 @@ stage enabled-browser isolated env WU008_G008_MODE=enabled node "$R/tests/g008-f
 stage disable-jalali wp eval 'if(!PGR_Module_Registry::set_enabled("jalali_presentation",false))throw new RuntimeException("disable");'
 stage disabled-state isolated env WU008_G008_MODE=disabled php "$WPCLI" --path="$WP" eval-file "$R/tests/g008-flow-inbox-state.php"
 stage disabled-browser isolated env WU008_G008_MODE=disabled node "$R/tests/g008-flow-inbox-browser.mjs"
-stage compare-state python3 - "$private/baseline-state.json" "$R/state/g008-flow-inbox-state-enabled.json" "$R/state/g008-flow-inbox-state-disabled.json" "$R/state/g014-baseline.json" "$R/state/g014-candidate.json" <<'PY'
+stage compare-state isolated python3 - "$R/state/baseline-state.json" "$R/state/g008-flow-inbox-state-enabled.json" "$R/state/g008-flow-inbox-state-disabled.json" "$R/state/g014-baseline.json" "$R/state/g014-candidate.json" <<'PY'
 import json,sys
 a,b,c,x,y=[json.load(open(p)) for p in sys.argv[1:]]
 assert a['adapter_registered'] and b['adapter_registered'] and not c['adapter_registered']
@@ -211,8 +212,9 @@ stage pagination-auth isolated env G014_PHASE=expanded node "$R/tests/focused-in
 mkdir -p "$plugins/gravity-presentation-profiles"
 rsync -a --exclude=.git --exclude=.github .g014-gpp/ "$plugins/gravity-presentation-profiles/"
 chmod -R a+rX "$plugins/gravity-presentation-profiles"
+stage activate-gpp-reference wp plugin activate gravity-presentation-profiles
 stage reciprocal isolated node "$R/tests/g014-reciprocal-gpp-warning-browser.mjs"
-stage reciprocal-check python3 - "$R/state/g014-reciprocal-warning-evidence/report.json" "$GITHUB_SHA" "$GPP" <<'PY'
+stage reciprocal-check isolated python3 - "$R/state/g014-reciprocal-warning-evidence/report.json" "$GITHUB_SHA" "$GPP" <<'PY'
 import json,sys
 d=json.load(open(sys.argv[1]))
 assert d['status']=='PASS' and d['source_pgr']==sys.argv[2] and d['source_gpp']==sys.argv[3]
