@@ -4,48 +4,54 @@ on:
     branches: [test/pgr29-g014-focused]
     paths:
       - '.github/workflows/g014-gpp-qualification.yml'
+      - 'tests/g014-gpp/**'
+      - 'includes/class-pgr-gravity-flow-inbox-rtl.php'
+      - 'includes/pgr-gravity-flow-inbox-rtl-status.php'
+      - 'admin/class-pgr-admin.php'
+      - 'languages/persian-gravityforms-fa_IR.*'
 permissions:
   contents: read
 jobs:
-  isolation-preflight:
+  native-inbox:
     if: github.repository == 'rezahh107/PersianGravity'
     runs-on: ubuntu-24.04
-    timeout-minutes: 5
+    timeout-minutes: 45
+    services:
+      database:
+        image: mariadb:11.4.8@sha256:bc474f00629f0123c10f9e1bca193a45d18af15a274cf0656acda64f1086c3b6
+        env:
+          MARIADB_ROOT_PASSWORD: g014-synthetic-root
+          MARIADB_DATABASE: wordpress
+        ports: ['3306:3306']
+        options: >-
+          --health-cmd="mariadb-admin ping -h 127.0.0.1 -uroot -pg014-synthetic-root --silent"
+          --health-interval=5s --health-timeout=5s --health-retries=20
     steps:
-      - name: Verify actual network isolation before any host activation
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          ref: f75dd0b9e97ce74c3afd1404736e262b4859ad4d
+          path: .g014-baseline
+          persist-credentials: false
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          repository: rezahh107/Gravity-Presentation-Profiles
+          ref: c8cf9fd7bb615075402b78eaa1f01dd33d855d28
+          path: .g014-gpp
+          persist-credentials: false
+      - uses: shivammathur/setup-php@f3e473d116dcccaddc5834248c87452386958240
+        with:
+          php-version: '8.2'
+          coverage: none
+          extensions: mysqli
+          tools: composer:2.8.12
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: '22.19.0'
+      - name: Run existing focused Inbox runtime tests with isolated host execution
         shell: bash
-        run: |
-          set -euo pipefail
-          # Runner-only preflight; no vendor downloads, activation or artifacts.
-          sudo useradd --system --no-create-home --shell /usr/sbin/nologin pgr-g014
-          uid="$(id -u pgr-g014)"
-          sudo iptables -N PGR_G014_RUNTIME
-          sudo iptables -A PGR_G014_RUNTIME -o lo -d 127.0.0.1/32 -p tcp -m multiport --dports 3306,8080 -j ACCEPT
-          sudo iptables -A PGR_G014_RUNTIME -o lo -s 127.0.0.1/32 -p tcp -m conntrack --ctstate ESTABLISHED -j ACCEPT
-          sudo iptables -A PGR_G014_RUNTIME -j REJECT
-          sudo iptables -I OUTPUT 1 -m owner --uid-owner "$uid" -j PGR_G014_RUNTIME
-          sudo ip6tables -I OUTPUT 1 -m owner --uid-owner "$uid" -j REJECT
-          python3 -m http.server 8080 --bind 127.0.0.1 --directory /tmp >/dev/null 2>&1 &
-          server=$!
-          trap 'kill "$server" 2>/dev/null || true' EXIT
-          sudo -u pgr-g014 -- python3 - <<'PY'
-          import socket, time
-          for _ in range(20):
-              try:
-                  with socket.create_connection(('127.0.0.1', 8080), timeout=1):
-                      break
-              except OSError:
-                  time.sleep(0.2)
-          else:
-              raise SystemExit('FAIL: necessary loopback connection')
-          # Documentation-only address, no real external recipient.
-          try:
-              with socket.create_connection(('192.0.2.1', 443), timeout=1):
-                  raise SystemExit('FAIL: external connection allowed')
-          except OSError:
-              pass
-          PY
-          # A failed connection alone is insufficient: require a kernel reject hit.
-          sudo iptables -L PGR_G014_RUNTIME -v -x -n | awk '$3=="REJECT" && $1>0 { ok=1 } END { exit !ok }'
-          sudo ip6tables -C OUTPUT -m owner --uid-owner "$uid" -j REJECT
-          echo 'G014 runtime network preflight PASS (IPv4 external denied; IPv6 rule present; loopback allowed). No vendor code executed.'
+        env:
+          DB_CONTAINER: ${{ job.services.database.id }}
+        run: bash tests/g014-gpp/focused-runtime.sh
