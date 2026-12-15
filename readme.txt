@@ -2,7 +2,7 @@
 Contributors: rezahh107
 Requires at least: 6.7
 Requires PHP: 8.2
-Stable tag: 4.10.0
+Stable tag: 5.0.0
 Tags: gravity forms, persian, iran, national id, jalali, scanner
 
 Focused Persian and Iranian capabilities for Gravity Forms with runtime module control, bilingual product UI, and local help.
@@ -123,6 +123,8 @@ Source/unit tests are not equivalent to a real licensed WordPress + Gravity Form
 == Changelog ==
 
 = Unreleased =
+
+= 5.0.0 =
 * Improved the Overview module inventory with aligned, responsive bilingual rows and accessible row-specific actions and Help links. UNKNOWN module-disable decisions now use a short-lived, user/module-bound, single-use confirmation ticket and a fresh server-side usage check; USED still blocks, UNUSED remains direct, and Cancel leaves module state unchanged (PRs #98 and #99).
 * Scanner Profile Registry v2 preserves stable public profile IDs and Gravity Forms mappings while adding immutable per-creation incarnation IDs, edit revisions and conditional writes. Stale deletes (including identical same-ID recreation), stale edits and conflicting writes are rejected (PR #106).
 * Breaking Registry compatibility: valid stored v1 profiles remain readable, but custom Registry writes/deletes require explicit, backup-hash-verified v1-to-v2 migration first. Installation/activation/read never auto-migrates. There is no automatic or lossless v2-to-v1 downgrade; restoring an earlier plugin requires its matching pre-migration Registry backup and reconciliation of later changes. See the Registry migration and rollback contract in the source repository.
