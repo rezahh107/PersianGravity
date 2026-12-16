@@ -100,7 +100,10 @@ function pgr_g014_fixture_save( $state ) {
 function pgr_g014_fixture_actor() {
 	if ( ! function_exists( 'get_current_user_id' ) || ! function_exists( 'wp_get_current_user' ) ) { return false; }
 	$s = pgr_g014_fixture_state();
-	return ! empty( $s['actor'] ) && (int) $s['actor'] === get_current_user_id();
+	if ( ! empty( $s['actor'] ) && (int) $s['actor'] === get_current_user_id() ) { return true; }
+	// The existing authorized administrator is a separate native Admin Inbox actor.
+	return ! empty( $s['admin'] ) && (int) $s['admin'] === get_current_user_id() &&
+		is_admin() && 'gravityflow-inbox' === rgget( 'page' ) && current_user_can( 'manage_options' );
 }
 function pgr_g014_fixture_case() {
 	if ( ! pgr_g014_fixture_actor() || ! isset( $_GET['pgr_case'] ) || ! is_string( $_GET['pgr_case'] ) ) { return null; }
@@ -115,6 +118,18 @@ function pgr_g014_fixture_case() {
 	);
 	return $cases[ $_GET['pgr_case'] ] ?? null;
 }
+// The native Inbox args filter is used by both admin renderer and config producer.
+ // Scope the existing admin's test requests to the synthetic form, without modifying
+ // permission checks, roles, stored settings or any non-fixture request.
+add_filter( 'gravityflow_inbox_args', static function ( $args ) {
+	$s = pgr_g014_fixture_state();
+	if ( pgr_g014_fixture_case() && is_admin() && ! empty( $s['form'] ) &&
+		(int) ( $s['admin'] ?? 0 ) === get_current_user_id() && current_user_can( 'manage_options' ) &&
+		'gravityflow-inbox' === rgget( 'page' ) && is_array( $args ) ) {
+		$args['form_id'] = (int) $s['form'];
+	}
+	return $args;
+} );
 add_filter( 'pre_determine_locale', static function ( $locale ) {
 	$c = pgr_g014_fixture_case();
 	return $c ? $c[1] : $locale;
@@ -169,7 +184,7 @@ add_action( 'admin_post_pgr_g014_fixture', static function () {
 			}
 			$pass = isset( $_POST['fixture_password'] ) && is_string( $_POST['fixture_password'] ) ? wp_unslash( $_POST['fixture_password'] ) : '';
 			if ( ! preg_match( '/^[a-f0-9]{48}$/D', $pass ) ) { throw new RuntimeException( 'PASSWORD' ); }
-			$state = array( 'token' => $token, 'actor' => 0, 'viewer' => 0, 'form' => 0, 'entries' => array(), 'pages' => array() );
+			$state = array( 'token' => $token, 'admin' => get_current_user_id(), 'actor' => 0, 'viewer' => 0, 'form' => 0, 'entries' => array(), 'pages' => array() );
 			if ( ! add_option( 'pgr_g014_temporary_fixture_state', $state, '', false ) ) { throw new RuntimeException( 'STATE' ); }
 			foreach ( array( 'actor', 'viewer' ) as $kind ) {
 				$login = 'pgrg014_' . $token . '_' . $kind;
@@ -183,7 +198,7 @@ add_action( 'admin_post_pgr_g014_fixture', static function () {
 			if ( is_wp_error( $form ) || ! $form ) { throw new RuntimeException( 'FORM' ); }
 			$state['form'] = (int) $form; pgr_g014_fixture_save( $state );
 			$api = new Gravity_Flow_API( $form );
-			$step = $api->add_step( array( 'step_name' => 'G014 synthetic approval', 'step_type' => 'approval', 'type' => 'select', 'assignees' => array( 'user_id|' . $state['actor'] ), 'assignee_policy' => 'any', 'due_date' => false, 'assignee_notification_enabled' => false ) );
+			$step = $api->add_step( array( 'step_name' => 'G014 synthetic approval', 'step_type' => 'approval', 'type' => 'select', 'assignees' => array( 'user_id|' . $state['actor'], 'user_id|' . $state['admin'] ), 'assignee_policy' => 'any', 'due_date' => false, 'assignee_notification_enabled' => false ) );
 			if ( ! $step || is_wp_error( $step ) ) { throw new RuntimeException( 'STEP' ); }
 			foreach ( array( 'alpha', 'beta', 'gamma' ) as $marker ) {
 				$id = GFAPI::add_entry( array( 'form_id' => $form, 'created_by' => $state['actor'], '1' => $marker ) );
