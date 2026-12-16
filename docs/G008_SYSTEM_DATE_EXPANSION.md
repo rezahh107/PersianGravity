@@ -159,7 +159,9 @@ The adversarial review reopened the Entry Detail workflow-info date family and s
 
 `g008-timeline-print-qualification.json` remains the dedicated authoritative exact-package runtime artifact for the admitted Timeline and inherited Print presentation. WU-04 synthetic version/source-drift tests are compatibility-architecture evidence only and do not replace that exact Flow 3.1.0 browser/runtime qualification or qualify a real newer package. `g008-flow-residual-no-admission.json` is authoritative only for the genuinely residual `gravityflow.status.due-date` and `gravityflow.entry-detail.schedule` no-admission claims. A final no-admission record is an evidence-qualified disposition for the exact 3.1.0 surface, not a claim of permanent impossibility: discovery of a new supported bounded seam even in the same exact package requires fresh qualification. Workflow deadline/schedule/expiration/history truth remains owned by Gravity Flow/Gravity Forms. See `docs/G010_WU04_TIMELINE_CONTRACT.md` for the runtime-authority migration.
 
-## GravityView 3.3.4 system-date production admission
+## GravityView 3.3.4 system-date production admission (historical)
+
+**Current protective suspension:** Automatic GravityView `date_created` and `date_updated` presentation is temporarily suspended. The prior exact GravityView 3.3.4 output hooks could replace restricted or custom output with a date reconstructed from the Entry. The adapter now registers no output filters and its legacy callbacks return native output unchanged without reading the Entry. Existing Views require no migration for this protective fallback; their dates use native GravityView presentation until a safe replacement is qualified. This is not a permanent retirement of the product goal or a qualification of Custom Content Merge Tags. Current registry support is NOT_PROVEN with disposition PROTECTIVE_SUSPENSION. The following admission record and its original acceptance evidence are historical; they are not current qualification.
 
 Exact GravityView `3.3.4` package SHA-256 `af5959fb6bf0cfcb4d07d14b1933cf9ea0a9d0f994b9991f27aed47edbcb9829` and Gravity Forms `3.1.1.1` package SHA-256 `542f56ae0747f3661d1474996527298027db3fb8ed3e6469a6391aaabf61069b` now back production admission for both `gravityview.date-created` and `gravityview.date-updated`. The production adapter is `PGR_GravityView_Jalali_Presentation_Adapter`; both registry rows are `RUNTIME_PROVEN + ADMITTED_VERIFIED` with exact-version disposition `ADMITTED_FOR_EXACT_VERSION`.
 
@@ -173,7 +175,7 @@ Machine semantics remain host-owned. Across those modes, DB, GFAPI and REST `dat
 
 Exact vendor source remains ephemeral inside CI. Persisted source evidence is metadata-only: exact package/Head identity, boolean contract results, normalized relative paths, bounded line ranges, file SHA-256 fingerprints and contract IDs. Raw licensed source lines/windows are not staged for upload. The production admission artifact is `g008-gravityview-admission.json`; the earlier `g008-gravityview-date-qualification.json` remains the historical seam-qualification artifact.
 
-Current exact-version dispositions:
+Historical exact-version dispositions (before protective suspension):
 
 - `gravityview.date-created`: `ADMITTED_FOR_EXACT_VERSION`
 - `gravityview.date-updated`: `ADMITTED_FOR_EXACT_VERSION`
