@@ -1,6 +1,7 @@
 'use strict';
 // Authorized synthetic fixture only; never emit target URL, account, page HTML or raw errors.
 const { chromium } = require('playwright');
+const { readFileSync } = require('node:fs');
 async function main() {
   const raw = process.env.PGR_DEMO_URL;
   const user = process.env.PGR_DEMO_USERNAME;
@@ -104,7 +105,98 @@ async function main() {
     stage = 'NATIVE_EDITOR_CAPABILITY';
     await open('wp-admin/plugin-editor.php?file=persian-gravityforms%2Fpersian-gravityforms.php&plugin=persian-gravityforms%2Fpersian-gravityforms.php');
     console.log('PGR_HOST_EDITOR_CONTROL present='+((await page.locator('textarea#newcontent').count())===1));
-    console.log('PGR_G014_HOST_PREFLIGHT_PASS scope=read-only no_install no_fixture no_qualification');
+    // The existing access probe succeeded on the previous run. The next bounded
+    // operation verifies rollback source and actual PHP fixture APIs without changing PGR.
+    stage = 'READBACK_PRECONDITIONS';
+    const slug = 'pgr-g014-temporary-readback';
+    const plugin = slug + '/' + slug + '.php';
+    const expected = JSON.parse(readFileSync(process.env.PGR_EXPECTED_FINGERPRINT,'utf8'));
+    const helperZip = readFileSync(process.env.PGR_READBACK_ZIP);
+    const list = async () => {
+      await open('wp-admin/plugins.php');
+      return page.locator('tr[data-plugin]').evaluateAll(rows => rows.map(row =>
+        [row.getAttribute('data-plugin'),row.classList.contains('active')]).sort((a,b)=>a[0].localeCompare(b[0])));
+    };
+    const row = () => page.locator('tr[data-plugin="'+plugin+'"]');
+    const before = await list();
+    if (before.some(x=>x[0]===plugin)) throw Error('READBACK_PLUGIN_ALREADY_PRESENT');
+    const nonce = async () => page.evaluate(() => {
+      const n = window._wpUpdatesSettings?.ajax_nonce ?? window.wp?.updates?.ajaxNonce;
+      return typeof n === 'string' && /^[a-z0-9]{10}$/i.test(n) ? n : null;
+    });
+    if (!await nonce()) throw Error('NATIVE_DELETE_NONCE_UNAVAILABLE');
+    async function pluginAction(action) {
+      const a = row().locator('a[href*="action='+action+'"]');
+      if (await a.count() !== 1) throw Error('NATIVE_ACTION_UNAVAILABLE');
+      const target = new URL(await a.getAttribute('href'),page.url());
+      if (target.origin !== base.origin || target.pathname !== new URL('wp-admin/plugins.php',base).pathname ||
+          target.searchParams.get('action') !== action || target.searchParams.get('plugin') !== plugin ||
+          !target.searchParams.has('_wpnonce')) throw Error('NATIVE_ACTION_TARGET_MISMATCH');
+      const reply = await context.request.get(target.href,{maxRedirects:0,timeout:30000});
+      if (![200,302,303].includes(reply.status())) throw Error('NATIVE_ACTION_FAILED');
+      const redirect = reply.headers().location;
+      if (redirect && new URL(redirect,target).origin !== base.origin) throw Error('NATIVE_ACTION_REDIRECT');
+      await list();
+    }
+    let failure = null, result = null;
+    try {
+      stage = 'TEMP_READBACK_UPLOAD';
+      await open('wp-admin/plugin-install.php?tab=upload');
+      const form = page.locator('form').filter({has:page.locator('input[type=file][name=pluginzip]')});
+      if (await form.count() !== 1) throw Error('UPLOAD_FORM_UNAVAILABLE');
+      const target = new URL(await form.evaluate(el=>el.action),page.url());
+      if (target.origin !== base.origin || target.pathname !== new URL('wp-admin/update.php',base).pathname ||
+          target.searchParams.get('action') !== 'upload-plugin') throw Error('UPLOAD_TARGET_MISMATCH');
+      const fields = await form.locator('input[type=hidden][name]').evaluateAll(nodes=>Object.fromEntries(nodes.map(el=>[el.name,el.value])));
+      if (!fields._wpnonce) throw Error('UPLOAD_NONCE_MISSING');
+      const response = await context.request.post(target.href,{
+        multipart:{...fields,pluginzip:{name:slug+'.zip',mimeType:'application/zip',buffer:helperZip},'install-plugin-submit':'Install Now'},
+        maxRedirects:0,timeout:60000
+      });
+      if (![200,302,303].includes(response.status())) throw Error('UPLOAD_HTTP_FAILED');
+      if (response.headers().location && new URL(response.headers().location,target).origin !== base.origin) throw Error('UPLOAD_REDIRECT');
+      stage = 'TEMP_READBACK_ACTIVATE';
+      await list();
+      if (await row().count() !== 1) throw Error('UPLOAD_NOT_OBSERVED');
+      if (!await row().evaluate(el=>el.classList.contains('active'))) await pluginAction('activate');
+      if (!await row().evaluate(el=>el.classList.contains('active'))) throw Error('ACTIVATION_NOT_OBSERVED');
+      stage = 'TEMP_READBACK_COMPARE';
+      await open('wp-admin/tools.php?page=pgr-g014-readback');
+      const payload = JSON.parse(await page.locator('#pgr-g014-readback').innerText());
+      if (payload.status !== 'ok' || !payload.files || typeof payload.files !== 'object') throw Error('FINGERPRINT_UNAVAILABLE');
+      const actualKeys = Object.keys(payload.files).sort(), expectedKeys = Object.keys(expected).sort();
+      const different = [...new Set([...actualKeys,...expectedKeys])].filter(key=>
+        !Object.hasOwn(payload.files,key) || !Object.hasOwn(expected,key) ||
+        payload.files[key].sha256 !== expected[key].sha256 || payload.files[key].bytes !== expected[key].bytes);
+      const safeVersion = v => typeof v==='string' && /^[0-9]+(?:\.[0-9]+){1,3}(?:[-+][A-Za-z0-9.-]+)?$/.test(v) ? v : 'unknown';
+      console.log('PGR_HOST_EXACT_RUNTIME wp='+safeVersion(payload.wordpress)+' php='+safeVersion(payload.php)+' gf='+safeVersion(payload.gf)+' flow='+safeVersion(payload.flow)+' pgr='+safeVersion(payload.pgr));
+      const methods=['add_form','add_entry','delete_form','delete_entry','add_step','process_workflow','get_inbox_entries'];
+      const available=methods.filter(k=>payload.fixture_api?.[k]===true).length;
+      console.log('PGR_HOST_FIXTURE_API available='+available+' required='+methods.length+' canonical_flow='+(payload.canonical_flow===true)+' pgr_status='+(payload.status_api===true)+' gpp_status='+(payload.gpp_status_api===true)+' multisite='+(payload.multisite===true));
+      result = {match:different.length===0,actual:actualKeys.length,expected:expectedKeys.length,different:different.length,api:available===methods.length&&payload.canonical_flow===true};
+      console.log('PGR_RESTORE_FINGERPRINT match='+result.match+' actual_files='+result.actual+' expected_files='+result.expected+' different_files='+result.different);
+    } catch { failure=stage; }
+    finally {
+      stage='TEMP_READBACK_CLEANUP';
+      await list();
+      if (await row().count()===1) {
+        if (await row().evaluate(el=>el.classList.contains('active'))) await pluginAction('deactivate');
+        if (await row().evaluate(el=>el.classList.contains('active'))) throw Error('HELPER_STILL_ACTIVE');
+        const n=await nonce();
+        if (!n) throw Error('DELETE_NONCE_MISSING');
+        const response=await context.request.post(url('wp-admin/admin-ajax.php'),{
+          form:{action:'delete-plugin',_ajax_nonce:n,slug,plugin},maxRedirects:0,timeout:45000
+        });
+        if (!response.ok() || (await response.json()).success!==true) throw Error('HELPER_DELETE_FAILED');
+      }
+      const after=await list();
+      if (after.some(x=>x[0]===plugin)||JSON.stringify(after)!==JSON.stringify(before)) throw Error('PLUGIN_LIST_RESTORE_MISMATCH');
+      console.log('PGR_TEMP_READBACK_CLEANUP_PASS plugin_absent=true original_plugin_list_preserved=true');
+    }
+    if (failure) {stage=failure;throw Error('READBACK_FAILED');}
+    stage='RESTORE_FINGERPRINT';
+    if (!result?.match || !result?.api) throw Error('RESTORE_OR_FIXTURE_API_NOT_READY');
+    console.log('PGR_G014_RESTORE_PREFLIGHT_PASS exact_original_tree=true fixture_api=true no_pgr_install no_data_fixture no_qualification');
   } catch { throw Error('REMOTE_HOST_PREFLIGHT_FAILED stage=' + stage); }
   finally { await browser.close(); }
 }
