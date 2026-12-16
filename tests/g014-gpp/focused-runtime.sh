@@ -21,6 +21,21 @@ cleanup() {
   sudo rm -rf -- "$R"
 }
 trap cleanup EXIT
+# Preserve a fixed failure family even when the reused G008 script reports raw diagnostics.
+report_g008_browser_failure() {
+  local log="$1" reason=UNCLASSIFIED
+  if grep -Eq '^Error: Browser diagnostics failed:' "$log"; then reason=DIAGNOSTICS
+  elif grep -Eq '^Error: (date_created|last_updated|due_date) (first visual sort order|reverse visual sort order)' "$log"; then reason=SORT
+  elif grep -Eq '^Error: (Raw due_date quick filter|Quick filter did not restore)' "$log"; then reason=QUICK_FILTER
+  elif grep -Eq '^Error: (Missing request-local due-date invocation evidence|Invalid due-date invocation count evidence)' "$log"; then reason=INVOCATION
+  elif grep -Eq '^Error: (Expected [0-9]+ embedded Inbox rows|Unexpected Inbox row|Exact Gravity Flow Inbox column definitions)' "$log"; then reason=GRID_CONTRACT
+  elif grep -Eq '^Error: (date_created|last_updated|due_date) (display seam drifted|raw/display compare contract drifted|raw compare value)' "$log"; then reason=RAW_OR_SEAM
+  elif grep -Eq '^Error: (Enabled|Disabled) (date_created|last_updated|due_date) (display mismatch|native display mismatch)' "$log"; then reason=DISPLAY
+  elif grep -Eq '^Error: (Login page failed|G008 Inbox request failed)' "$log"; then reason=HTTP
+  elif grep -Eq '^(TimeoutError:|[[:space:]]*TimeoutError:)' "$log"; then reason=TIMEOUT
+  fi
+  printf 'PGR_G014_G008_BROWSER_FAIL %s\n' "$reason"
+}
 stage() {
   local name="$1"; shift
   if "$@" >"$private/$name.log" 2>&1; then
@@ -29,6 +44,9 @@ stage() {
     printf '%s FAIL (raw output not published)\n' "$name" >&2
     # Only controlled test enum, not raw error or browser logs.
     grep -E '^PGR_G014_CHECK_FAIL (GRID|ROWS|DIRECTION|OPTION|LOGIN|STATUS|PAGING|AUTH|UNEXPECTED)_[A-Z0-9_]{1,40}$' "$private/$name.log" | head -n 1 || true
+    case "$name" in
+      baseline-browser|enabled-browser|disabled-browser) report_g008_browser_failure "$private/$name.log" >&2 ;;
+    esac
     return 1
   fi
 }
