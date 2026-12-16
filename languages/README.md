@@ -1,8 +1,8 @@
 # Persian Gravity Forms translations
 
-Root catalog files serve the `persian-gravityforms` own-plugin text domain in 5.0.0. The separate `providers/` tree contains bounded generic `fa_IR` overlay sources and build metadata.
+Root catalog files serve the `persian-gravityforms` own-plugin text domain in 5.0.1. The separate `providers/` tree contains bounded generic `fa_IR` overlay sources and build metadata.
 
-Version 5.0.0 ships:
+Version 5.0.1 ships:
 
 - `persian-gravityforms.pot`
 - `persian-gravityforms-fa_IR.po`
