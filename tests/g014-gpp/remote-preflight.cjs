@@ -362,7 +362,7 @@ async function main() {
           const v=await observe(viewer.p,scenarioUrl(u,1),'VIEWER_AUTH');
           // Same actual native Inbox, a real rendered authorized row, and exact
           // actor/viewer isolation. A missing Grid or empty response must fail.
-          check(v.actual_rows>0&&JSON.stringify(v.ids)===JSON.stringify([own]),'AUTH_VIEWER_SCOPE');
+          check(v.mode==='rtl'&&v.actual_rows>0&&JSON.stringify(v.ids)===JSON.stringify([own]),'AUTH_VIEWER_SCOPE');
           check(!v.ids.some(id=>ids.includes(id)),'AUTH_ASSIGNED_ROWS');
           console.log('PGR_G014_AUTH_PASS viewer_positive_row=true actor_rows_absent=true actor_positive_scope=true');
         }finally{await viewer.ctx.close();}

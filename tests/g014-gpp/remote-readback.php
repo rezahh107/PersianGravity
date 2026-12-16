@@ -101,6 +101,10 @@ function pgr_g014_fixture_actor() {
 	if ( ! function_exists( 'get_current_user_id' ) || ! function_exists( 'wp_get_current_user' ) ) { return false; }
 	$s = pgr_g014_fixture_state();
 	if ( ! empty( $s['actor'] ) && (int) $s['actor'] === get_current_user_id() ) { return true; }
+	// Apply the same RTL opt-in to the viewer's own synthetic Inbox request.
+	// This is an option/locale fixture only; it never alters assignee permissions.
+	if ( ! empty( $s['viewer'] ) && (int) $s['viewer'] === get_current_user_id() &&
+		! is_admin() && ! empty( $s['pages'][0] ) && (int) rgget( 'page_id' ) === (int) $s['pages'][0] ) { return true; }
 	// The existing authorized administrator is a separate native Admin Inbox actor.
 	return ! empty( $s['admin'] ) && (int) $s['admin'] === get_current_user_id() &&
 		is_admin() && 'gravityflow-inbox' === rgget( 'page' ) && current_user_can( 'manage_options' );
