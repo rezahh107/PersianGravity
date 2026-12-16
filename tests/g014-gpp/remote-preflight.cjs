@@ -27,9 +27,20 @@ async function main() {
   try {
     const context = await browser.newContext({serviceWorkers:'block'});
     // Credentials must never be sent to a different origin, including redirected login forms.
-    await context.route('**/*', route => {
-      try { return new URL(route.request().url()).origin === base.origin && ['GET','HEAD'].includes(route.request().method()) ? route.continue() : route.abort(); }
-      catch { return route.abort(); }
+    let nativeUploadTarget = null;
+    await context.route('**/*', async route => {
+      try {
+        const request=route.request(), target=new URL(request.url());
+        if (target.origin !== base.origin) return route.abort();
+        if (['GET','HEAD'].includes(request.method())) return route.continue();
+        if (request.method()==='POST' && request.isNavigationRequest() && target.href===nativeUploadTarget) {
+          const reply=await route.fetch({maxRedirects:0,timeout:60000});
+          const location=reply.headers().location;
+          if (location && (new URL(location,target).origin!==base.origin || [307,308].includes(reply.status()))) return route.abort();
+          return route.fulfill({response:reply});
+        }
+        return route.abort();
+      } catch { return route.abort(); }
     });
     const page = await context.newPage();
     page.setDefaultTimeout(15000);
@@ -149,12 +160,19 @@ async function main() {
           target.searchParams.get('action') !== 'upload-plugin') throw Error('UPLOAD_TARGET_MISMATCH');
       const fields = await form.locator('input[type=hidden][name]').evaluateAll(nodes=>Object.fromEntries(nodes.map(el=>[el.name,el.value])));
       if (!fields._wpnonce) throw Error('UPLOAD_NONCE_MISSING');
-      const response = await context.request.post(target.href,{
-        multipart:{...fields,pluginzip:{name:slug+'.zip',mimeType:'application/zip',buffer:helperZip},'install-plugin-submit':'Install Now'},
-        maxRedirects:0,timeout:60000
-      });
-      if (![200,302,303].includes(response.status())) throw Error('UPLOAD_HTTP_FAILED');
-      if (response.headers().location && new URL(response.headers().location,target).origin !== base.origin) throw Error('UPLOAD_REDIRECT');
+      // Reuse the native browser upload interaction proven in GFNCR.
+      const fileInput=form.locator('input[type=file][name=pluginzip]');
+      const submit=form.locator('#install-plugin-submit');
+      if (await fileInput.count()!==1 || await submit.count()!==1) throw Error('UPLOAD_CONTROL_MISSING');
+      nativeUploadTarget=target.href;
+      try {
+        await fileInput.setInputFiles({name:slug+'.zip',mimeType:'application/zip',buffer:helperZip});
+        const [response]=await Promise.all([
+          page.waitForNavigation({waitUntil:'domcontentloaded',timeout:60000}),submit.click()
+        ]);
+        sameOrigin();
+        if (!response?.ok()) throw Error('UPLOAD_HTTP_FAILED');
+      } finally {nativeUploadTarget=null;}
       stage = 'TEMP_READBACK_ACTIVATE';
       await list();
       if (await row().count() !== 1) throw Error('UPLOAD_NOT_OBSERVED');
@@ -175,7 +193,15 @@ async function main() {
       console.log('PGR_HOST_FIXTURE_API available='+available+' required='+methods.length+' canonical_flow='+(payload.canonical_flow===true)+' pgr_status='+(payload.status_api===true)+' gpp_status='+(payload.gpp_status_api===true)+' multisite='+(payload.multisite===true));
       result = {match:different.length===0,actual:actualKeys.length,expected:expectedKeys.length,different:different.length,api:available===methods.length&&payload.canonical_flow===true};
       console.log('PGR_RESTORE_FINGERPRINT match='+result.match+' actual_files='+result.actual+' expected_files='+result.expected+' different_files='+result.different);
-    } catch { failure=stage; }
+    } catch (error) {
+      failure=stage;
+      const permitted=new Set(['UPLOAD_FORM_UNAVAILABLE','UPLOAD_TARGET_MISMATCH','UPLOAD_NONCE_MISSING',
+        'UPLOAD_CONTROL_MISSING','UPLOAD_HTTP_FAILED','UPLOAD_NOT_OBSERVED','NATIVE_ACTION_UNAVAILABLE',
+        'NATIVE_ACTION_TARGET_MISMATCH','NATIVE_ACTION_FAILED','NATIVE_ACTION_REDIRECT',
+        'ACTIVATION_NOT_OBSERVED','FINGERPRINT_UNAVAILABLE']);
+      const reason=permitted.has(error?.message)?error.message:error?.name==='TimeoutError'?'TIMEOUT':'OTHER';
+      console.log('PGR_TEMP_READBACK_FAIL_REASON stage='+stage+' reason='+reason);
+    }
     finally {
       stage='TEMP_READBACK_CLEANUP';
       await list();
