@@ -49,8 +49,8 @@ final class ModuleRuntimeGatingTest extends TestCase {
 		$this->assertSame( $presentation_enabled, isset( $GLOBALS['pgr_test_filters']['gravityflow_status_args'] ) );
 		$this->assertSame( $presentation_enabled, isset( $GLOBALS['pgr_test_filters']['gravityflow_entry_url_status_table'] ) );
 		$this->assertSame( $presentation_enabled, isset( $GLOBALS['pgr_test_filters']['gravityflow_field_value_status_table'] ) );
-		$this->assertSame( $presentation_enabled, isset( $GLOBALS['pgr_test_filters']['gravityview/template/field/date_created/output'] ) );
-		$this->assertSame( $presentation_enabled, isset( $GLOBALS['pgr_test_filters']['gravityview/template/field/date_updated/output'] ) );
+		$this->assertArrayNotHasKey( 'gravityview/template/field/date_created/output', $GLOBALS['pgr_test_filters'] );
+		$this->assertArrayNotHasKey( 'gravityview/template/field/date_updated/output', $GLOBALS['pgr_test_filters'] );
 	}
 
 	#[RunInSeparateProcess]

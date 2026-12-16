@@ -71,7 +71,7 @@ G-008 source discovery also reuses the exact installed vendor packages. `source-
 
 ### GravityView G-008 production-admission lane
 
-WU008 now exercises the production `PGR_GravityView_Jalali_Presentation_Adapter` for exact GravityView `3.3.4` `gravityview.date-created` and `gravityview.date-updated`. The earlier qualification MU prototype is explicitly absent before every production-admission request and is not used to close admission. The production adapter is loaded only through the ordinary `jalali_presentation` module gate.
+Historical production-admission contract (retained for evidence): the existing GravityView lane expects the original automatic adapter and exact field-output conversions. The current protective suspension intentionally does not meet that positive-conversion oracle. Do not treat it as current admission or weaken the historical oracle. WU008 remains on HOLD; a lawful future qualification must explicitly distinguish protective native fallback from restored Jalali presentation.
 
 Fixture construction uses GravityView's own `InspectorRoute::add_search_bar()` host API to persist a native `entry_date` Search Bar field instead of synthesizing internal widget metadata. Production browser/state evidence exercises Persian enabled, module-disabled, effective English/LTR, and forced exact-version-drift modes; authentic ascending/descending sorting for both system fields; the native `entry_date` filter path for `date_created`; raw DB/GFAPI/REST equality; stable row/sort-link structure; and untouched date-looking user text. The `date_updated` direct-request check remains intentionally limited to the unconfigured native no-op case and does not claim exhaustive optional search-field coverage.
 

@@ -97,8 +97,8 @@ final class RuntimeBootstrapTest extends TestCase {
 		$this->assertFalse( class_exists( 'PGR_Persian_Date', false ) );
 		$this->assertFalse( class_exists( 'PGR_GF_Field_Jalali_Date', false ) );
 		$this->assertArrayHasKey( 'gform_entries_field_value', $GLOBALS['pgr_test_filters'] );
-		$this->assertArrayHasKey( 'gravityview/template/field/date_created/output', $GLOBALS['pgr_test_filters'] );
-		$this->assertArrayHasKey( 'gravityview/template/field/date_updated/output', $GLOBALS['pgr_test_filters'] );
+		$this->assertArrayNotHasKey( 'gravityview/template/field/date_created/output', $GLOBALS['pgr_test_filters'] );
+		$this->assertArrayNotHasKey( 'gravityview/template/field/date_updated/output', $GLOBALS['pgr_test_filters'] );
 		$this->assertCount( 0, GF_Fields::$registered );
 	}
 
