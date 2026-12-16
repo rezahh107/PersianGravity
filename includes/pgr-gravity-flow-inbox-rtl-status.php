@@ -26,7 +26,8 @@ defined( 'ABSPATH' ) || exit;
  * - grid_mode: not_observed (must be checked in the actual browser).
  *
  * Calling before plugins_loaded may return host=unknown, not a guessed absence.
- * The sole supported host is Gravity Flow 3.1.0 with its canonical basename.
+ * The host enum retains the exact Gravity Flow 3.1.0 historical qualification
+ * scope for v1 consumers. It is not the runtime adapter eligibility oracle.
  *
  * @return array<string,bool|int|string|null>
  */

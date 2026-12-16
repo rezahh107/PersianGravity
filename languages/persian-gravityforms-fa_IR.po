@@ -866,8 +866,8 @@ msgid "Enable native Inbox RTL (default: off)"
 msgstr "فعال‌سازی RTL بومی جدول (پیش‌فرض: خاموش)"
 
 #: admin/class-pgr-admin.php
-msgid "Only the identified Gravity Flow 3.1.0 host is admitted. ON does not prove GPP compatibility."
-msgstr "فقط Gravity Flow 3.1.0 با شناسهٔ رسمی پشتیبانی می‌شود. روشن‌بودن گزینه به معنی سازگاری اثبات‌شده با GPP نیست."
+msgid "Gravity Flow 3.1.0 is the tested reference. Runtime eligibility depends on the Inbox contract. ON does not prove GPP compatibility."
+msgstr "Gravity Flow 3.1.0 مرجع آزموده‌شده است. امکان فعال‌سازی به قرارداد Inbox در زمان اجرا بستگی دارد. روشن‌بودن گزینه به معنی سازگاری اثبات‌شده با GPP نیست."
 
 #: admin/class-pgr-admin.php
 msgid "Check compatibility"
@@ -886,16 +886,16 @@ msgid "Requested:"
 msgstr "وضعیت درخواست:"
 
 #: admin/class-pgr-admin.php
-msgid "— Host:"
-msgstr "— پشتیبانی میزبان:"
+msgid "— Historical host evidence:"
+msgstr "— شواهد تاریخی میزبان:"
 
 #: admin/class-pgr-admin.php
 msgid "— Browser Grid:"
 msgstr "— حالت واقعی مرورگر:"
 
 #: admin/class-pgr-admin.php
-msgid "This reports intent and host identity only. Inspect the loaded browser ag-rtl/ag-ltr and separately qualify GPP."
-msgstr "وضعیت بالا فقط تنظیم درخواستی و نسخهٔ میزبان را گزارش می‌کند؛ باید در مرورگر، پس از بارگذاری جدول، ag-rtl یا ag-ltr و سازگاری GPP جداگانه آزموده شود."
+msgid "This reports intent and historical host evidence only, not runtime eligibility. Inspect the loaded browser ag-rtl/ag-ltr and separately qualify GPP."
+msgstr "وضعیت بالا فقط تنظیم درخواستی و شواهد تاریخی میزبان را گزارش می‌کند، نه امکان فعال‌سازی در زمان اجرا. باید در مرورگر، پس از بارگذاری جدول، ag-rtl یا ag-ltr و سازگاری GPP جداگانه آزموده شود."
 
 #: admin/class-pgr-admin.php
 msgid "In GPP, verify actual Grid mode, five-column order, scroll, saved layout, search and paging in both OFF and ON. Keep OFF until qualified."
