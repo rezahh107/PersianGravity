@@ -33,11 +33,9 @@ async function main() {
         const request=route.request(), target=new URL(request.url());
         if (target.origin !== base.origin) return route.abort();
         if (['GET','HEAD'].includes(request.method())) return route.continue();
-        if (request.method()==='POST' && request.isNavigationRequest() && target.href===nativeUploadTarget) {
-          const reply=await route.fetch({maxRedirects:0,timeout:60000});
-          const location=reply.headers().location;
-          if (location && (new URL(location,target).origin!==base.origin || [307,308].includes(reply.status()))) return route.abort();
-          return route.fulfill({response:reply});
+        if (request.method()==='POST' && request.resourceType()==='fetch' && target.href===nativeUploadTarget) {
+          nativeUploadTarget=null; // permit exactly one browser-generated request
+          return route.continue();
         }
         return route.abort();
       } catch { return route.abort(); }
@@ -160,18 +158,42 @@ async function main() {
           target.searchParams.get('action') !== 'upload-plugin') throw Error('UPLOAD_TARGET_MISMATCH');
       const fields = await form.locator('input[type=hidden][name]').evaluateAll(nodes=>Object.fromEntries(nodes.map(el=>[el.name,el.value])));
       if (!fields._wpnonce) throw Error('UPLOAD_NONCE_MISSING');
-      // Reuse the native browser upload interaction proven in GFNCR.
+      // Distinguish the prior APIRequest/route.fetch transport failures from a host refusal.
+      // Browser-owned FormData retains native form fields and same-origin cookies.
+      // Manual redirect mode never forwards the multipart request to a second URL.
       const fileInput=form.locator('input[type=file][name=pluginzip]');
       const submit=form.locator('#install-plugin-submit');
       if (await fileInput.count()!==1 || await submit.count()!==1) throw Error('UPLOAD_CONTROL_MISSING');
+      await fileInput.setInputFiles({name:slug+'.zip',mimeType:'application/zip',buffer:helperZip});
       nativeUploadTarget=target.href;
       try {
-        await fileInput.setInputFiles({name:slug+'.zip',mimeType:'application/zip',buffer:helperZip});
-        const [response]=await Promise.all([
-          page.waitForNavigation({waitUntil:'domcontentloaded',timeout:60000}),submit.click()
-        ]);
+        const response=await form.evaluate(async (el,expectedUrl)=>{
+          if(el.action!==expectedUrl || new URL(el.action).origin!==location.origin) return {status:0,kind:'TARGET_MISMATCH'};
+          const submitter=el.querySelector('#install-plugin-submit');
+          if(!submitter) return {status:0,kind:'SUBMIT_MISSING'};
+          const abort=new AbortController(), timer=setTimeout(()=>abort.abort(),60000);
+          try {
+            const res=await fetch(el.action,{method:'POST',body:new FormData(el,submitter),credentials:'same-origin',redirect:'manual',signal:abort.signal,cache:'no-store'});
+            if(res.type==='opaqueredirect') return {status:0,kind:'REDIRECT_NOT_FOLLOWED'};
+            const status=res.status;
+            const html=await res.text();
+            const doc=new DOMParser().parseFromString(html,'text/html');
+            const msg=(doc.body?.textContent??'').toLowerCase();
+            const kind=/sorry, you are not allowed|not have sufficient permissions|access denied|forbidden|not permitted/i.test(msg)?'DENIED':
+              /are you sure you want to do this|link you followed has expired|nonce/i.test(msg)?'NONCE_OR_SESSION':
+              /destination folder already exists|already installed/i.test(msg)?'EXISTING':
+              /could not create directory|could not copy file|unable to locate wordpress|filesystem/i.test(msg)?'FILESYSTEM':
+              /no valid plugins were found|incompatible archive|not a valid plugin/i.test(msg)?'INVALID_PACKAGE':
+              /plugin installed successfully|successfully installed/i.test(msg)?'INSTALLED':
+              status>=400?'HTTP_ERROR':'UNCLASSIFIED';
+            return {status,kind};
+          } catch {return {status:0,kind:'BROWSER_FETCH_FAILED'};}
+          finally {clearTimeout(timer);}
+        },target.href);
         sameOrigin();
-        if (!response?.ok()) throw Error('UPLOAD_HTTP_FAILED');
+        const kinds=new Set(['TARGET_MISMATCH','SUBMIT_MISSING','REDIRECT_NOT_FOLLOWED','DENIED','NONCE_OR_SESSION','EXISTING','FILESYSTEM','INVALID_PACKAGE','INSTALLED','HTTP_ERROR','UNCLASSIFIED','BROWSER_FETCH_FAILED']);
+        console.log('PGR_NATIVE_UPLOAD_HTTP status='+(Number.isInteger(response.status)?response.status:0)+' kind='+(kinds.has(response.kind)?response.kind:'OTHER'));
+        if(response.status!==200 || response.kind==='DENIED' || response.kind==='NONCE_OR_SESSION') throw Error('UPLOAD_HTTP_FAILED');
       } finally {nativeUploadTarget=null;}
       stage = 'TEMP_READBACK_ACTIVATE';
       await list();
