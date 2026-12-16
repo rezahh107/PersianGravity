@@ -123,6 +123,7 @@ Source/unit tests are not equivalent to a real licensed WordPress + Gravity Form
 == Changelog ==
 
 = Unreleased =
+* Protective correction: temporarily suspend automatic Jalali conversion of GravityView system date fields (date_created and date_updated) to preserve native display restrictions and avoid reconstructing hidden values from entries. Existing Views retain their native date output without configuration changes; other Jalali capabilities remain unchanged. Safe GravityView Jalali presentation is not yet restored.
 
 = 5.0.0 =
 * Improved the Overview module inventory with aligned, responsive bilingual rows and accessible row-specific actions and Help links. UNKNOWN module-disable decisions now use a short-lived, user/module-bound, single-use confirmation ticket and a fresh server-side usage check; USED still blocks, UNUSED remains direct, and Cancel leaves module state unchanged (PRs #98 and #99).
