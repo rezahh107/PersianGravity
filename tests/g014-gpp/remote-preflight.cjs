@@ -17,7 +17,29 @@ async function observe(page,url,label){
    const cfg=window.gflow_config?.grids?.[h?.dataset.gridId]?.grid_options;
    return h?.querySelector('.ag-header-cell[col-id]')&&Array.isArray(cfg?.rowData)&&cfg.rowData.length>0&&h.querySelector('.ag-row[row-id]');
   },null,{timeout:20000});
- }catch{fail('GRID_SETTLE_'+label)}
+ }catch{
+  const landed=new URL(page.url()), intended=new URL(url);
+  const d=await page.evaluate(()=>{
+   const h=document.querySelector('[data-js="gflow-inbox"]');
+   const root=h?.querySelector('.ag-root-wrapper');
+   const cfg=window.gflow_config?.grids?.[h?.dataset.gridId]?.grid_options;
+   const box=root?.getBoundingClientRect();
+   const style=root?getComputedStyle(root):null;
+   return {adminBody:document.body?.classList.contains('wp-admin')??false,
+    adminMenu:!!document.querySelector('#adminmenu'),loginForm:!!document.querySelector('#loginform'),
+    profileForm:!!document.querySelector('#your-profile'),
+    inboxMenu:!!document.querySelector('#adminmenu a[href*="page=gravityflow-inbox"]'),
+    host:!!h,gridId:!!h?.dataset.gridId,root:!!root,
+    visible:!!box&&box.width>0&&box.height>0&&style?.visibility!=='hidden'&&style?.display!=='none',
+    header:!!h?.querySelector('.ag-header-cell[col-id]'),
+    globalConfig:!!window.gflow_config,matchedConfig:!!cfg,
+    rowArray:Array.isArray(cfg?.rowData),nonempty:Array.isArray(cfg?.rowData)&&cfg.rowData.length>0,
+    row:!!h?.querySelector('.ag-row[row-id]')};
+  });
+  const destination=landed.origin!==origin?'OTHER_ORIGIN':landed.pathname===intended.pathname&&landed.searchParams.get('page')===intended.searchParams.get('page')?'REQUESTED':landed.pathname.endsWith('/wp-admin/profile.php')?'PROFILE':landed.pathname.endsWith('/wp-login.php')?'LOGIN':landed.pathname.includes('/wp-admin/')?'OTHER_ADMIN':'FRONTEND';
+  console.log('PGR_GRID_DISCRIMINATOR label='+label+' destination='+destination+' '+JSON.stringify(d));
+  fail('GRID_SETTLE_'+label);
+ }
  return page.evaluate(()=>{
   const h=document.querySelector('[data-js="gflow-inbox"]'),root=h.querySelector('.ag-root-wrapper');
   const cfg=window.gflow_config.grids[h.dataset.gridId].grid_options;
@@ -328,6 +350,21 @@ async function main() {
       fixtureAttempted=true;
       const state=await command('setup',{fixture_password:fixturePassword});
       check(state.token===token&&state.entries.length===3&&state.pages.length===3,'FIXTURE_STATE');
+      // Reproduce only the first unqualified surface; previously successful cases
+      // are not repeated. The original observation and oracle remain unchanged.
+      const actor=await loginActor('actor');
+      try{
+        stage='BASELINE_ADMIN_0';
+        const s=await observe(actor.p,scenarioUrl(surfaceUrls(state).ADMIN,0),'ADMIN_0');
+        const expected=state.entries.map(Number).sort((a,b)=>a-b);
+        check(JSON.stringify(s.ids)===JSON.stringify(expected)&&s.actual_rows>0,'ROWS_ADMIN_0');
+        check(s.mode==='ltr','DIRECTION_ADMIN_0');
+        check(!s.has&&s.option===null,'OPTION_ADMIN_0');
+        console.log('PGR_GRID_DISCRIMINATOR_RESULT ADMIN_0 original_assertions_pass=true');
+      }finally{await actor.ctx.close();}
+      // Diagnostic-only run; never install candidate or claim matrix acceptance.
+      stage='DIAGNOSTIC_ONLY_COMPLETE';
+      throw Error('DIAGNOSTIC_ONLY_COMPLETE');
       const baseReport=await matrix(state,'baseline');
       stage='CANDIDATE_INSTALL';
       replacementAttempted=true;
