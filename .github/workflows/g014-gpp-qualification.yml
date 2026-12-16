@@ -1,57 +1,44 @@
-name: G014 focused runtime qualification
+# Temporary read-only feasibility probe; not the G014 acceptance job.
+# The historical local-lab job is retained in the parent revision and must not run
+# with the held vendor packages. Do not merge this diagnostic workflow as acceptance.
+name: G014 remote host preflight (not acceptance)
 on:
   push:
     branches: [test/pgr29-g014-focused]
     paths:
       - '.github/workflows/g014-gpp-qualification.yml'
-      - 'tests/g014-gpp/**'
-      - 'includes/class-pgr-gravity-flow-inbox-rtl.php'
-      - 'includes/pgr-gravity-flow-inbox-rtl-status.php'
-      - 'admin/class-pgr-admin.php'
-      - 'languages/persian-gravityforms-fa_IR.*'
+      - 'tests/g014-gpp/remote-preflight.cjs'
 permissions:
   contents: read
 jobs:
-  native-inbox:
-    if: github.repository == 'rezahh107/PersianGravity'
+  remote-preflight:
+    name: G014 remote host read-only feasibility
+    if: github.event_name == 'push' && github.repository == 'rezahh107/PersianGravity' && github.ref == 'refs/heads/test/pgr29-g014-focused'
+    environment: pgr-g014-qualification
     runs-on: ubuntu-24.04
-    timeout-minutes: 45
-    services:
-      database:
-        image: mariadb:11.4.8@sha256:bc474f00629f0123c10f9e1bca193a45d18af15a274cf0656acda64f1086c3b6
-        env:
-          MARIADB_ROOT_PASSWORD: g014-synthetic-root
-          MARIADB_DATABASE: wordpress
-        ports: ['3306:3306']
-        options: >-
-          --health-cmd="mariadb-admin ping -h 127.0.0.1 -uroot -pg014-synthetic-root --silent"
-          --health-interval=5s --health-timeout=5s --health-retries=20
+    timeout-minutes: 12
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
+          ref: ${{ github.sha }}
           persist-credentials: false
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
-        with:
-          ref: f75dd0b9e97ce74c3afd1404736e262b4859ad4d
-          path: .g014-baseline
-          persist-credentials: false
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
-        with:
-          repository: rezahh107/Gravity-Presentation-Profiles
-          ref: c8cf9fd7bb615075402b78eaa1f01dd33d855d28
-          path: .g014-gpp
-          persist-credentials: false
-      - uses: shivammathur/setup-php@f3e473d116dcccaddc5834248c87452386958240
-        with:
-          php-version: '8.2'
-          coverage: none
-          extensions: mysqli
-          tools: composer:2.8.12
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
         with:
           node-version: '22.19.0'
-      - name: Run existing focused Inbox runtime tests with isolated host execution
+      - name: Prepare existing Playwright tooling without credentials
         shell: bash
+        run: |
+          set -eu
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          node --check tests/g014-gpp/remote-preflight.cjs
+          npm install --prefix "$RUNNER_TEMP/pgr-playwright" --no-save --no-audit --no-fund playwright@1.55.0
+          "$RUNNER_TEMP/pgr-playwright/node_modules/.bin/playwright" install --with-deps chromium
+      - name: Read-only native host capability probe
         env:
-          DB_CONTAINER: ${{ job.services.database.id }}
-        run: bash tests/g014-gpp/focused-runtime.sh
+          PGR_DEMO_URL: ${{ secrets.PGR_DEMO_URL }}
+          PGR_DEMO_USERNAME: ${{ secrets.PGR_DEMO_USERNAME }}
+          PGR_DEMO_PASSWORD: ${{ secrets.PGR_DEMO_PASSWORD }}
+        shell: bash
+        run: |
+          set -eu
+          NODE_PATH="$RUNNER_TEMP/pgr-playwright/node_modules" node tests/g014-gpp/remote-preflight.cjs
