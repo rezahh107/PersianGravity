@@ -34,8 +34,11 @@ stage() {
 }
 stage build-candidate env PGR_PACKAGE_SOURCE_SHA="$GITHUB_SHA" bash tools/build-production-package.sh
 stage build-baseline bash -c 'cd .g014-baseline && PGR_PACKAGE_SOURCE_SHA="$1" bash tools/build-production-package.sh' _ "$BASE"
-candidate="$repo/dist/persian-gravityforms-5.0.0.zip"
-baseline="$repo/.g014-baseline/dist/persian-gravityforms-5.0.0.zip"
+# Resolve each built package from its own checkout using the builder's release authority.
+candidate_version="$(cd "$repo" && php tools/release/release-tool.php current)"
+baseline_version="$(cd "$repo/.g014-baseline" && php tools/release/release-tool.php current)"
+candidate="$repo/dist/persian-gravityforms-$candidate_version.zip"
+baseline="$repo/.g014-baseline/dist/persian-gravityforms-$baseline_version.zip"
 test -f "$candidate" -a -f "$baseline"
 PGR_SHA="$(sha256sum "$candidate" | cut -d' ' -f1)"
 GF_ID=1mnCxBZVDL5qBALXh9CvxEMwIwg-YASCy
