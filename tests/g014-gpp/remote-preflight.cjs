@@ -135,313 +135,76 @@ async function main() {
     await open('wp-admin/');
     await page.locator('#wpadminbar').waitFor({state:'visible'});
 
-    const slug='pgr-g014-temporary-readback', helper=slug+'/'+slug+'.php', product='persian-gravityforms/persian-gravityforms.php';
-    const baseline=JSON.parse(readFileSync(process.env.PGR_EXPECTED_FINGERPRINT,'utf8'));
-    const candidate=JSON.parse(readFileSync(process.env.PGR_CANDIDATE_FINGERPRINT,'utf8'));
-    const baselineZip=readFileSync(process.env.PGR_BASELINE_ZIP);
-    const candidateZip=readFileSync(process.env.PGR_CANDIDATE_ZIP);
-    const helperZip=readFileSync(process.env.PGR_READBACK_ZIP);
-    const token=randomBytes(8).toString('hex'), fixturePassword=randomBytes(24).toString('hex');
-    const checkHash=(bytes,entry)=>!!entry&&bytes.length===entry.bytes&&createHash('sha256').update(bytes).digest('hex')===entry.sha256;
-    const pluginRow=p=>page.locator('tr[data-plugin="'+p+'"]');
+
+    const slug='pgr-g014-temporary-readback', helper=slug+'/'+slug+'.php';
+    const product='persian-gravityforms/persian-gravityforms.php';
+    const row=p=>page.locator('tr[data-plugin="'+p+'"]');
     const inventory=async()=>{
       await open('wp-admin/plugins.php');
-      return page.locator('tr[data-plugin]').evaluateAll(rows=>rows.map(row=>[row.getAttribute('data-plugin'),row.classList.contains('active'),row.querySelector('.plugin-version-author-uri')?.textContent?.match(/\b\d+\.\d+(?:\.\d+){0,3}\b/)?.[0]??'unknown']).sort((a,b)=>a[0].localeCompare(b[0])));
+      return page.locator('tr[data-plugin]').evaluateAll(rows=>rows.map(r=>[r.getAttribute('data-plugin'),r.classList.contains('active'),r.querySelector('.plugin-version-author-uri')?.textContent?.match(/\b\d+\.\d+(?:\.\d+){0,3}\b/)?.[0]??'unknown']).sort((a,b)=>a[0].localeCompare(b[0])));
     };
+    stage='RECOVERY_INVENTORY';
     const before=await inventory();
     check(before.some(x=>x[0]===product&&x[1]&&x[2]==='5.0.1'),'BASELINE_VERSION');
-    check(before.some(x=>x[0]==='gravityflow/gravityflow.php'&&x[1]&&x[2]==='3.1.0'),'FLOW_VERSION');
-    check(!before.some(x=>x[0]===helper),'HELPER_ALREADY_PRESENT');
-    // Owner installed the official baseline. Verify its key runtime files and manifest
-    // before installing the temporary fixture; whole-tree comparison follows in the same run.
-    stage='BASELINE_IDENTITY';
-    let selectedMatches=0;
-    for(const file of ['persian-gravityforms.php','includes/class-pgr-gravity-flow-inbox-rtl.php','admin/class-pgr-admin.php','release-manifest.json']){
-      await open('wp-admin/plugin-editor.php?file='+encodeURIComponent('persian-gravityforms/'+file)+'&plugin='+encodeURIComponent(product));
+    const existing=before.filter(x=>x[0]===helper);
+    check(existing.length<=1,'HELPER_AMBIGUOUS');
+    console.log('PGR_RECOVERY_HELPER present='+!!existing.length+' active='+!!existing[0]?.[1]);
+    if(existing.length){
+      // Previous execution reached HELPER_CLEANUP only after successful fixture cleanup.
+      // Delete only the exact, known temporary plugin; never reinstall or touch others.
+      stage='RECOVERY_HELPER_IDENTITY';
+      await open('wp-admin/plugin-editor.php?file='+encodeURIComponent(helper)+'&plugin='+encodeURIComponent(helper));
       const editor=page.locator('textarea#newcontent');
-      check(await editor.count()===1,'BASELINE_EDITOR');
-      const body=Buffer.from(await editor.inputValue(),'utf8');
-      // HTML textarea normalizes line endings. Only exact bytes are accepted here.
-      if(checkHash(body,baseline[file]))selectedMatches++;
-      else console.log('PGR_BASELINE_SELECTED_FILE_DIFFERENT file='+file);
-    }
-    console.log('PGR_BASELINE_SELECTED_IDENTITY version=5.0.1 matches='+selectedMatches+' total=4; full fingerprint required before product mutation');
-    const getAction=async(target)=>{
-      check(target.origin===origin&&target.pathname.startsWith(new URL('wp-admin/',base).pathname),'ACTION_ORIGIN');
-      const response=await context.request.get(target.href,{maxRedirects:0,timeout:60000});
-      check([200,302,303].includes(response.status()),'ACTION_HTTP');
-      const loc=response.headers().location;
-      check(!loc||new URL(loc,target).origin===origin,'ACTION_REDIRECT');
-    };
-    const changeActive=async(p,action)=>{
+      check(await editor.count()===1,'HELPER_EDITOR');
+      const installed=Buffer.from(await editor.inputValue(),'utf8');
+      const known=readFileSync('tests/g014-gpp/remote-readback.php');
+      check(installed.equals(known),'HELPER_IDENTITY_MISMATCH');
       await inventory();
-      const a=pluginRow(p).locator('a[href*="action='+action+'"]');
-      check(await a.count()===1,'PLUGIN_ACTION');
-      const target=new URL(await a.getAttribute('href'),page.url());
-      check(target.pathname===new URL('wp-admin/plugins.php',base).pathname&&target.searchParams.get('action')===action&&target.searchParams.get('plugin')===p&&target.searchParams.has('_wpnonce'),'PLUGIN_ACTION_TARGET');
-      await getAction(target);
-      await inventory();
-      check(await pluginRow(p).count()===1&&await pluginRow(p).evaluate(el=>el.classList.contains('active'))===(action==='activate'),'PLUGIN_ACTION_READBACK');
-    };
-    const upload=async(bytes,name,replace)=>{
-      await open('wp-admin/plugin-install.php?tab=upload');
-      const f=page.locator('form').filter({has:page.locator('input[type=file][name=pluginzip]')});
-      check(await f.count()===1,'UPLOAD_FORM');
-      const target=new URL(await f.evaluate(el=>el.action),page.url());
-      check(target.origin===origin&&target.pathname===new URL('wp-admin/update.php',base).pathname&&target.searchParams.get('action')==='upload-plugin','UPLOAD_TARGET');
-      await f.locator('input[type=file][name=pluginzip]').setInputFiles({name,mimeType:'application/zip',buffer:bytes});
-      nativeUploadTarget=target.href;
-      let info;
-      try{
-        info=await f.evaluate(async(el,expected)=>{
-          if(el.action!==expected||new URL(el.action).origin!==location.origin)return {status:0};
-          const submit=el.querySelector('#install-plugin-submit');
-          if(!submit||!el.querySelector('input[name="_wpnonce"]'))return {status:0};
-          const abort=new AbortController(),timer=setTimeout(()=>abort.abort(),60000);
-          try{
-            const res=await fetch(el.action,{method:'POST',body:new FormData(el,submit),credentials:'same-origin',redirect:'manual',signal:abort.signal,cache:'no-store'});
-            if(res.type==='opaqueredirect')return {status:0,redirect:true};
-            const doc=new DOMParser().parseFromString(await res.text(),'text/html');
-            const cmp=doc.querySelector('.update-from-upload-comparison');
-            const overwrite=doc.querySelector('a.update-from-upload-overwrite')?.getAttribute('href')??null;
-            const error=doc.querySelector('.wp-die-message,.notice-error,.error');
-            const msg=error?.textContent??'';
-            return {status:res.status,compare:!!cmp,product:!!cmp&&cmp.textContent.includes('Persian Gravity Forms'),overwrite,
-              denied:/not allowed|access denied|forbidden|not permitted/i.test(msg),
-              nonce:/link you followed has expired|are you sure you want to do this/i.test(msg),
-              error:!!error};
-          }catch{return {status:0};}finally{clearTimeout(timer);}
-        },target.href);
-      }finally{nativeUploadTarget=null;}
-      console.log('PGR_UPLOAD_RESULT status='+Number(info.status)+' compare='+!!info.compare+' denied='+!!info.denied+' nonce='+!!info.nonce+' error='+!!info.error);
-      check(info.status===200&&!info.denied&&!info.nonce,'UPLOAD_HTTP');
-      if(replace){
-        check(info.compare&&info.product&&info.overwrite,'REPLACE_CONFIRMATION');
-        const next=new URL(info.overwrite,target);
-        check(next.origin===origin&&next.pathname===target.pathname&&next.searchParams.get('action')==='upload-plugin'&&next.searchParams.get('overwrite')==='update-plugin'&&next.searchParams.has('_wpnonce'),'REPLACE_TARGET');
-        await getAction(next);
-      } else {
-        check(!info.compare&&!info.overwrite,'HELPER_COLLISION');
+      if(await row(helper).evaluate(el=>el.classList.contains('active'))){
+        stage='RECOVERY_DEACTIVATE';
+        const a=row(helper).locator('a[href*="action=deactivate"]');
+        check(await a.count()===1,'HELPER_DEACTIVATE_LINK');
+        const target=new URL(await a.getAttribute('href'),page.url());
+        check(target.origin===origin&&target.pathname===new URL('wp-admin/plugins.php',base).pathname&&target.searchParams.get('plugin')===helper&&target.searchParams.get('action')==='deactivate'&&target.searchParams.has('_wpnonce'),'HELPER_DEACTIVATE_TARGET');
+        const reply=await context.request.get(target.href,{maxRedirects:0,timeout:30000});
+        check([200,302,303].includes(reply.status()),'HELPER_DEACTIVATE_HTTP');
+        await inventory();
+        check(await row(helper).count()===1&&!await row(helper).evaluate(el=>el.classList.contains('active')),'HELPER_DEACTIVATE_READBACK');
       }
-    };
-    const readback=async()=>{
-      await open('wp-admin/tools.php?page=pgr-g014-readback');
-      const data=JSON.parse(await page.locator('#pgr-g014-readback').innerText());
-      check(data.status==='ok'&&!data.multisite&&data.canonical_flow&&data.flow==='3.1.0','READBACK_RUNTIME');
-      return data;
-    };
-    const fingerprint=(data,expected)=>{
-      const keys=Object.keys(data.files).sort(), other=Object.keys(expected).sort();
-      return JSON.stringify(keys)===JSON.stringify(other)&&keys.every(k=>data.files[k].bytes===expected[k].bytes&&data.files[k].sha256===expected[k].sha256);
-    };
-    const command=async(operation,extra={})=>{
-      const data=await readback();
-      check(/^[a-z0-9]{10}$/i.test(data.fixture_nonce),'FIXTURE_NONCE');
-      const target=url('wp-admin/admin-post.php');
-      nativeUploadTarget=target;
-      let result;
-      try{
-        result=await page.evaluate(async({target,fields})=>{
-          const abort=new AbortController(),timer=setTimeout(()=>abort.abort(),60000);
-          try{
-            const res=await fetch(target,{method:'POST',body:new URLSearchParams(fields),credentials:'same-origin',redirect:'manual',signal:abort.signal});
-            return {status:res.status,body:await res.json()};
-          }catch{return {status:0};}finally{clearTimeout(timer);}
-        },{target,fields:{action:'pgr_g014_fixture',_wpnonce:data.fixture_nonce,operation,token,...extra}});
-      }finally{nativeUploadTarget=null;}
-      check(result.status===200&&result.body?.success===true,'FIXTURE_'+operation.toUpperCase());
-      return result.body.data;
-    };
-    // Use the identical native G014 observation and matrix oracle from focused-inbox-browser.mjs.
-    const loginActor=async(kind)=>{
-      const ctx=await browser.newContext({serviceWorkers:'block',viewport:{width:1440,height:1000}});
-      let targetAllowed=null;
-      await ctx.route('**/*',async route=>{
-        const req=route.request(),u=new URL(req.url());
-        if(u.origin!==origin)return route.abort();
-        if(['GET','HEAD'].includes(req.method()))return route.continue();
-        if(req.method()==='POST'&&req.resourceType()==='fetch'&&u.href===targetAllowed){targetAllowed=null;return route.continue();}
-        return route.abort();
+      stage='RECOVERY_DELETE';
+      // Native confirmation link, when available, is authoritative. Otherwise use
+      // the same native Ajax action used by the earlier successful cleanup.
+      const nonce=await page.evaluate(()=>window._wpUpdatesSettings?.ajax_nonce??window.wp?.updates?.ajaxNonce);
+      check(typeof nonce==='string'&&/^[a-z0-9]{10}$/i.test(nonce),'DELETE_NONCE');
+      const target=url('wp-admin/admin-ajax.php');
+      const reply=await context.request.post(target,{
+        form:{action:'delete-plugin',_ajax_nonce:nonce,slug,plugin:helper},
+        maxRedirects:0,timeout:45000
       });
-      const p=await ctx.newPage();
-      const loginUrl=url('wp-login.php');
-      check((await p.goto(loginUrl,{waitUntil:'domcontentloaded'}))?.ok(),'ACTOR_LOGIN_HTTP');
-      const f=p.locator('#loginform');
-      check(await f.evaluate(el=>el.action)===loginUrl,'ACTOR_LOGIN_TARGET');
-      await f.locator('#user_login').fill('pgrg014_'+token+'_'+kind);
-      await f.locator('#user_pass').fill(fixturePassword);
-      targetAllowed=loginUrl;
-      const ok=await f.evaluate(async(el,redirect)=>{
-        const data=new FormData(el);data.set('redirect_to',redirect);
-        try{return (await fetch(el.action,{method:'POST',body:data,credentials:'same-origin',redirect:'manual'})).type==='opaqueredirect';}catch{return false;}
-      },url('wp-admin/'));
-      check(ok,'ACTOR_LOGIN');
-      return {ctx,p};
-    };
-    const scenarios=[[0,'fa_IR','absent','ltr',false,null],[1,'fa_IR','absent','rtl',true,true],[1,'en_US','absent','ltr',true,false],['invalid','fa_IR','absent','ltr',false,null],[1,'fa_IR','false','ltr',true,false],[1,'en_US','true','rtl',true,true],[0,'fa_IR','absent','ltr',false,null]];
-    const surfaceUrls=state=>({SHORTCODE:url('?page_id='+state.pages[0]),BLOCK:url('?page_id='+state.pages[1]),ADMIN:url('wp-admin/admin.php?page=gravityflow-inbox')});
-    const scenarioUrl=(u,i)=>{const a=new URL(u);a.searchParams.set('pgr_case',String(i));return a.href;};
-    const matrix=async(state,phase)=>{
-      const actor=await loginActor('actor');
-      const expected=state.entries.map(Number).sort((a,b)=>a-b), report=[];
-      try{
-        for(let i=0;i<scenarios.length;i++){
-          const [, , ,dir,has,opt]=scenarios[i];
-          for(const [surface,u] of Object.entries(surfaceUrls(state))){
-            const label=surface+'_'+i;
-            stage=phase.toUpperCase()+'_'+label;
-            const s=await observe(actor.p,scenarioUrl(u,i),label);
-            check(JSON.stringify(s.ids)===JSON.stringify(expected)&&s.actual_rows>0,'ROWS_'+label);
-            check(s.mode===dir,'DIRECTION_'+label);
-            check(s.has===has&&s.option===opt,'OPTION_'+label);
-            report.push({id:label,mode:s.mode,has:s.has,option:s.option,ids:s.ids,columns:s.columns});
-          }
-        }
-        // Compare same native status/detail surfaces, without disclosing any row values.
-        for(const [label,u] of [['STATUS',url('?page_id='+state.pages[2])],['DETAIL',url('?page_id='+state.pages[0]+'&view=entry&lid='+state.entries[0])]]){
-          stage=phase.toUpperCase()+'_'+label;
-          const response=await actor.p.goto(scenarioUrl(u,1),{waitUntil:'domcontentloaded'});
-          check(response?.ok(),'STATUS_'+label);
-          const options=await actor.p.evaluate(()=>Object.values(window.gflow_config?.grids??{}).map(g=>({has:Object.hasOwn(g.grid_options??{},'enableRtl'),option:g.grid_options?.enableRtl??null})));
-          report.push({id:label,options});
-        }
-      }finally{await actor.ctx.close();}
-      console.log('PGR_G014_NATIVE_MATRIX_PASS phase='+phase+' cases='+report.length);
-      return report;
-    };
-    const expanded=async(state)=>{
-      const actor=await loginActor('actor');
-      try{
-        const u=surfaceUrls(state).SHORTCODE;
-        const s=await observe(actor.p,scenarioUrl(u,1),'EXPANDED');
-        check(s.mode==='rtl'&&s.ids.length>20&&JSON.stringify(s.ids)===JSON.stringify(state.entries.map(Number).sort((a,b)=>a-b)),'PAGING_FIXTURE');
-        const rows=()=>actor.p.locator('[data-js="gflow-inbox"] .ag-center-cols-container .ag-row[row-id]').evaluateAll(x=>x.map(n=>n.getAttribute('row-id')));
-        const first=await rows(), next=actor.p.locator('[data-js="gflow-inbox"] .ag-paging-button[ref="btNext"]').first();
-        check(await next.count()===1&&!(await next.isDisabled()),'PAGING_NEXT');
-        await next.click();
-        await actor.p.waitForFunction(ids=>{const r=document.querySelector('[data-js="gflow-inbox"] .ag-row[row-id]');return r&&!ids.includes(r.getAttribute('row-id'));},first,{timeout:15000});
-        await actor.p.locator('[data-js="gflow-inbox"] .ag-paging-button[ref="btPrevious"]').first().click();
-        await actor.p.waitForFunction(id=>document.querySelector('[data-js="gflow-inbox"] .ag-row[row-id]')?.getAttribute('row-id')===id,first[0],{timeout:15000});
-        const viewer=await loginActor('viewer');
-        try{
-          const v=await viewer.p.goto(scenarioUrl(u,1),{waitUntil:'domcontentloaded'});
-          check(v?.ok()||[401,403].includes(v?.status()),'AUTH_HTTP');
-          const leaks=await viewer.p.evaluate(ids=>Object.values(window.gflow_config?.grids??{}).some(g=>(g.grid_options?.rowData??[]).some(r=>ids.includes(Number(r.id)))),s.ids);
-          check(!leaks,'AUTH_ASSIGNED_ROWS');
-        }finally{await viewer.ctx.close();}
-      }finally{await actor.ctx.close();}
-      console.log('PGR_G014_PAGING_AND_AUTH_PASS');
-    };
-    let failure=null, helperActive=false, fixtureAttempted=false, replacementAttempted=false, settingsDigest=null;
-    try{
-      stage='HELPER_UPLOAD';
-      await upload(helperZip,slug+'.zip',false);
-      await inventory();
-      check(await pluginRow(helper).count()===1,'HELPER_ABSENT');
-      if(!await pluginRow(helper).evaluate(el=>el.classList.contains('active')))await changeActive(helper,'activate');
-      helperActive=true;
-      stage='BASELINE_FULL_IDENTITY';
-      const original=await readback();
-      check(original.pgr==='5.0.1'&&fingerprint(original,baseline),'BASELINE_TREE_MISMATCH');
-      check(Object.values(original.fixture_api).every(v=>v===true),'FIXTURE_API');
-      settingsDigest=original.settings_digest;
-      console.log('PGR_BASELINE_FULL_IDENTITY_PASS files='+Object.keys(baseline).length+' gf='+original.gf+' flow='+original.flow+' wp='+original.wordpress+' php='+original.php);
-      stage='FIXTURE_SETUP';
-      fixtureAttempted=true;
-      const state=await command('setup',{fixture_password:fixturePassword});
-      check(state.token===token&&state.entries.length===3&&state.pages.length===3,'FIXTURE_STATE');
-      // Reproduce only the first unqualified surface; previously successful cases
-      // are not repeated. The original observation and oracle remain unchanged.
-      const actor=await loginActor('actor');
-      try{
-        stage='BASELINE_ADMIN_0';
-        const s=await observe(actor.p,scenarioUrl(surfaceUrls(state).ADMIN,0),'ADMIN_0');
-        const expected=state.entries.map(Number).sort((a,b)=>a-b);
-        check(JSON.stringify(s.ids)===JSON.stringify(expected)&&s.actual_rows>0,'ROWS_ADMIN_0');
-        check(s.mode==='ltr','DIRECTION_ADMIN_0');
-        check(!s.has&&s.option===null,'OPTION_ADMIN_0');
-        console.log('PGR_GRID_DISCRIMINATOR_RESULT ADMIN_0 original_assertions_pass=true');
-      }finally{await actor.ctx.close();}
-      // Diagnostic-only run; never install candidate or claim matrix acceptance.
-      stage='DIAGNOSTIC_ONLY_COMPLETE';
-      throw Error('DIAGNOSTIC_ONLY_COMPLETE');
-      const baseReport=await matrix(state,'baseline');
-      stage='CANDIDATE_INSTALL';
-      replacementAttempted=true;
-      await upload(candidateZip,'persian-gravityforms-5.0.1.zip',true);
-      await inventory();
-      if(!await pluginRow(product).evaluate(el=>el.classList.contains('active')))await changeActive(product,'activate');
-      stage='CANDIDATE_IDENTITY';
-      const installed=await readback();
-      check(fingerprint(installed,candidate),'CANDIDATE_TREE_MISMATCH');
-      console.log('PGR_CANDIDATE_FULL_IDENTITY_PASS files='+Object.keys(candidate).length+' head='+process.env.GITHUB_SHA);
-      const candReport=await matrix(state,'candidate');
-      stage='COMPARE_NATIVE_MATRIX';
-      check(JSON.stringify(baseReport)===JSON.stringify(candReport),'NATIVE_PARITY');
-      console.log('PGR_G014_NATIVE_MATRIX_PARITY_PASS');
-      stage='FIXTURE_EXPAND';
-      const more=await command('expand');
-      stage='PAGINATION_AND_AUTH';
-      await expanded(more);
-    }catch(error){
-      failure=stage;
-      const code=String(error?.message??'');
-      console.log('PGR_G014_FAIL stage='+stage+' reason='+(/^[A-Z0-9_]{1,64}$/.test(code)?code:'UNCLASSIFIED'));
-    }finally{
-      const cleanupErrors=[];
-      let restored=!replacementAttempted, fixturesRemoved=!fixtureAttempted;
-      stage='RESTORE_BASELINE';
-      try {
-        if(replacementAttempted){
-          const current=await readback();
-          if(!fingerprint(current,baseline)){
-            await upload(baselineZip,'persian-gravityforms-5.0.1.zip',true);
-            await inventory();
-            if(!await pluginRow(product).evaluate(el=>el.classList.contains('active')))await changeActive(product,'activate');
-          }
-          check(fingerprint(await readback(),baseline),'BASELINE_RESTORE_FAILED');
-          restored=true;
-          console.log('PGR_BASELINE_RESTORE_PASS exact_tree=true');
-        }
-      } catch { cleanupErrors.push('BASELINE_RESTORE'); }
-      stage='FIXTURE_CLEANUP';
-      try {
-        if(fixtureAttempted)check((await command('cleanup')).absent===true,'FIXTURE_RESIDUE');
-        fixturesRemoved=true;
-      } catch { cleanupErrors.push('FIXTURE_CLEANUP'); }
-      try {
-        if(helperActive&&settingsDigest!==null)check((await readback()).settings_digest===settingsDigest,'SHARED_SETTINGS_CHANGED');
-      } catch {cleanupErrors.push('SHARED_SETTINGS');}
-      if(!restored||!fixturesRemoved){
-        console.log('PGR_G014_RECOVERY_REQUIRED stages='+cleanupErrors.join(',')+' helper_retained_for_recovery=true');
-        throw Error('RECOVERY_REQUIRED');
-      }
-      stage='HELPER_CLEANUP';
-      await inventory();
-      if(await pluginRow(helper).count()===1){
-        if(await pluginRow(helper).evaluate(el=>el.classList.contains('active')))await changeActive(helper,'deactivate');
-        const nonce=await page.evaluate(()=>window._wpUpdatesSettings?.ajax_nonce??window.wp?.updates?.ajaxNonce);
-        check(typeof nonce==='string'&&/^[a-z0-9]{10}$/i.test(nonce),'DELETE_NONCE');
-        const target=url('wp-admin/admin-ajax.php');
-        nativeUploadTarget=target;
-        let deleted;
-        try{
-          deleted=await page.evaluate(async({target,nonce,slug,helper})=>{
-            const res=await fetch(target,{method:'POST',body:new URLSearchParams({action:'delete-plugin',_ajax_nonce:nonce,slug,plugin:helper}),credentials:'same-origin',redirect:'manual'});
-            return res.ok&&(await res.json()).success===true;
-          },{target,nonce,slug,helper});
-        }finally{nativeUploadTarget=null;}
-        check(deleted,'HELPER_DELETE');
-      }
-      const after=await inventory();
-      check(JSON.stringify(before)===JSON.stringify(after),'PLUGIN_INVENTORY_RESTORE');
-      if(cleanupErrors.length){console.log('PGR_G014_RECOVERY_REQUIRED stages='+cleanupErrors.join(','));throw Error('RECOVERY_REQUIRED');}
-      console.log('PGR_G014_CLEANUP_PASS original_inventory=true helper_absent=true fixture_absent_or_not_created=true');
+      console.log('PGR_RECOVERY_DELETE_HTTP status='+reply.status());
+      // Readback takes precedence over an ambiguous HTTP result; no blind retry.
+      const afterDelete=await inventory();
+      check(!afterDelete.some(x=>x[0]===helper),'HELPER_REMAINS');
     }
-    if(failure){stage=failure;throw Error('QUALIFICATION_FAILED');}
-    console.log('PGR_G014_REMOTE_NATIVE_PASS scope=matrix_pagination_auth settings_fixture=request_local not_full_G008_or_GPP_qualification');
-  }catch{throw Error('REMOTE_HOST_PREFLIGHT_FAILED stage='+stage);}
-  finally{await browser.close();}
+    stage='RECOVERY_VERIFY';
+    const after=await inventory();
+    check(JSON.stringify(before.filter(x=>x[0]!==helper))===JSON.stringify(after),'OTHER_PLUGIN_INVENTORY_CHANGED');
+    console.log('PGR_RECOVERY_PASS helper_absent=true baseline_active=true other_inventory_preserved_during_recovery=true');
+    // Legitimate existing administrator is a positive control for the native page;
+    // no settings or task data is modified or logged.
+    stage='ADMIN_POSITIVE_CONTROL';
+    const requested=url('wp-admin/admin.php?page=gravityflow-inbox');
+    const response=await page.goto(requested,{waitUntil:'domcontentloaded'});
+    const landed=new URL(page.url()), intended=new URL(requested);
+    const destination=landed.origin!==origin?'OTHER_ORIGIN':landed.pathname===intended.pathname&&landed.searchParams.get('page')===intended.searchParams.get('page')?'REQUESTED':landed.pathname.includes('/wp-admin/')?'OTHER_ADMIN':'FRONTEND';
+    const d=await page.evaluate(()=>({adminBody:document.body?.classList.contains('wp-admin')??false,host:!!document.querySelector('[data-js="gflow-inbox"]'),inboxMenu:!!document.querySelector('#adminmenu a[href*="page=gravityflow-inbox"]')}));
+    console.log('PGR_ADMIN_POSITIVE_CONTROL status='+Number(response?.status()??0)+' destination='+destination+' '+JSON.stringify(d));
+    console.log('PGR_RECOVERY_CONTROL_COMPLETE no_candidate_install no_fixture_creation');
+  }catch(error){
+    const reason=String(error?.message??'');
+    console.log('PGR_RECOVERY_FAILURE stage='+stage+' reason='+(/^[A-Z0-9_]{1,60}$/.test(reason)?reason:'UNCLASSIFIED'));
+    throw Error('REMOTE_HOST_PREFLIGHT_FAILED stage='+stage);
+  }finally{await browser.close();}
 }
 main().catch(error=>{
  const safe=/^(MISSING_DEMO_CONFIGURATION|INVALID_DEMO_BASE_URL|REMOTE_HOST_PREFLIGHT_FAILED stage=[A-Z0-9_]+)$/.test(error.message)?error.message:'REMOTE_HOST_PREFLIGHT_FAILED setup';

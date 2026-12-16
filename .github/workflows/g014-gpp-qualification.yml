@@ -1,7 +1,7 @@
 # Bounded shared-host native matrix; additional G008 and GPP evidence remains distinct.
 # The historical local-lab job is retained in the parent revision and must not run
 # with the held vendor packages. Do not merge this diagnostic workflow as acceptance.
-name: G014 shared host native qualification
+name: G014 bounded cleanup and admin control
 on:
   push:
     branches: [test/pgr29-g014-focused]
@@ -13,11 +13,11 @@ permissions:
   contents: read
 jobs:
   remote-preflight:
-    name: G014 native matrix with baseline restoration
+    name: Recover temporary helper and observe native admin access
     if: github.event_name == 'push' && github.repository == 'rezahh107/PersianGravity' && github.ref == 'refs/heads/test/pgr29-g014-focused'
     environment: pgr-g014-qualification
     runs-on: ubuntu-24.04
-    timeout-minutes: 40
+    timeout-minutes: 10
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
@@ -34,48 +34,11 @@ jobs:
           node --check tests/g014-gpp/remote-preflight.cjs
           npm install --prefix "$RUNNER_TEMP/pgr-playwright" --no-save --no-audit --no-fund playwright@1.55.0
           "$RUNNER_TEMP/pgr-playwright/node_modules/.bin/playwright" install --with-deps chromium
-      - name: Verify published original package (no credentials)
-        shell: bash
-        run: |
-          set -Eeuo pipefail
-          umask 077
-          curl --silent --show-error --fail --location --proto '=https' --proto-redir '=https' --max-time 90 --output "$RUNNER_TEMP/pgr-original.zip" https://github.com/rezahh107/PersianGravity/releases/download/v5.0.1/persian-gravityforms-5.0.1.zip
-          echo "f602c16ef5a8ce22962fb5689b9c21d50d59fecd8844e7cf5f69102f586c9945  $RUNNER_TEMP/pgr-original.zip" | sha256sum -c -
-          PGR_PACKAGE_SOURCE_SHA="$GITHUB_SHA" bash tools/build-production-package.sh
-          version="$(php tools/release/release-tool.php current)"
-          test "$version" = "5.0.1"
-          cp "dist/persian-gravityforms-$version.zip" "$RUNNER_TEMP/pgr-candidate.zip"
-          python3 - "$RUNNER_TEMP" <<'PY'
-          import hashlib,json,sys,zipfile,pathlib
-          p=pathlib.Path(sys.argv[1])
-          for source,target in [('pgr-original.zip','pgr-expected.json'),('pgr-candidate.zip','pgr-candidate.json')]:
-              with zipfile.ZipFile(p/source) as z:
-                  files={}
-                  for item in z.infolist():
-                      if item.is_dir(): continue
-                      parts=item.filename.split('/')
-                      assert parts[0]=='persian-gravityforms' and len(parts)>1 and all(x not in ('','.','..') for x in parts)
-                      name='/'.join(parts[1:])
-                      assert name not in files
-                      data=z.read(item)
-                      files[name]={'bytes':len(data),'sha256':hashlib.sha256(data).hexdigest()}
-                  assert 'persian-gravityforms.php' in files and 'release-manifest.json' in files
-                  (p/target).write_text(json.dumps(files,sort_keys=True))
-          PY
-          php -l tests/g014-gpp/remote-readback.php
-          mkdir -p "$RUNNER_TEMP/pgr-g014-temporary-readback"
-          cp tests/g014-gpp/remote-readback.php "$RUNNER_TEMP/pgr-g014-temporary-readback/pgr-g014-temporary-readback.php"
-          (cd "$RUNNER_TEMP" && zip -q pgr-g014-temporary-readback.zip pgr-g014-temporary-readback/pgr-g014-temporary-readback.php)
-      - name: Native G014 baseline and candidate; restore original product and fixtures
+      - name: Recover only known temporary helper and observe admin positive control
         env:
           PGR_DEMO_URL: ${{ secrets.PGR_DEMO_URL }}
           PGR_DEMO_USERNAME: ${{ secrets.PGR_DEMO_USERNAME }}
           PGR_DEMO_PASSWORD: ${{ secrets.PGR_DEMO_PASSWORD }}
-          PGR_EXPECTED_FINGERPRINT: ${{ runner.temp }}/pgr-expected.json
-          PGR_CANDIDATE_FINGERPRINT: ${{ runner.temp }}/pgr-candidate.json
-          PGR_BASELINE_ZIP: ${{ runner.temp }}/pgr-original.zip
-          PGR_CANDIDATE_ZIP: ${{ runner.temp }}/pgr-candidate.zip
-          PGR_READBACK_ZIP: ${{ runner.temp }}/pgr-g014-temporary-readback.zip
         shell: bash
         run: |
           set -eu
