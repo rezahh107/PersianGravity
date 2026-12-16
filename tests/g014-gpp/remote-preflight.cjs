@@ -348,7 +348,24 @@ async function main() {
         await next.scrollIntoViewIfNeeded({timeout:3000});
         const afterGeometry=await geometry();
         console.log('PGR_PAGING_GEOMETRY after='+JSON.stringify(afterGeometry));
-        check(afterGeometry.centerInViewport&&afterGeometry.centerOwned,'PAGING_SCROLL_TARGET');
+        const hitStack=await next.evaluate(el=>{
+          const r=el.getBoundingClientRect(),x=r.left+r.width/2,y=r.top+r.height/2;
+          const safe=node=>{
+            const cs=getComputedStyle(node), classes=String(node.className||'').split(/\s+/).filter(Boolean);
+            return {tag:node.tagName?.toLowerCase()||'none',
+              classes:classes.filter(c=>/^ag-|^gflow-|^gpp-|^wp-/.test(c)).slice(0,8),
+              pointerEvents:cs.pointerEvents,opacity:cs.opacity,position:cs.position,zIndex:cs.zIndex,
+              ownsButton:node===el||node.contains(el),ownedByButton:el.contains(node),
+              rowSummary:!!node.closest?.('.ag-paging-row-summary-panel'),
+              pageSummary:!!node.closest?.('.ag-paging-page-summary-panel'),
+              pager:!!node.closest?.('.ag-paging-panel'),
+              gppSurface:!!node.closest?.('[data-gpp-inbox-surface]')};
+          };
+          return document.elementsFromPoint(x,y).slice(0,6).map(safe);
+        });
+        console.log('PGR_PAGING_HIT_STACK '+JSON.stringify(hitStack));
+        check(afterGeometry.centerInViewport,'PAGING_SCROLL_VIEWPORT');
+        if(!afterGeometry.centerOwned) fail('PAGING_POINTER_OWNER');
         let trial='PASS';
         try{await next.click({trial:true,timeout:3000});}
         catch(error){
