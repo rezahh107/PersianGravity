@@ -1,7 +1,7 @@
 # Bounded shared-host native matrix; additional G008 and GPP evidence remains distinct.
 # The historical local-lab job is retained in the parent revision and must not run
 # with the held vendor packages. Do not merge this diagnostic workflow as acceptance.
-name: G014 shared host native qualification
+name: G014 focused pagination and authorization
 on:
   push:
     branches: [test/pgr29-g014-focused]
@@ -13,7 +13,7 @@ permissions:
   contents: read
 jobs:
   remote-preflight:
-    name: G014 native matrix with baseline restoration
+    name: G014 remaining pagination and authorization
     if: github.event_name == 'push' && github.repository == 'rezahh107/PersianGravity' && github.ref == 'refs/heads/test/pgr29-g014-focused'
     environment: pgr-g014-qualification
     runs-on: ubuntu-24.04
@@ -41,6 +41,9 @@ jobs:
           umask 077
           curl --silent --show-error --fail --location --proto '=https' --proto-redir '=https' --max-time 90 --output "$RUNNER_TEMP/pgr-original.zip" https://github.com/rezahh107/PersianGravity/releases/download/v5.0.1/persian-gravityforms-5.0.1.zip
           echo "f602c16ef5a8ce22962fb5689b9c21d50d59fecd8844e7cf5f69102f586c9945  $RUNNER_TEMP/pgr-original.zip" | sha256sum -c -
+          # Verify the runtime source is unchanged from the 46-case successful matrix.
+          git fetch --no-tags --depth=1 origin 30982c6ef64f390ebf60bcb009f592dfa6f0b4e6
+          git diff --exit-code 30982c6ef64f390ebf60bcb009f592dfa6f0b4e6 HEAD -- persian-gravityforms.php uninstall.php readme.txt admin assets includes languages
           PGR_PACKAGE_SOURCE_SHA="$GITHUB_SHA" bash tools/build-production-package.sh
           version="$(php tools/release/release-tool.php current)"
           test "$version" = "5.0.1"
@@ -66,7 +69,7 @@ jobs:
           mkdir -p "$RUNNER_TEMP/pgr-g014-temporary-readback"
           cp tests/g014-gpp/remote-readback.php "$RUNNER_TEMP/pgr-g014-temporary-readback/pgr-g014-temporary-readback.php"
           (cd "$RUNNER_TEMP" && zip -q pgr-g014-temporary-readback.zip pgr-g014-temporary-readback/pgr-g014-temporary-readback.php)
-      - name: Native G014 baseline and candidate; restore original product and fixtures
+      - name: Remaining pagination and auth positive/negative controls; restore original host
         env:
           PGR_DEMO_URL: ${{ secrets.PGR_DEMO_URL }}
           PGR_DEMO_USERNAME: ${{ secrets.PGR_DEMO_USERNAME }}

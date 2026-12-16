@@ -311,25 +311,64 @@ async function main() {
       return report;
     };
     const expanded=async(state)=>{
+      stage='PAGING_ACTOR_LOGIN';
       const actor=await loginActor('actor');
+      const u=surfaceUrls(state).SHORTCODE;
       try{
-        const u=surfaceUrls(state).SHORTCODE;
+        stage='PAGING_FIXTURE';
         const s=await observe(actor.p,scenarioUrl(u,1),'EXPANDED');
-        check(s.mode==='rtl'&&s.ids.length>20&&JSON.stringify(s.ids)===JSON.stringify(state.entries.map(Number).sort((a,b)=>a-b)),'PAGING_FIXTURE');
+        const ids=state.entries.map(Number).sort((a,b)=>a-b);
+        check(s.mode==='rtl'&&s.ids.length>20&&JSON.stringify(s.ids)===JSON.stringify(ids),'PAGING_FIXTURE');
         const rows=()=>actor.p.locator('[data-js="gflow-inbox"] .ag-center-cols-container .ag-row[row-id]').evaluateAll(x=>x.map(n=>n.getAttribute('row-id')));
-        const first=await rows(), next=actor.p.locator('[data-js="gflow-inbox"] .ag-paging-button[ref="btNext"]').first();
-        check(await next.count()===1&&!(await next.isDisabled()),'PAGING_NEXT');
+        const first=await rows();
+        const grid=actor.p.locator('[data-js="gflow-inbox"]').first();
+        const buttons=()=>grid.locator('.ag-paging-button').evaluateAll(nodes=>nodes.map(el=>({
+          ref:['btFirst','btPrevious','btNext','btLast'].includes(el.getAttribute('ref'))?el.getAttribute('ref'):'other',
+          dataRef:['btFirst','btPrevious','btNext','btLast'].includes(el.getAttribute('data-ref'))?el.getAttribute('data-ref'):'other',
+          disabled:el.classList.contains('ag-disabled')||el.getAttribute('aria-disabled')==='true',
+          visible:el.getBoundingClientRect().width>0&&el.getBoundingClientRect().height>0
+        })));
+        stage='PAGING_NEXT_CONTROL';
+        console.log('PGR_PAGING_NATIVE_CONTROLS '+JSON.stringify(await buttons()));
+        const next=grid.locator('.ag-paging-button[ref="btNext"], .ag-paging-button[data-ref="btNext"]');
+        const prev=grid.locator('.ag-paging-button[ref="btPrevious"], .ag-paging-button[data-ref="btPrevious"]');
+        check(first.length>0&&await next.count()===1&&await next.isVisible()&&!(await next.isDisabled()),'PAGING_NEXT');
+        check(!await next.evaluate(el=>el.classList.contains('ag-disabled')||el.getAttribute('aria-disabled')==='true'),'PAGING_NEXT_DISABLED');
+        stage='PAGING_NEXT_CLICK';
         await next.click();
-        await actor.p.waitForFunction(ids=>{const r=document.querySelector('[data-js="gflow-inbox"] .ag-row[row-id]');return r&&!ids.includes(r.getAttribute('row-id'));},first,{timeout:15000});
-        await actor.p.locator('[data-js="gflow-inbox"] .ag-paging-button[ref="btPrevious"]').first().click();
-        await actor.p.waitForFunction(id=>document.querySelector('[data-js="gflow-inbox"] .ag-row[row-id]')?.getAttribute('row-id')===id,first[0],{timeout:15000});
+        stage='PAGING_NEXT_RENDER';
+        try{await actor.p.waitForFunction(ids=>{const r=document.querySelector('[data-js="gflow-inbox"] .ag-row[row-id]');return r&&!ids.includes(r.getAttribute('row-id'));},first,{timeout:15000});}
+        catch{console.log('PGR_PAGING_RENDER next_changed='+JSON.stringify((await rows())[0]!==first[0])+' controls='+JSON.stringify(await buttons()));fail('PAGING_CHANGE');}
+        console.log('PGR_PAGING_NEXT_PASS');
+        stage='PAGING_PREVIOUS_CONTROL';
+        check(await prev.count()===1&&await prev.isVisible()&&!await prev.evaluate(el=>el.classList.contains('ag-disabled')||el.getAttribute('aria-disabled')==='true'),'PAGING_PREVIOUS');
+        stage='PAGING_PREVIOUS_CLICK';
+        await prev.click();
+        stage='PAGING_PREVIOUS_RENDER';
+        try{await actor.p.waitForFunction(id=>document.querySelector('[data-js="gflow-inbox"] .ag-row[row-id]')?.getAttribute('row-id')===id,first[0],{timeout:15000});}
+        catch{console.log('PGR_PAGING_RENDER previous_restored='+JSON.stringify((await rows())[0]===first[0])+' controls='+JSON.stringify(await buttons()));fail('PAGING_RESTORE');}
+        console.log('PGR_G014_PAGING_PASS');
+        stage='AUTH_POSITIVE_FIXTURE';
+        const both=await command('viewer_control');
+        const own=Number(both.viewer_entry);
+        check(Number.isSafeInteger(own)&&own>0&&!ids.includes(own)&&both.entries.length===ids.length+1,'AUTH_CONTROL_FIXTURE');
+        stage='AUTH_ACTOR_CONTROL';
+        const after=await observe(actor.p,scenarioUrl(u,1),'ACTOR_AUTH');
+        check(JSON.stringify(after.ids)===JSON.stringify(ids)&&after.actual_rows>0&&after.mode==='rtl','AUTH_ACTOR_SCOPE');
+        stage='AUTH_VIEWER_LOGIN';
         const viewer=await loginActor('viewer');
         try{
-          const v=await viewer.p.goto(scenarioUrl(u,1),{waitUntil:'domcontentloaded'});
-          check(v?.ok()||[401,403].includes(v?.status()),'AUTH_HTTP');
-          const leaks=await viewer.p.evaluate(ids=>Object.values(window.gflow_config?.grids??{}).some(g=>(g.grid_options?.rowData??[]).some(r=>ids.includes(Number(r.id)))),s.ids);
-          check(!leaks,'AUTH_ASSIGNED_ROWS');
+          stage='AUTH_VIEWER_GRID';
+          const v=await observe(viewer.p,scenarioUrl(u,1),'VIEWER_AUTH');
+          // Same actual native Inbox, a real rendered authorized row, and exact
+          // actor/viewer isolation. A missing Grid or empty response must fail.
+          check(v.actual_rows>0&&JSON.stringify(v.ids)===JSON.stringify([own]),'AUTH_VIEWER_SCOPE');
+          check(!v.ids.some(id=>ids.includes(id)),'AUTH_ASSIGNED_ROWS');
+          console.log('PGR_G014_AUTH_PASS viewer_positive_row=true actor_rows_absent=true actor_positive_scope=true');
         }finally{await viewer.ctx.close();}
+      }catch(error){
+        console.log('PGR_EXPANDED_FAILURE stage='+stage+' type='+(error?.name==='TimeoutError'?'TIMEOUT':'ASSERTION_OR_RUNTIME'));
+        throw error;
       }finally{await actor.ctx.close();}
       console.log('PGR_G014_PAGING_AND_AUTH_PASS');
     };
@@ -351,7 +390,7 @@ async function main() {
       fixtureAttempted=true;
       const state=await command('setup',{fixture_password:fixturePassword});
       check(state.token===token&&state.entries.length===3&&state.pages.length===3,'FIXTURE_STATE');
-      const baseReport=await matrix(state,'baseline');
+      console.log('PGR_PRIOR_MATRIX_EVIDENCE retained_run=49843907558 product_runtime_unchanged=true cases=46');
       stage='CANDIDATE_INSTALL';
       replacementAttempted=true;
       await upload(candidateZip,'persian-gravityforms-5.0.1.zip',true);
@@ -361,10 +400,7 @@ async function main() {
       const installed=await readback();
       check(fingerprint(installed,candidate),'CANDIDATE_TREE_MISMATCH');
       console.log('PGR_CANDIDATE_FULL_IDENTITY_PASS files='+Object.keys(candidate).length+' head='+process.env.GITHUB_SHA);
-      const candReport=await matrix(state,'candidate');
-      stage='COMPARE_NATIVE_MATRIX';
-      check(JSON.stringify(baseReport)===JSON.stringify(candReport),'NATIVE_PARITY');
-      console.log('PGR_G014_NATIVE_MATRIX_PARITY_PASS');
+
       stage='FIXTURE_EXPAND';
       const more=await command('expand');
       stage='PAGINATION_AND_AUTH';
@@ -372,7 +408,7 @@ async function main() {
     }catch(error){
       failure=stage;
       const code=String(error?.message??'');
-      console.log('PGR_G014_FAIL stage='+stage+' reason='+(/^[A-Z0-9_]{1,64}$/.test(code)?code:'UNCLASSIFIED'));
+      console.log('PGR_G014_FAIL stage='+stage+' reason='+(/^[A-Z0-9_]{1,64}$/.test(code)?code:error?.name==='TimeoutError'?'TIMEOUT':'UNCLASSIFIED'));
     }finally{
       const cleanupErrors=[];
       let restored=!replacementAttempted, fixturesRemoved=!fixtureAttempted;
@@ -430,7 +466,7 @@ async function main() {
       console.log('PGR_G014_CLEANUP_PASS original_inventory=true helper_absent=true fixture_absent_or_not_created=true');
     }
     if(failure){stage=failure;throw Error('QUALIFICATION_FAILED');}
-    console.log('PGR_G014_REMOTE_NATIVE_PASS scope=matrix_pagination_auth settings_fixture=request_local not_full_G008_or_GPP_qualification');
+    console.log('PGR_G014_REMOTE_NATIVE_PASS scope=pagination_auth prior_matrix_run=49843907558 settings_fixture=request_local not_full_G008_or_GPP_qualification');
   }catch{throw Error('REMOTE_HOST_PREFLIGHT_FAILED stage='+stage);}
   finally{await browser.close();}
 }

@@ -227,6 +227,18 @@ add_action( 'admin_post_pgr_g014_fixture', static function () {
 				$state['entries'][] = (int) $id; pgr_g014_fixture_save( $state );
 				$api->process_workflow( $id );
 			}
+		} elseif ( 'viewer_control' === $op ) {
+			if ( ( $state['token'] ?? '' ) !== $token || count( $state['entries'] ) !== 28 || ! empty( $state['viewer_entry'] ) ) { throw new RuntimeException( 'STATE' ); }
+			$api = new Gravity_Flow_API( $state['form'] );
+			$step = $api->add_step( array( 'step_name' => 'G014 synthetic viewer control', 'step_type' => 'approval', 'type' => 'select', 'assignees' => array( 'user_id|' . $state['viewer'] ), 'assignee_policy' => 'any', 'due_date' => false, 'assignee_notification_enabled' => false ) );
+			if ( ! $step || is_wp_error( $step ) ) { throw new RuntimeException( 'VIEWER_STEP' ); }
+			$id = GFAPI::add_entry( array( 'form_id' => $state['form'], 'created_by' => $state['viewer'], '1' => 'synthetic-viewer-control' ) );
+			if ( is_wp_error( $id ) || ! $id ) { throw new RuntimeException( 'VIEWER_ENTRY' ); }
+			$state['entries'][] = (int) $id; $state['viewer_entry'] = (int) $id; pgr_g014_fixture_save( $state );
+			$entry = GFAPI::get_entry( $id );
+			$api->send_to_step( $entry, $step );
+			$current = $api->get_current_step( GFAPI::get_entry( $id ) );
+			if ( ! $current || (int) $current->get_id() !== (int) $step ) { throw new RuntimeException( 'VIEWER_STEP_READBACK' ); }
 		} elseif ( 'cleanup' === $op ) {
 			if ( ! $state ) { wp_send_json_success( array( 'absent' => true ) ); }
 			if ( ( $state['token'] ?? '' ) !== $token ) { throw new RuntimeException( 'STATE' ); }
