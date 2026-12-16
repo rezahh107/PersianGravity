@@ -374,14 +374,14 @@
             "sort",
             "filter"
           ],
-          "fallback": "The production adapter returns native GravityView output whenever the module is disabled, locale is not fa_IR, the exact GravityView 3.3.4 plugin identity/version is unavailable or drifted, field/context identity is not exact, the authoritative raw Entry value is missing/malformed/out of supported range, or the typed Jalali facade cannot present it.",
+          "fallback": "Native GravityView output is retained unconditionally by the suspended automatic adapter; no raw Entry value is reconstructed.",
           "discovery_state": "RUNTIME_PROVEN",
-          "support_state": "ADMITTED_VERIFIED",
-          "adapter_identity": "PGR_GravityView_Jalali_Presentation_Adapter",
-          "evidence": "Exact GravityView 3.3.4 source plus authentic production-admission WordPress/Playwright evidence proves the date_created field-specific post-format output seam. The bounded adapter reads only the authoritative raw UTC Entry date_created value, delegates visible formatting to PGR_Jalali_Presentation, emits no diagnostic wrapper, preserves user-authored date-looking text, and leaves DB/GFAPI/REST values plus GFAPI/GravityView sorting and the host-native entry_date filter unchanged across enabled, disabled, en_US and forced-version-drift controls.",
-          "drift_behavior": "Admitted only for exact GravityView 3.3.4 and the exact field-specific output seam. Unsupported version, plugin identity, locale, field/context, raw-source, or conversion drift fails closed to native GravityView output.",
-          "runtime_evidence": "g008-gravityview-admission.json",
-          "exact_version_disposition": "ADMITTED_FOR_EXACT_VERSION"
+          "support_state": "NOT_PROVEN",
+          "adapter_identity": null,
+          "evidence": "Historical pre-suspension evidence: Exact GravityView 3.3.4 source plus authentic production-admission WordPress/Playwright evidence proves the date_created field-specific post-format output seam. The bounded adapter reads only the authoritative raw UTC Entry date_created value, delegates visible formatting to PGR_Jalali_Presentation, emits no diagnostic wrapper, preserves user-authored date-looking text, and leaves DB/GFAPI/REST values plus GFAPI/GravityView sorting and the host-native entry_date filter unchanged across enabled, disabled, en_US and forced-version-drift controls. The prior g008-gravityview-admission.json is historical and does not qualify the suspended product or a replacement.",
+          "drift_behavior": "Automatic conversion is suspended for all versions pending a qualified presentation-ownership contract.",
+          "runtime_evidence": null,
+          "exact_version_disposition": "PROTECTIVE_SUSPENSION"
         },
         {
           "id": "gravityview.date-updated",
@@ -396,14 +396,14 @@
             "sort",
             "filter"
           ],
-          "fallback": "The production adapter returns native GravityView output whenever the module is disabled, locale is not fa_IR, the exact GravityView 3.3.4 plugin identity/version is unavailable or drifted, field/context identity is not exact, the authoritative raw Entry value is missing/malformed/out of supported range, or the typed Jalali facade cannot present it.",
+          "fallback": "Native GravityView output is retained unconditionally by the suspended automatic adapter; no raw Entry value is reconstructed.",
           "discovery_state": "RUNTIME_PROVEN",
-          "support_state": "ADMITTED_VERIFIED",
-          "adapter_identity": "PGR_GravityView_Jalali_Presentation_Adapter",
-          "evidence": "Exact GravityView 3.3.4 and Gravity Forms 3.1.1.1 source plus authentic production-admission WordPress/Playwright evidence proves the distinct date_updated field-specific output seam. The bounded adapter reads only the authoritative raw UTC Entry date_updated value, delegates visible formatting to PGR_Jalali_Presentation, emits no diagnostic wrapper, and preserves DB/GFAPI/REST values plus GFAPI/GravityView sorting across enabled, disabled, en_US and forced-version-drift controls. The unconfigured direct filter_date_updated request remains the same native no-op; exhaustive optional date_updated Search Bar configurations are not claimed.",
-          "drift_behavior": "Admitted only for exact GravityView 3.3.4 and the exact field-specific output seam. Unsupported version, plugin identity, locale, field/context, raw-source, or conversion drift fails closed to native GravityView output.",
-          "runtime_evidence": "g008-gravityview-admission.json",
-          "exact_version_disposition": "ADMITTED_FOR_EXACT_VERSION"
+          "support_state": "NOT_PROVEN",
+          "adapter_identity": null,
+          "evidence": "Historical pre-suspension evidence: Exact GravityView 3.3.4 and Gravity Forms 3.1.1.1 source plus authentic production-admission WordPress/Playwright evidence proves the distinct date_updated field-specific output seam. The bounded adapter reads only the authoritative raw UTC Entry date_updated value, delegates visible formatting to PGR_Jalali_Presentation, emits no diagnostic wrapper, and preserves DB/GFAPI/REST values plus GFAPI/GravityView sorting across enabled, disabled, en_US and forced-version-drift controls. The unconfigured direct filter_date_updated request remains the same native no-op; exhaustive optional date_updated Search Bar configurations are not claimed. The prior g008-gravityview-admission.json is historical and does not qualify the suspended product or a replacement.",
+          "drift_behavior": "Automatic conversion is suspended for all versions pending a qualified presentation-ownership contract.",
+          "runtime_evidence": null,
+          "exact_version_disposition": "PROTECTIVE_SUSPENSION"
         }
       ]
     }
