@@ -2,7 +2,7 @@
 
 Focused Persian/Iranian capabilities for Gravity Forms with one canonical `PGR_*` runtime.
 
-- Plugin version: `5.0.0`
+- Plugin version: `5.0.1`
 - WordPress minimum: `6.7`
 - PHP minimum: `8.2`
 - Gravity Forms minimum: `3.0`

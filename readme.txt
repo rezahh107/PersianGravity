@@ -2,7 +2,7 @@
 Contributors: rezahh107
 Requires at least: 6.7
 Requires PHP: 8.2
-Stable tag: 5.0.0
+Stable tag: 5.0.1
 Tags: gravity forms, persian, iran, national id, jalali, scanner
 
 Focused Persian and Iranian capabilities for Gravity Forms with runtime module control, bilingual product UI, and local help.
@@ -123,6 +123,8 @@ Source/unit tests are not equivalent to a real licensed WordPress + Gravity Form
 == Changelog ==
 
 = Unreleased =
+
+= 5.0.1 =
 * Protective correction: temporarily suspend automatic Jalali conversion of GravityView system date fields (date_created and date_updated) to preserve native display restrictions and avoid reconstructing hidden values from entries. Existing Views retain their native date output without configuration changes; other Jalali capabilities remain unchanged. Safe GravityView Jalali presentation is not yet restored.
 
 = 5.0.0 =
