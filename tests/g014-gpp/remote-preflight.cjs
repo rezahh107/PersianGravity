@@ -133,15 +133,17 @@ async function main() {
     // Owner installed the official baseline. Verify its key runtime files and manifest
     // before installing the temporary fixture; whole-tree comparison follows in the same run.
     stage='BASELINE_IDENTITY';
+    let selectedMatches=0;
     for(const file of ['persian-gravityforms.php','includes/class-pgr-gravity-flow-inbox-rtl.php','admin/class-pgr-admin.php','release-manifest.json']){
       await open('wp-admin/plugin-editor.php?file='+encodeURIComponent('persian-gravityforms/'+file)+'&plugin='+encodeURIComponent(product));
       const editor=page.locator('textarea#newcontent');
       check(await editor.count()===1,'BASELINE_EDITOR');
       const body=Buffer.from(await editor.inputValue(),'utf8');
       // HTML textarea normalizes line endings. Only exact bytes are accepted here.
-      check(checkHash(body,baseline[file]),'BASELINE_FILE_MISMATCH');
+      if(checkHash(body,baseline[file]))selectedMatches++;
+      else console.log('PGR_BASELINE_SELECTED_FILE_DIFFERENT file='+file);
     }
-    console.log('PGR_BASELINE_SELECTED_IDENTITY_PASS version=5.0.1 files=4');
+    console.log('PGR_BASELINE_SELECTED_IDENTITY version=5.0.1 matches='+selectedMatches+' total=4; full fingerprint required before product mutation');
     const getAction=async(target)=>{
       check(target.origin===origin&&target.pathname.startsWith(new URL('wp-admin/',base).pathname),'ACTION_ORIGIN');
       const response=await context.request.get(target.href,{maxRedirects:0,timeout:60000});
@@ -349,21 +351,34 @@ async function main() {
       const code=String(error?.message??'');
       console.log('PGR_G014_FAIL stage='+stage+' reason='+(/^[A-Z0-9_]{1,64}$/.test(code)?code:'UNCLASSIFIED'));
     }finally{
+      const cleanupErrors=[];
+      let restored=!replacementAttempted, fixturesRemoved=!fixtureAttempted;
       stage='RESTORE_BASELINE';
-      // Restore only if actual tree differs. Never remove the PGR plugin or its data.
-      if(replacementAttempted){
-        const current=await readback();
-        if(!fingerprint(current,baseline)){
-          await upload(baselineZip,'persian-gravityforms-5.0.1.zip',true);
-          await inventory();
-          if(!await pluginRow(product).evaluate(el=>el.classList.contains('active')))await changeActive(product,'activate');
+      try {
+        if(replacementAttempted){
+          const current=await readback();
+          if(!fingerprint(current,baseline)){
+            await upload(baselineZip,'persian-gravityforms-5.0.1.zip',true);
+            await inventory();
+            if(!await pluginRow(product).evaluate(el=>el.classList.contains('active')))await changeActive(product,'activate');
+          }
+          check(fingerprint(await readback(),baseline),'BASELINE_RESTORE_FAILED');
+          restored=true;
+          console.log('PGR_BASELINE_RESTORE_PASS exact_tree=true');
         }
-        check(fingerprint(await readback(),baseline),'BASELINE_RESTORE_FAILED');
-        console.log('PGR_BASELINE_RESTORE_PASS exact_tree=true');
-      }
+      } catch { cleanupErrors.push('BASELINE_RESTORE'); }
       stage='FIXTURE_CLEANUP';
-      if(fixtureAttempted)check((await command('cleanup')).absent===true,'FIXTURE_RESIDUE');
-      if(helperActive&&settingsDigest!==null)check((await readback()).settings_digest===settingsDigest,'SHARED_SETTINGS_CHANGED');
+      try {
+        if(fixtureAttempted)check((await command('cleanup')).absent===true,'FIXTURE_RESIDUE');
+        fixturesRemoved=true;
+      } catch { cleanupErrors.push('FIXTURE_CLEANUP'); }
+      try {
+        if(helperActive&&settingsDigest!==null)check((await readback()).settings_digest===settingsDigest,'SHARED_SETTINGS_CHANGED');
+      } catch {cleanupErrors.push('SHARED_SETTINGS');}
+      if(!restored||!fixturesRemoved){
+        console.log('PGR_G014_RECOVERY_REQUIRED stages='+cleanupErrors.join(',')+' helper_retained_for_recovery=true');
+        throw Error('RECOVERY_REQUIRED');
+      }
       stage='HELPER_CLEANUP';
       await inventory();
       if(await pluginRow(helper).count()===1){
@@ -383,6 +398,7 @@ async function main() {
       }
       const after=await inventory();
       check(JSON.stringify(before)===JSON.stringify(after),'PLUGIN_INVENTORY_RESTORE');
+      if(cleanupErrors.length){console.log('PGR_G014_RECOVERY_REQUIRED stages='+cleanupErrors.join(','));throw Error('RECOVERY_REQUIRED');}
       console.log('PGR_G014_CLEANUP_PASS original_inventory=true helper_absent=true fixture_absent_or_not_created=true');
     }
     if(failure){stage=failure;throw Error('QUALIFICATION_FAILED');}

@@ -98,7 +98,7 @@ function pgr_g014_fixture_save( $state ) {
 	update_option( 'pgr_g014_temporary_fixture_state', $state, false );
 }
 function pgr_g014_fixture_actor() {
-	if ( ! function_exists( 'get_current_user_id' ) ) { return false; }
+	if ( ! function_exists( 'get_current_user_id' ) || ! function_exists( 'wp_get_current_user' ) ) { return false; }
 	$s = pgr_g014_fixture_state();
 	return ! empty( $s['actor'] ) && (int) $s['actor'] === get_current_user_id();
 }
@@ -183,7 +183,7 @@ add_action( 'admin_post_pgr_g014_fixture', static function () {
 			if ( is_wp_error( $form ) || ! $form ) { throw new RuntimeException( 'FORM' ); }
 			$state['form'] = (int) $form; pgr_g014_fixture_save( $state );
 			$api = new Gravity_Flow_API( $form );
-			$step = $api->add_step( array( 'step_name' => 'G014 synthetic approval', 'step_type' => 'approval', 'type' => 'select', 'assignees' => array( 'user_id|' . $state['actor'] ), 'assignee_policy' => 'any', 'due_date' => false ) );
+			$step = $api->add_step( array( 'step_name' => 'G014 synthetic approval', 'step_type' => 'approval', 'type' => 'select', 'assignees' => array( 'user_id|' . $state['actor'] ), 'assignee_policy' => 'any', 'due_date' => false, 'assignee_notification_enabled' => false ) );
 			if ( ! $step || is_wp_error( $step ) ) { throw new RuntimeException( 'STEP' ); }
 			foreach ( array( 'alpha', 'beta', 'gamma' ) as $marker ) {
 				$id = GFAPI::add_entry( array( 'form_id' => $form, 'created_by' => $state['actor'], '1' => $marker ) );
