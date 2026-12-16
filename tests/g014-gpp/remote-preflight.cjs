@@ -334,6 +334,41 @@ async function main() {
         const prev=grid.locator('.ag-paging-button[ref="btPrevious"], .ag-paging-button[data-ref="btPrevious"]');
         check(first.length>0&&await next.count()===1&&await next.isVisible()&&!(await next.isDisabled()),'PAGING_NEXT');
         check(!await next.evaluate(el=>el.classList.contains('ag-disabled')||el.getAttribute('aria-disabled')==='true'),'PAGING_NEXT_DISABLED');
+        stage='PAGING_NEXT_ACTIONABILITY';
+        const actionability=await next.evaluate(el=>{
+          const r=el.getBoundingClientRect(), x=r.left+r.width/2, y=r.top+r.height/2;
+          const top=document.elementFromPoint(x,y), cs=getComputedStyle(el);
+          const safeClass=node=>node?String(node.className||'').split(/\s+/).filter(Boolean).slice(0,6).join('.'):'none';
+          return {tag:el.tagName.toLowerCase(),role:el.getAttribute('role')||'none',tabindex:el.getAttribute('tabindex')||'none',
+            pointerEvents:cs.pointerEvents,display:cs.display,visibility:cs.visibility,opacity:cs.opacity,
+            width:Math.round(r.width),height:Math.round(r.height),centerOwned:top===el||el.contains(top),
+            topTag:top?.tagName?.toLowerCase()||'none',topClass:safeClass(top)};
+        });
+        console.log('PGR_PAGING_ACTIONABILITY '+JSON.stringify(actionability));
+        let trial='PASS';
+        try{await next.click({trial:true,timeout:3000});}
+        catch(error){
+          const m=String(error?.message??'');
+          trial=/intercepts pointer events/i.test(m)?'POINTER_INTERCEPT':
+            /not stable/i.test(m)?'NOT_STABLE':
+            /outside of the viewport/i.test(m)?'OUTSIDE_VIEWPORT':
+            /not visible/i.test(m)?'NOT_VISIBLE':
+            /not enabled/i.test(m)?'NOT_ENABLED':
+            /detached/i.test(m)?'DETACHED':
+            error?.name==='TimeoutError'?'TIMEOUT_OTHER':'OTHER';
+        }
+        console.log('PGR_PAGING_TRIAL result='+trial);
+        let domClickChanged=false;
+        if(trial!=='PASS'){
+          stage='PAGING_NATIVE_DOM_CLICK_DIAGNOSTIC';
+          await next.evaluate(el=>el.click());
+          try{
+            await actor.p.waitForFunction(ids=>{const r=document.querySelector('[data-js="gflow-inbox"] .ag-row[row-id]');return r&&!ids.includes(r.getAttribute('row-id'));},first,{timeout:3000});
+            domClickChanged=true;
+          }catch{}
+          console.log('PGR_PAGING_DOM_CLICK_DIAGNOSTIC changed='+domClickChanged);
+          fail('PAGING_ACTIONABILITY_'+trial);
+        }
         stage='PAGING_NEXT_CLICK';
         await next.click();
         stage='PAGING_NEXT_RENDER';
