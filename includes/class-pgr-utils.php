@@ -59,13 +59,13 @@ final class PGR_Utils {
 			return null;
 		}
 
-		$value = trim( self::normalize_digits( $value ) );
+		$value = self::normalize_digits( $value );
 
-		if ( '' === $value || ! preg_match( '/^[0-9\s-]+$/', $value ) ) {
+		if ( '' === $value || ! preg_match( '/\A[0-9 -]+\z/', $value ) ) {
 			return null;
 		}
 
-		$value = preg_replace( '/[\s-]+/', '', $value );
+		$value = preg_replace( '/[ -]+/', '', $value );
 
 		if ( ! is_string( $value ) || 10 !== strlen( $value ) || ! ctype_digit( $value ) ) {
 			return null;
