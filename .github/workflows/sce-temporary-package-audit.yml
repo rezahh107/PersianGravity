@@ -1,0 +1,32 @@
+name: Temporary SCE package audit
+on:
+  push:
+    branches: [test/sce-audit-20261217-base]
+    paths: ['.github/workflows/sce-temporary-package-audit.yml']
+permissions:
+  contents: read
+jobs:
+  package:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: 88d06b435a772469bade1bcbe1346acf49260a8c
+          persist-credentials: false
+      - uses: shivammathur/setup-php@v2
+        with:
+          php-version: '8.2'
+          coverage: none
+      - name: Build and verify exact experimental package
+        run: |
+          PGR_PACKAGE_SOURCE_SHA=88d06b435a772469bade1bcbe1346acf49260a8c PGR_PACKAGE_VERSION=5.0.1 bash tools/build-production-package.sh
+          bash tools/release/verify-production-package.sh dist/persian-gravityforms-5.0.1.zip dist/persian-gravityforms-5.0.1.zip.sha256 5.0.1 88d06b435a772469bade1bcbe1346acf49260a8c 5e667c25e04315a1bcca74c2d0aab0be128a259e
+      - uses: actions/upload-artifact@v4
+        with:
+          name: experimental-sce-audit-not-for-production
+          path: |
+            dist/persian-gravityforms-5.0.1.zip
+            dist/persian-gravityforms-5.0.1.zip.sha256
+          retention-days: 7
+          if-no-files-found: error
