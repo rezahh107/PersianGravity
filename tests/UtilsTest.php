@@ -22,6 +22,15 @@ final class UtilsTest extends TestCase {
 		$this->assertNull( PGR_Utils::normalize_national_id( '' ) );
 	}
 
+	public function test_rejects_control_characters_in_national_id() {
+		foreach ( array( "\t", "\n", "\r", "\v", "\f", "\0" ) as $control ) {
+			$this->assertNull( PGR_Utils::normalize_national_id( $control . '0013546244' ) );
+			$this->assertNull( PGR_Utils::normalize_national_id( '001' . $control . '3546244' ) );
+			$this->assertNull( PGR_Utils::normalize_national_id( '0013546244' . $control ) );
+		}
+		$this->assertSame( '0013546244', PGR_Utils::normalize_national_id( ' ۰۰۱-۳۵۴۶۲۴-۴ ' ) );
+	}
+
 	public function test_validates_iranian_national_id_checksum() {
 		$this->assertTrue( PGR_Utils::is_valid_iran_national_id( '0013546244' ) );
 		$this->assertTrue( PGR_Utils::is_valid_iran_national_id( '۱۲۳۴۵۶۷۸۹۱' ) );
