@@ -204,6 +204,7 @@ jobs:
           set -euo pipefail
           git config --local core.autocrlf false
           git reset --hard HEAD
+          git checkout-index --force --all
           php -r '
           $baseline = json_decode(file_get_contents("tools/i18n/admission/baseline.json"), true, 512, JSON_THROW_ON_ERROR);
           $record = null;
@@ -221,10 +222,12 @@ jobs:
           }
           $actual = hash_file("sha256", $path);
           if (!hash_equals($expected, $actual)) {
-              fwrite(STDERR, "Windows checkout did not preserve the committed GravityView source evidence bytes.\\n");
+              fwrite(STDERR, "Expected GravityView source evidence SHA-256: " . $expected . PHP_EOL);
+              fwrite(STDERR, "Actual GravityView source evidence SHA-256: " . $actual . PHP_EOL);
+              fwrite(STDERR, "GravityView source evidence size: " . filesize($path) . PHP_EOL);
               exit(1);
           }
-          echo "Verified committed GravityView source evidence bytes.\\n";
+          echo "Verified committed GravityView source evidence bytes." . PHP_EOL;
           '
           git diff --exit-code
 
