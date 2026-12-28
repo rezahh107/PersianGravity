@@ -137,6 +137,30 @@ final class RepositoryConsistencyTest extends TestCase {
 		$this->assertStringNotContainsString( 'load_textdomain_mofile', $source );
 	}
 
+	public function test_gitattributes_lf_policy_and_package_exclusions() {
+		$root          = dirname( __DIR__ );
+		$gitattributes = $root . '/.gitattributes';
+		$this->assertFileExists( $gitattributes );
+
+		$attributes = file_get_contents( $gitattributes );
+		$this->assertIsString( $attributes );
+		$this->assertStringNotContainsString( "\r", $attributes );
+
+		$lines = preg_split( '/\n/', $attributes );
+		$this->assertContains( '* text=auto eol=lf', $lines );
+		$this->assertContains( '*.sh text eol=lf', $lines );
+		$this->assertContains( '*.po text eol=lf', $lines );
+		$this->assertContains( '*.mo binary', $lines );
+
+		$distignore = file_get_contents( $root . '/.distignore' );
+		$this->assertIsString( $distignore );
+		$this->assertContains( '/.gitattributes', preg_split( '/\r?\n/', $distignore ) );
+
+		$verify_script = file_get_contents( $root . '/tools/release/verify-production-package.sh' );
+		$this->assertIsString( $verify_script );
+		$this->assertStringContainsString( '"$PLUGIN_ROOT/.gitattributes"', $verify_script );
+	}
+
 	/**
 	 * Validate the byte-level invariants required for the shipped Persian gettext source.
 	 *

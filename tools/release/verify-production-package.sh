@@ -116,6 +116,7 @@ FORBIDDEN_FILES=(
   "$PLUGIN_ROOT/README.md"
   "$PLUGIN_ROOT/.distignore"
   "$PLUGIN_ROOT/.gitignore"
+  "$PLUGIN_ROOT/.gitattributes"
 )
 for forbidden in "${FORBIDDEN_FILES[@]}"; do
   if grep -Fxq "$forbidden" "$LISTING"; then
