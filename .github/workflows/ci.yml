@@ -198,6 +198,36 @@ jobs:
       - id: checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
+      - name: Restore committed file bytes before Windows tests
+        shell: bash
+        run: |
+          set -euo pipefail
+          git config --local core.autocrlf false
+          git reset --hard HEAD
+          php -r '
+          $baseline = json_decode(file_get_contents("tools/i18n/admission/baseline.json"), true, 512, JSON_THROW_ON_ERROR);
+          $record = null;
+          foreach ($baseline["products"] as $product) {
+              if (($product["product"] ?? null) === "gravityview") {
+                  $record = $product;
+                  break;
+              }
+          }
+          $path = $record["source_evidence_index_path"] ?? null;
+          $expected = $record["source_evidence_index_sha256"] ?? null;
+          if (!is_string($path) || !is_string($expected) || !is_file($path)) {
+              fwrite(STDERR, "GravityView source evidence identity is unavailable.\\n");
+              exit(1);
+          }
+          $actual = hash_file("sha256", $path);
+          if (!hash_equals($expected, $actual)) {
+              fwrite(STDERR, "Windows checkout did not preserve the committed GravityView source evidence bytes.\\n");
+              exit(1);
+          }
+          echo "Verified committed GravityView source evidence bytes.\\n";
+          '
+          git diff --exit-code
+
       - id: setup_php
         name: Set up PHP 8.2
         uses: shivammathur/setup-php@f3e473d116dcccaddc5834248c87452386958240 # 2.37.2
