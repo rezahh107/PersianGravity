@@ -1,0 +1,38 @@
+# Canonical LF line-ending policy for PersianGravity.
+# Keeps Windows checkouts (even with global core.autocrlf=true) and
+# isolated Git runtimes deterministic while preserving binary assets untouched.
+
+* text=auto eol=lf
+
+# Source, scripts, gettext catalogs, docs, and config (always LF)
+*.php text eol=lf
+*.js text eol=lf
+*.mjs text eol=lf
+*.css text eol=lf
+*.json text eol=lf
+*.md text eol=lf
+*.txt text eol=lf
+*.xml text eol=lf
+*.dist text eol=lf
+*.yml text eol=lf
+*.yaml text eol=lf
+*.po text eol=lf
+*.pot text eol=lf
+*.sh text eol=lf
+*.py text eol=lf
+.distignore text eol=lf
+.gitignore text eol=lf
+.gitattributes text eol=lf
+
+# Compiled gettext catalogs and binary/archive assets
+*.mo binary
+*.zip binary
+*.png binary
+*.jpg binary
+*.jpeg binary
+*.gif binary
+*.webp binary
+*.ico binary
+*.pdf binary
+*.woff binary
+*.woff2 binary
