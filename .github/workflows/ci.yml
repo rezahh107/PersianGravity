@@ -205,6 +205,7 @@ jobs:
           git config --local core.autocrlf false
           git reset --hard HEAD
           git checkout-index --force --all
+          git cat-file blob HEAD:tools/i18n/admission/gravityview-source-evidence.json > tools/i18n/admission/gravityview-source-evidence.json
           php -r '
           $baseline = json_decode(file_get_contents("tools/i18n/admission/baseline.json"), true, 512, JSON_THROW_ON_ERROR);
           $record = null;
