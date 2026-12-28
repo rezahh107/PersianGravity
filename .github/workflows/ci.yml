@@ -3,6 +3,7 @@ name: CI
 on:
   push:
   pull_request:
+  workflow_dispatch:
 
 permissions:
   contents: read
@@ -126,3 +127,196 @@ jobs:
 
       - name: Run PHPUnit
         run: composer test
+
+  ci-result-ubuntu:
+    runs-on: ubuntu-24.04
+    steps:
+      - id: checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - id: setup_php
+        name: Set up PHP 8.2
+        uses: shivammathur/setup-php@f3e473d116dcccaddc5834248c87452386958240 # 2.37.2
+        with:
+          php-version: '8.2'
+          tools: composer
+          coverage: none
+
+      - id: composer_install
+        name: Install development dependencies
+        shell: bash
+        run: composer install --no-interaction --no-progress --prefer-dist
+
+      - id: phpunit
+        name: Run PHPUnit with JUnit log
+        shell: bash
+        run: vendor/bin/phpunit --log-junit junit.xml
+
+      - id: build_package
+        name: Build archive package
+        shell: bash
+        env:
+          RUNNER_TEMP_DIR: ${{ runner.temp }}
+        run: |
+          set -euo pipefail
+          head7="$(git rev-parse HEAD | cut -c1-7)"
+          git archive --format=zip --output="${RUNNER_TEMP_DIR}/persian-gravity-${head7}.zip" HEAD
+
+      - id: collect_platform
+        name: Collect ubuntu ci-result/2 platform record
+        if: always()
+        shell: bash
+        env:
+          CI_CHECKOUT_OUTCOME: ${{ steps.checkout.outcome }}
+          CI_SETUP_PHP_OUTCOME: ${{ steps.setup_php.outcome }}
+          CI_COMPOSER_OUTCOME: ${{ steps.composer_install.outcome }}
+          CI_PHPUNIT_OUTCOME: ${{ steps.phpunit.outcome }}
+          CI_BUILD_OUTCOME: ${{ steps.build_package.outcome }}
+          RUNNER_TEMP_DIR: ${{ runner.temp }}
+        run: |
+          set -euo pipefail
+          python3 tools/ci/ci_result.py collect \
+            --platform ubuntu \
+            --runner ubuntu-24.04 \
+            --php-version 8.2 \
+            --junit junit.xml \
+            --package-dir "${RUNNER_TEMP_DIR}" \
+            --output "${RUNNER_TEMP_DIR}/platform-ubuntu.json"
+
+      - name: Upload ubuntu platform record
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: platform-ubuntu
+          path: ${{ runner.temp }}/platform-ubuntu.json
+          if-no-files-found: warn
+          retention-days: 1
+
+  ci-result-windows:
+    runs-on: windows-2025
+    steps:
+      - id: checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - id: setup_php
+        name: Set up PHP 8.2
+        uses: shivammathur/setup-php@f3e473d116dcccaddc5834248c87452386958240 # 2.37.2
+        with:
+          php-version: '8.2'
+          tools: composer
+          coverage: none
+
+      - id: composer_install
+        name: Install development dependencies
+        shell: bash
+        run: composer install --no-interaction --no-progress --prefer-dist
+
+      - id: phpunit
+        name: Run PHPUnit with JUnit log
+        shell: bash
+        run: vendor/bin/phpunit --log-junit junit.xml
+
+      - id: build_package
+        name: Build archive package
+        shell: bash
+        env:
+          RUNNER_TEMP_DIR: ${{ runner.temp }}
+        run: |
+          set -euo pipefail
+          head7="$(git rev-parse HEAD | cut -c1-7)"
+          git archive --format=zip --output="${RUNNER_TEMP_DIR}/persian-gravity-${head7}.zip" HEAD
+
+      - id: collect_platform
+        name: Collect windows ci-result/2 platform record
+        if: always()
+        shell: bash
+        env:
+          CI_CHECKOUT_OUTCOME: ${{ steps.checkout.outcome }}
+          CI_SETUP_PHP_OUTCOME: ${{ steps.setup_php.outcome }}
+          CI_COMPOSER_OUTCOME: ${{ steps.composer_install.outcome }}
+          CI_PHPUNIT_OUTCOME: ${{ steps.phpunit.outcome }}
+          CI_BUILD_OUTCOME: ${{ steps.build_package.outcome }}
+          RUNNER_TEMP_DIR: ${{ runner.temp }}
+        run: |
+          set -euo pipefail
+          if command -v python3 >/dev/null 2>&1 && python3 -c "import sys" >/dev/null 2>&1; then
+            PYTHON_BIN="python3"
+          else
+            PYTHON_BIN="python"
+          fi
+          "${PYTHON_BIN}" tools/ci/ci_result.py collect \
+            --platform windows \
+            --runner windows-2025 \
+            --php-version 8.2 \
+            --junit junit.xml \
+            --package-dir "${RUNNER_TEMP_DIR}" \
+            --output "${RUNNER_TEMP_DIR}/platform-windows.json"
+
+      - name: Upload windows platform record
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: platform-windows
+          path: ${{ runner.temp }}/platform-windows.json
+          if-no-files-found: warn
+          retention-days: 1
+
+  ci-result-aggregate:
+    needs: [quality, unit, ci-result-ubuntu, ci-result-windows]
+    if: always()
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Download ubuntu platform record
+        continue-on-error: true
+        uses: actions/download-artifact@634f93cb2916e3fdff6788551b99b062d0335ce0 # v5
+        with:
+          name: platform-ubuntu
+          path: ${{ runner.temp }}/platforms/ubuntu
+
+      - name: Download windows platform record
+        continue-on-error: true
+        uses: actions/download-artifact@634f93cb2916e3fdff6788551b99b062d0335ce0 # v5
+        with:
+          name: platform-windows
+          path: ${{ runner.temp }}/platforms/windows
+
+      - id: aggregate
+        name: Aggregate ci-result/2 payload
+        shell: bash
+        env:
+          CI_HEAD_SHA: ${{ github.sha }}
+          CI_BRANCH: ${{ github.head_ref || github.ref_name }}
+          CI_EVENT: ${{ github.event_name }}
+          CI_RUN_ID: ${{ github.run_id }}
+          CI_RUN_ATTEMPT: ${{ github.run_attempt }}
+          CI_QUALITY_RESULT: ${{ needs.quality.result }}
+          CI_UNIT_RESULT: ${{ needs.unit.result }}
+          CI_UBUNTU_JOB_RESULT: ${{ needs.ci-result-ubuntu.result }}
+          CI_WINDOWS_JOB_RESULT: ${{ needs.ci-result-windows.result }}
+          RUNNER_TEMP_DIR: ${{ runner.temp }}
+        run: |
+          set -euo pipefail
+          python3 tools/ci/ci_result.py aggregate \
+            --ubuntu-json "${RUNNER_TEMP_DIR}/platforms/ubuntu/platform-ubuntu.json" \
+            --windows-json "${RUNNER_TEMP_DIR}/platforms/windows/platform-windows.json" \
+            --output-dir "${RUNNER_TEMP_DIR}/ci-result-out"
+
+      - name: Upload ci-result/2 artifact
+        if: always() && steps.aggregate.outputs.artifact_name != ''
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: ${{ steps.aggregate.outputs.artifact_name }}
+          path: ${{ runner.temp }}/ci-result-out/ci-result.json
+          if-no-files-found: error
+
+      - name: Enforce ci-result/2 gate
+        if: always() && (steps.aggregate.outputs.outcome != 'PASS' || steps.aggregate.outputs.execution_state != 'complete')
+        shell: bash
+        env:
+          CI_OUTCOME: ${{ steps.aggregate.outputs.outcome }}
+          CI_EXECUTION_STATE: ${{ steps.aggregate.outputs.execution_state }}
+        run: |
+          echo "ci-result/2 gate did not pass (execution_state=${CI_EXECUTION_STATE}, outcome=${CI_OUTCOME})." >&2
+          exit 1
