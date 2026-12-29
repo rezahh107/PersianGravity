@@ -239,9 +239,10 @@ final class GravityFlowCompatibilityDiagnosticsTest extends TestCase {
 		$this->assertStringContainsString( "HOST_VERSION_CONSTANT = 'GRAVITY_FLOW_VERSION'", $date_adapter );
 		$this->assertStringContainsString( "HOST_BASENAME_CONSTANT = 'GRAVITY_FLOW_PLUGIN_BASENAME'", $date_adapter );
 		$this->assertStringContainsString( "HOST_PLUGIN_BASENAME = 'gravityflow/gravityflow.php'", $date_adapter );
-		$this->assertStringContainsString( "PGR_PATH . 'includes/localization/products.php'", $date_adapter );
-		$this->assertStringContainsString( "['target_version']", $date_adapter );
-		$this->assertStringContainsString( 'is_exact_qualified_date_family_host()', $date_adapter );
+		$this->assertStringContainsString( 'has_qualified_host_identity()', $date_adapter );
+		$this->assertStringNotContainsString( 'is_exact_qualified_date_family_host', $date_adapter );
+		$this->assertStringNotContainsString( 'includes/localization/products.php', $date_adapter );
+		$this->assertStringNotContainsString( "['target_version']", $date_adapter );
 		$this->assertStringNotContainsString( "'3.1.0'", $date_adapter );
 
 		$digit_adapter = (string) file_get_contents( $root . '/includes/class-pgr-gravity-flow-entry-detail-persian-digits-presentation-adapter.php' );

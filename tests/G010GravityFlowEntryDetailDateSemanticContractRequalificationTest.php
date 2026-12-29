@@ -70,14 +70,14 @@ final class G010GravityFlowEntryDetailDateSemanticContractRequalificationTest ex
 		$this->assertNotFalse( $method_end );
 
 		$method = substr( $source, $method_start, $method_end - $method_start );
-		$guard  = strpos( $method, '! $this->is_exact_qualified_date_family_host()' );
+		$guard  = strpos( $method, '! $this->has_qualified_host_identity()' );
 		$arm    = strpos( $method, '$this->active_marker_format = $this->marked_format( $native_format );' );
 
 		$this->assertNotFalse( $guard );
 		$this->assertNotFalse( $arm );
 		$this->assertLessThan( $arm, $guard, 'Exact repository-qualified host admission must run before marker ownership is armed.' );
 
-		$this->assertStringContainsString( "['target_version']", $source );
+		$this->assertStringNotContainsString( "['target_version']", $source );
 		$this->assertStringNotContainsString( "add_filter( 'gravityflow_step_due_date_timestamp'", $source );
 		$this->assertStringNotContainsString( "add_filter( 'gravityflow_step_expiration_timestamp'", $source );
 		$this->assertStringNotContainsString( '::status_snapshot(', $source );

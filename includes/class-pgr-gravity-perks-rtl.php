@@ -1,6 +1,6 @@
 <?php
 /**
- * Bounded RTL compatibility for the exact GP Advanced Select integration.
+ * Bounded RTL compatibility for the GP Advanced Select integration.
  *
  * @package PersianGravity
  */
@@ -9,10 +9,10 @@ defined( 'ABSPATH' ) || exit;
 
 /** Correct source-proven Tom Select RTL caret behavior without modifying vendor files. */
 final class PGR_Gravity_Perks_RTL {
-	/** Exact admitted GP Advanced Select version. */
-	private const TARGET_VERSION = '1.1.21';
+	/** Host-owned runtime version observation. Version equality is not eligibility. */
+	private const HOST_VERSION_CONSTANT = 'GP_ADVANCED_SELECT_VERSION';
 
-	/** Exact upstream style handle in GP Advanced Select 1.1.21. */
+	/** Upstream Tom Select style handle registered by GP Advanced Select. */
 	private const STYLE_HANDLE = 'gp-advanced-select-tom-select';
 
 	/** Whether the request-local inline fix has already been attached. */
@@ -26,7 +26,7 @@ final class PGR_Gravity_Perks_RTL {
 	}
 
 	/**
-	 * Attach the fix only for fa_IR RTL requests and only after the exact vendor
+	 * Attach the fix only for fa_IR RTL requests and only after the vendor
 	 * handle has been registered. Inline CSS then prints only when that handle is
 	 * actually enqueued by GP Advanced Select.
 	 *
@@ -35,8 +35,7 @@ final class PGR_Gravity_Perks_RTL {
 	public function maybe_attach() {
 		if (
 			$this->attached
-			|| ! defined( 'GP_ADVANCED_SELECT_VERSION' )
-			|| self::TARGET_VERSION !== GP_ADVANCED_SELECT_VERSION
+			|| ! $this->has_valid_host_version_identity()
 			|| 'fa_IR' !== determine_locale()
 			|| ! is_rtl()
 			|| ! wp_style_is( self::STYLE_HANDLE, 'registered' )
@@ -50,7 +49,30 @@ final class PGR_Gravity_Perks_RTL {
 	}
 
 	/**
-	 * The exact GP Advanced Select runtime creates a `gfield_select` Tom Select
+	 * Validate GP Advanced Select version identity without making version
+	 * equality an activation oracle. Capability eligibility comes from the
+	 * runtime locale, RTL state, and registered style handle contract.
+	 *
+	 * @return bool
+	 */
+	private function has_valid_host_version_identity() {
+		if ( ! defined( self::HOST_VERSION_CONSTANT ) ) {
+			return false;
+		}
+
+		$raw = constant( self::HOST_VERSION_CONSTANT );
+		if ( ! is_string( $raw ) ) {
+			return false;
+		}
+
+		$version = trim( $raw );
+		return '' !== $version
+			&& strlen( $version ) <= 32
+			&& 1 === preg_match( '/^[A-Za-z0-9][A-Za-z0-9._+\-]*$/', $version );
+	}
+
+	/**
+	 * The GP Advanced Select runtime creates a `gfield_select` Tom Select
 	 * wrapper with its `change_listener` plugin and sets `rtl` on that wrapper.
 	 * The bundled stylesheet targets `.ts-control.rtl` instead and keeps the
 	 * single-select caret on the LTR side. Scope the compatibility rule to the
