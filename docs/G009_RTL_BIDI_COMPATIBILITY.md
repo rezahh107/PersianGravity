@@ -2,7 +2,7 @@
 
 ## Scope and ownership
 
-PersianGravity owns only bounded Persian/RTL compatibility for explicitly admitted Gravity ecosystem products and exact admitted versions. WordPress locale resolution and `is_rtl()` remain authoritative. Vendor-native RTL is preferred; a surface that works natively remains adapter-free.
+PersianGravity owns only bounded Persian/RTL compatibility for explicitly admitted Gravity ecosystem products and their capability-local runtime contracts. Exact package versions and hashes remain qualification evidence; they are runtime equality gates only where a specific adapter explicitly requires them. WordPress locale resolution and `is_rtl()` remain authoritative. Vendor-native RTL is preferred; a surface that works natively remains adapter-free.
 
 PersianGravity does not own Gravity Flow workflow/data/assignment/search/sort/filter/paging/navigation/permissions/state, AG Grid state machinery, GravityView business behavior, GPP presentation, or theme/page-width layout. Vendor packages/updaters are immutable. There is no site-wide direction reset and no future-version compatibility promise. This batch does not expand GravityView-specific qualification; its pre-existing representative regression remains only a preservation check.
 
@@ -29,7 +29,7 @@ The reconciliation gate treats only committed `NATIVE_PASS` and `ADAPTER_REQUIRE
 A production adapter is admitted only when evidence establishes the narrowest supported seam and the strongest practical conjunction of gates. Depending on the vendor surface this can include:
 
 1. effective WordPress locale and `is_rtl()`;
-2. exact admitted product/version;
+2. the capability's actual runtime host-identity/version-type contract (exact equality only where explicitly required);
 3. exact vendor-owned CSS/JS handle;
 4. authentic request/surface identity;
 5. source-proven DOM/state signature where vendor runtime state matters.
@@ -50,11 +50,15 @@ The current exact-package/current-Head WU008 qualification establishes these ini
 - GP File Upload Pro 1.5.13 authentic frontend: `NATIVE_PASS`. The exact installed source probe binds the real PHP gettext → `wp_localize_script()` path, and the browser renders `انتخاب فایل‌ها`, `فایل‌ها را اینجا رها کنید` and `یا` under fa_IR/RTL while en_US remains native English. The real mixed filename `گزارش-ID-1234.txt` is preserved with a BiDi-isolated filename node.
 - GP Advanced Select 1.1.21 authentic Tom Select: `ADAPTER_REQUIRED_AND_VERIFIED`. The exact `gp-advanced-select-tom-select` handle and `.ts-wrapper.gfield_select.single.plugin-change_listener.rtl` state are present. The bounded adapter moves the caret to the RTL side and computes a 36px inline-end reserve versus 12px inline-start at both viewports; typing, search, ArrowDown/Enter selection and focus remain usable. The LTR control has no PersianGravity inline style and remains native.
 
-These are not product-wide future-version claims. Each state is bounded by the exact version/package/surface contract recorded in the registry.
+These are not product-wide future-version claims. The versions/package hashes recorded in the registry bind the authentic qualification evidence; the production runtime gate is the adapter-local contract described below and is not automatically an exact-version comparison.
+
+## 5.1.0 runtime gate versus historical qualification evidence
+
+The registered exact versions and hashes below identify the packages actually source-inspected/browser-exercised; they must not be read as a universal runtime version whitelist. In particular, the 5.1.0 `PGR_Gravity_Perks_RTL` production gate rejects a missing or non-string `GP_ADVANCED_SELECT_VERSION`, an empty/overlong/malformed version string, a non-`fa_IR` locale, a non-RTL request, or an absent `gp-advanced-select-tom-select` registered handle. It does **not** require exact equality with `1.1.21`. That version remains the authentic historical Advanced Select source/browser evidence baseline. Likewise, Gravity Flow `3.1.0` in the G-014 browser evidence is a historical browser qualification baseline, not the meaning of G-014's runtime `host=admitted` value. Synthetic or valid version-string drift alone never qualifies a real newer package.
 
 ## Existing GP Advanced Select precedent
 
-`PGR_Gravity_Perks_RTL` remains the only executable Gravity Perks RTL compatibility adapter. Its production gate is now the conjunction of exact GP Advanced Select `1.1.21`, effective `fa_IR`, WordPress RTL, and the exact registered `gp-advanced-select-tom-select` handle. Version/locale/RTL/handle absence fails closed before any inline CSS is attached.
+`PGR_Gravity_Perks_RTL` remains the only executable Gravity Perks RTL compatibility adapter. Its 5.1.0 production gate is the conjunction of a defined, actual-string, non-empty, <=32-character syntactically valid `GP_ADVANCED_SELECT_VERSION`, effective `fa_IR`, WordPress RTL, and the exact registered `gp-advanced-select-tom-select` handle; it does not compare that version for equality with `1.1.21`. Version/locale/RTL/handle absence fails closed before any inline CSS is attached.
 
 Exact-package runtime showed the vendor sets RTL on the wrapper, specifically `.ts-wrapper.gfield_select.single.plugin-change_listener.rtl`, while its bundled direction selectors expect `.ts-control.rtl` and its single-select caret remains right-pinned. The first physical-padding repair moved the caret but did not reserve the mirrored text gap in the real browser. The final bounded rule therefore scopes to the authentic GP Advanced Select wrapper and uses logical `padding-inline-start/end`; exact browser evidence confirms 12px start / 36px end in RTL. This does not target unrelated Tom Select instances.
 

@@ -272,7 +272,12 @@ final class PGR_Gravity_Flow_Entry_Detail_Jalali_Presentation_Adapter {
 			return false;
 		}
 
-		$version = trim( (string) constant( self::HOST_VERSION_CONSTANT ) );
+		$raw_version = constant( self::HOST_VERSION_CONSTANT );
+		if ( ! is_string( $raw_version ) ) {
+			return false;
+		}
+
+		$version = trim( $raw_version );
 		if ( '' === $version || strlen( $version ) > 32 || 1 !== preg_match( '/^[A-Za-z0-9][A-Za-z0-9._+\-]*$/', $version ) ) {
 			return false;
 		}

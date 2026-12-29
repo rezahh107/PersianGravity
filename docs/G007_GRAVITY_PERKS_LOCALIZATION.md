@@ -12,6 +12,10 @@ G-007 is an exact-package, exact-domain extension of PersianGravity's existing b
 
 All 127 canonical identities are `CONTENT_ADMITTED_FULL`, with two review passes, three second-pass wording corrections, no fuzzy entries, no empty translations, and no unreviewed or rejected identities. Runtime product manifests remain declarative and all three native script-translation maps are empty.
 
+### 5.1.0 runtime gate versus historical evidence baseline
+
+The exact product/version/package rows above are immutable source and browser qualification evidence, not a runtime equality allowlist. In release 5.1.0, `PGR_Gravity_Perks_RTL` requires `GP_ADVANCED_SELECT_VERSION` to exist as an actual string, remain non-empty after trimming, be no longer than 32 characters, and match the bounded version syntax. Runtime attachment additionally requires effective `fa_IR`, `is_rtl()`, and the registered `gp-advanced-select-tom-select` style handle. Exact equality with `1.1.21` is not a runtime gate. The owner-supplied Advanced Select `1.1.21` package remains the authentic qualification baseline; this runtime policy does not prove that an actual later package has been browser-qualified.
+
 ## Source authority and POT reconciliation
 
 Source extraction is based on literal gettext calls in the exact supplied package source, not POT membership alone. The vendor POTs are retained as consistency evidence:
@@ -40,13 +44,13 @@ The exact Advanced Select package uses the style handle `gp-advanced-select-tom-
 
 PersianGravity adds one bounded compatibility adapter, `PGR_Gravity_Perks_RTL`, which:
 
-- requires exact GP Advanced Select `1.1.21`, effective locale `fa_IR`, WordPress RTL, and the exact registered `gp-advanced-select-tom-select` handle;
+- requires a defined, actual-string `GP_ADVANCED_SELECT_VERSION` that is non-empty after trimming, no longer than 32 characters and syntactically valid, plus effective locale `fa_IR`, WordPress RTL, and the exact registered `gp-advanced-select-tom-select` handle; exact `1.1.21` remains the source/browser evidence baseline, not a runtime equality check;
 - attaches inline CSS to that vendor-owned handle instead of editing vendor files;
 - scopes the actual correction to `.ts-wrapper.gfield_select.plugin-change_listener.rtl`, the authentic wrapper state observed in the exact package;
 - moves the single-select caret to the left and mirrors its text reserve with logical `padding-inline-start/end`;
 - remains dormant when Advanced Select is absent, version/locale/RTL drifts, or the exact style handle is unavailable.
 
-The first real-package qualification showed that caret position alone was insufficient: the previous physical padding expression left the computed RTL reserve at 0px left / 12px right. The final logical rule computes 36px inline-end / 12px inline-start in both tested RTL viewports while search, typing, keyboard selection and focus remain usable. The en_US/LTR control receives no adapter CSS. This is an exact-version compatibility repair, not a general Tom Select override.
+The first real-package qualification showed that caret position alone was insufficient: the previous physical padding expression left the computed RTL reserve at 0px left / 12px right. The final logical rule computes 36px inline-end / 12px inline-start in both tested RTL viewports while search, typing, keyboard selection and focus remain usable. The en_US/LTR control receives no adapter CSS. The correction was derived from exact package `1.1.21` evidence, while the 5.1.0 runtime gate is the bounded string-version/locale/RTL/style-handle contract above; no general Tom Select override or later-package browser qualification is implied.
 
 ## Deterministic artifacts and authority
 

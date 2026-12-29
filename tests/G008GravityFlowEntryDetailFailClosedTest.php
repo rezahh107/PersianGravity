@@ -197,4 +197,40 @@ final class G008GravityFlowEntryDetailFailClosedTest extends TestCase {
 		$adapter = new PGR_Gravity_Flow_Entry_Detail_Jalali_Presentation_Adapter();
 		$this->assertSame( '', $adapter->filter_entry_detail_date_format( '' ) );
 	}
+	#[RunInSeparateProcess]
+	#[PreserveGlobalState( false )]
+	public function test_boolean_host_version_observation_is_rejected_without_string_cast(): void {
+		if ( ! defined( 'ABSPATH' ) ) {
+			define( 'ABSPATH', dirname( __DIR__ ) . '/' );
+		}
+		define( 'PGR_PATH', dirname( __DIR__ ) . '/' );
+		define( 'GRAVITY_FLOW_VERSION', true );
+		define( 'GRAVITY_FLOW_PLUGIN_BASENAME', 'gravityflow/gravityflow.php' );
+
+		require_once dirname( __DIR__ ) . '/includes/class-pgr-gregorian-jalali-converter.php';
+		require_once dirname( __DIR__ ) . '/includes/class-pgr-jalali-presentation.php';
+		require_once dirname( __DIR__ ) . '/includes/class-pgr-gravity-flow-entry-detail-jalali-presentation-adapter.php';
+
+		$adapter = new PGR_Gravity_Flow_Entry_Detail_Jalali_Presentation_Adapter();
+		$this->assertSame( '', $adapter->filter_entry_detail_date_format( '' ) );
+	}
+
+	#[RunInSeparateProcess]
+	#[PreserveGlobalState( false )]
+	public function test_integer_host_version_observation_is_rejected_without_string_cast(): void {
+		if ( ! defined( 'ABSPATH' ) ) {
+			define( 'ABSPATH', dirname( __DIR__ ) . '/' );
+		}
+		define( 'PGR_PATH', dirname( __DIR__ ) . '/' );
+		define( 'GRAVITY_FLOW_VERSION', 320 );
+		define( 'GRAVITY_FLOW_PLUGIN_BASENAME', 'gravityflow/gravityflow.php' );
+
+		require_once dirname( __DIR__ ) . '/includes/class-pgr-gregorian-jalali-converter.php';
+		require_once dirname( __DIR__ ) . '/includes/class-pgr-jalali-presentation.php';
+		require_once dirname( __DIR__ ) . '/includes/class-pgr-gravity-flow-entry-detail-jalali-presentation-adapter.php';
+
+		$adapter = new PGR_Gravity_Flow_Entry_Detail_Jalali_Presentation_Adapter();
+		$this->assertSame( '', $adapter->filter_entry_detail_date_format( '' ) );
+	}
+
 }
