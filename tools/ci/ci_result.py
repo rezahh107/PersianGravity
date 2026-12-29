@@ -795,7 +795,7 @@ def load_platform(
     if checkout is None or checkout != head:
         return normalized, "HOLD", True
 
-    # 5. Test-count structure, arithmetic, and optional junit_status consistency.
+    # 5. Test-count structure, arithmetic, and junit_status consistency.
     if not tests_ok:
         return normalized, "HOLD", True
     if junit_status is not None and not _junit_status_consistent(junit_status, tests):
@@ -806,7 +806,7 @@ def load_platform(
         and (junit_status not in {None, "not_run"} or tests["total"] > 0)
     ):
         return normalized, "HOLD", True
-    junit_valid_for_counts = (not junit_invalid) and (junit_status in {None, "valid"})
+    junit_valid_for_counts = (not junit_invalid) and (junit_status == "valid")
 
     # 6. Semantic test result and failure classification.
     required_setup_steps = (

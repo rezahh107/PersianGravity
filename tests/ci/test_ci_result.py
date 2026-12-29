@@ -1188,6 +1188,60 @@ class TestLoadPlatform(unittest.TestCase):
         )
         self.assertEqual(self._adjudicate(missing_junit_with_counts, workflow_result="success")[1:], ("HOLD", True))
 
+    def test_omitted_junit_status_cannot_classify_test_failed_or_complete_infra_failure(self) -> None:
+        counter_only_failure = platform_record(
+            job_result="failure",
+            failed_phase="test",
+            tests={"total": 3, "passed": 2, "failed": 1, "skipped": 0},
+            omit_junit_status=True,
+            omit_step_outcomes=True,
+        )
+        self.assertEqual(self._adjudicate(counter_only_failure, workflow_result="failure")[1:], ("HOLD", True))
+
+        counter_only_all_skipped = platform_record(
+            job_result="success",
+            tests={"total": 3, "passed": 0, "failed": 0, "skipped": 3},
+            omit_junit_status=True,
+        )
+        self.assertEqual(self._adjudicate(counter_only_all_skipped, workflow_result="success")[1:], ("HOLD", True))
+
+        phpunit_fail_omitted_junit = platform_record(
+            job_result="failure",
+            failed_phase="test",
+            tests={"total": 3, "passed": 2, "failed": 1, "skipped": 0},
+            omit_junit_status=True,
+            step_outcomes={
+                "checkout": "success",
+                "setup_php": "success",
+                "composer_install": "success",
+                "phpunit": "failure",
+                "build_package": "skipped",
+            },
+        )
+        self.assertEqual(
+            self._adjudicate(phpunit_fail_omitted_junit, workflow_result="failure")[1:],
+            ("INFRA_FAILED", True),
+        )
+
+        build_fail_omitted_junit = platform_record(
+            job_result="failure",
+            failed_phase="build",
+            tests={"total": 3, "passed": 3, "failed": 0, "skipped": 0},
+            package_status="build_failed",
+            omit_junit_status=True,
+            step_outcomes={
+                "checkout": "success",
+                "setup_php": "success",
+                "composer_install": "success",
+                "phpunit": "success",
+                "build_package": "failure",
+            },
+        )
+        self.assertEqual(
+            self._adjudicate(build_fail_omitted_junit, workflow_result="failure")[1:],
+            ("INFRA_FAILED", True),
+        )
+
 
 class TestAuxiliaryClassification(unittest.TestCase):
     def setUp(self) -> None:
