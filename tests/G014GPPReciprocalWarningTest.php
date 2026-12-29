@@ -151,9 +151,40 @@ final class G014GPPReciprocalWarningTest extends TestCase {
 		define( 'GRAVITY_FLOW_VERSION', '3.2.0' );
 		define( 'GRAVITY_FLOW_PLUGIN_BASENAME', 'gravityflow/gravityflow.php' );
 		$GLOBALS['pgr_test_fired_actions']['init'] = 1;
-		$this->assertSame( 'unknown', PGR_GPP_Inbox_RTL_Compatibility::facts()['compatibility'] );
+		$facts = PGR_GPP_Inbox_RTL_Compatibility::facts();
+		$this->assertSame( 'admitted', $facts['pgr']['host'] );
+		$this->assertSame( 'supported', $facts['gpp']['interface'] );
+		$this->assertSame( 'none', $facts['problem'] );
+		$this->assertSame( 'unknown', $facts['compatibility'] );
+		$this->assertSame( 'none_for_this_combination', $facts['evidence'] );
+		$this->assertSame( 'not_observed', $facts['grid_mode'] );
 		$GLOBALS['pgr_test_site_locale'] = 'en_US';
 		$this->assertSame( 'unknown', PGR_GPP_Inbox_RTL_Compatibility::facts()['compatibility'] );
+	}
+
+	#[RunInSeparateProcess]
+	#[PreserveGlobalState( false )]
+	public function test_malformed_host_version_is_unsupported_and_unknown_without_option_writes() {
+		$this->boot();
+		$this->fake_gpp();
+		$this->gpp( 'on' );
+		define( 'GRAVITY_FLOW_VERSION', 'bad version!' );
+		define( 'GRAVITY_FLOW_PLUGIN_BASENAME', 'gravityflow/gravityflow.php' );
+		$GLOBALS['pgr_test_fired_actions']['plugins_loaded'] = 1;
+		$GLOBALS['pgr_test_fired_actions']['init'] = 1;
+		$GLOBALS['pgr_test_site_locale'] = 'fa_IR';
+		$GLOBALS['pgr_test_locale'] = 'fa_IR';
+		$GLOBALS['pgr_test_is_rtl'] = true;
+		$GLOBALS['pgr_test_options']['pgr_settings'] = array( 'gravity_flow_inbox_rtl' => 1 );
+		$before = $GLOBALS['pgr_test_options'];
+
+		$facts = PGR_GPP_Inbox_RTL_Compatibility::facts();
+		$this->assertSame( 'unsupported', $facts['pgr']['host'] );
+		$this->assertSame( 'none', $facts['problem'] );
+		$this->assertSame( 'unknown', $facts['compatibility'] );
+		$this->assertSame( 'none_for_this_combination', $facts['evidence'] );
+		$this->assertSame( 'not_observed', $facts['grid_mode'] );
+		$this->assertSame( $before, $GLOBALS['pgr_test_options'] );
 	}
 
 	#[RunInSeparateProcess]
