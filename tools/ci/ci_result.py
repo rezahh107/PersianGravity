@@ -11,14 +11,57 @@ import os
 import re
 import subprocess
 import sys
+from typing import NamedTuple
 import xml.etree.ElementTree as ET
 
 SHA40 = re.compile(r"^[0-9a-f]{40}$")
 SHA256 = re.compile(r"^[0-9a-f]{64}$")
+ASCII_INT = re.compile(r"^[0-9]+$")
 PHASES = {"setup", "build", "test"}
 JOB_RESULTS = {"success", "failure", "cancelled", "skipped"}
 RUNNERS = {"ubuntu": "ubuntu-24.04", "windows": "windows-2025"}
 ZERO_TESTS = {"total": 0, "passed": 0, "failed": 0, "skipped": 0}
+JUNIT_STATUSES = {"valid", "zero_tests", "missing", "unreadable", "malformed", "not_run"}
+PACKAGE_STATUSES = {"valid", "missing", "empty", "unreadable", "build_failed", "not_run"}
+VERDICTS = {"PASS", "TEST_FAILED", "INFRA_FAILED", "HOLD"}
+UNIT_VARIANTS = ("8.2", "8.3", "8.4", "8.5")
+
+PLATFORM_SETUP_KEYS = ("checkout", "restore_bytes", "setup_php", "composer_install")
+SUITE_META_TAGS = {"properties", "system-out", "system-err"}
+TESTCASE_CHILD_TAGS = {"failure", "error", "skipped", "system-out", "system-err", "warning", "properties"}
+
+QUALITY_SETUP_STEPS = (
+    "checkout",
+    "setup_php",
+    "composer_install",
+    "install_gettext",
+    "checkout_wp",
+)
+QUALITY_CHECK_STEPS = (
+    "validate_composer",
+    "i18n_source_check",
+    "gettext_catalog",
+    "php_lint",
+    "wpcs",
+    "php_compat",
+    "js_tests",
+    "ci_result_tests",
+    "wp_core_i18n",
+    "provider_catalog",
+    "runtime_guard",
+)
+UNIT_SETUP_STEPS = ("checkout", "setup_php", "composer_install", "checkout_wp")
+UNIT_CHECK_STEPS = ("i18n_test", "phpunit")
+
+
+class JUnitParseResult(NamedTuple):
+    tests: dict[str, int]
+    status: str
+    reason: str | None = None
+
+    @property
+    def ok(self) -> bool:
+        return self.status in {"valid", "zero_tests"}
 
 
 def valid_int(value: object) -> bool:
@@ -49,9 +92,12 @@ def git_head() -> str | None:
     return sha40(result.stdout)
 
 
-def file_sha256(path: str) -> str | None:
-    if not path or not os.path.isfile(path):
-        return None
+def inspect_package(path: str) -> tuple[str | None, str]:
+    """Return (sha256, status) where status is valid, missing, empty, or unreadable."""
+    if not path or not os.path.exists(path):
+        return None, "missing"
+    if not os.path.isfile(path):
+        return None, "unreadable"
     digest = hashlib.sha256()
     size = 0
     try:
@@ -60,53 +106,190 @@ def file_sha256(path: str) -> str | None:
                 size += len(chunk)
                 digest.update(chunk)
     except OSError:
-        return None
-    return digest.hexdigest() if size else None
+        return None, "unreadable"
+    if size == 0:
+        return None, "empty"
+    return digest.hexdigest(), "valid"
+
+
+def file_sha256(path: str) -> str | None:
+    return inspect_package(path)[0]
 
 
 def xml_int(node: ET.Element, key: str, required: bool = False) -> int | None:
     raw = node.attrib.get(key)
     if raw is None:
         return None if required else 0
-    return int(raw) if re.fullmatch(r"\d+", raw.strip()) else None
+    stripped = raw.strip()
+    return int(stripped) if ASCII_INT.fullmatch(stripped) else None
 
 
-def parse_junit(path: str) -> tuple[dict[str, int], bool]:
-    """Sum only direct root suites; nested PHPUnit suites are included in their parent."""
-    if not path or not os.path.isfile(path):
-        return dict(ZERO_TESTS), False
+def _parse_testsuite(suite: ET.Element) -> tuple[dict[str, int], int, int] | None:
+    """Validate one <testsuite> node recursively using direct children only.
+
+    Returns (counts, declared_failures, declared_errors), or None if the suite
+    structure, attributes, or counter reconciliation are invalid.
+    """
+    tests = xml_int(suite, "tests", required=True)
+    failures = xml_int(suite, "failures")
+    errors = xml_int(suite, "errors")
+    omitted = xml_int(suite, "skipped")
+    if None in (tests, failures, errors, omitted):
+        return None
+    assert tests is not None and failures is not None and errors is not None and omitted is not None
+    if tests < failures + errors + omitted:
+        return None
+
+    actual_total = actual_passed = actual_failed = actual_skipped = 0
+    for child in suite:
+        if child.tag == "testsuite":
+            parsed = _parse_testsuite(child)
+            if parsed is None:
+                return None
+            child_counts, _, _ = parsed
+            actual_total += child_counts["total"]
+            actual_passed += child_counts["passed"]
+            actual_failed += child_counts["failed"]
+            actual_skipped += child_counts["skipped"]
+        elif child.tag == "testcase":
+            child_tags: set[str] = set()
+            for sub in child:
+                if sub.tag not in TESTCASE_CHILD_TAGS:
+                    return None
+                child_tags.add(sub.tag)
+            # Classify each testcase exactly once: failure/error > skipped > passed.
+            if child_tags & {"failure", "error"}:
+                actual_failed += 1
+            elif "skipped" in child_tags:
+                actual_skipped += 1
+            else:
+                actual_passed += 1
+            actual_total += 1
+        elif child.tag in SUITE_META_TAGS:
+            continue
+        else:
+            return None
+
+    if (
+        tests != actual_total
+        or (failures + errors) != actual_failed
+        or omitted != actual_skipped
+    ):
+        return None
+
+    counts = {
+        "total": actual_total,
+        "passed": actual_passed,
+        "failed": actual_failed,
+        "skipped": actual_skipped,
+    }
+    return counts, failures, errors
+
+
+def parse_junit(path: str) -> JUnitParseResult:
+    """Parse and validate supported PHPUnit JUnit XML without double-counting.
+
+    Supported tree semantics:
+    - Root element must be un-namespaced <testsuite> or <testsuites>.
+    - Under <testsuites>, only direct <testsuite> children are allowed. Optional
+      root attributes (tests, failures, errors, skipped), when present, must be
+      non-negative ASCII integers reconciling with the sum of direct suites.
+    - Each <testsuite> requires a non-negative ASCII integer `tests` attribute;
+      `failures`, `errors`, and `skipped` are optional (default 0) and must be
+      non-negative ASCII integers when present.
+    - Direct children of <testsuite> may be nested <testsuite>, <testcase>, or
+      metadata (<properties>, <system-out>, <system-err>). Counts are accumulated
+      from direct children only, so nested suites are never double-counted.
+    - Each <testcase> is classified exactly once:
+      failure or error -> failed; otherwise skipped -> skipped; otherwise passed.
+    - Every suite's declared counters must reconcile with its testcase-derived
+      counts (`tests == total`, `failures + errors == failed`, `skipped == skipped`).
+    - A structurally valid report with zero testcases returns status="zero_tests",
+      distinct from "missing", "unreadable", and "malformed".
+    """
+    if not path or not os.path.exists(path):
+        return JUnitParseResult(dict(ZERO_TESTS), "missing", "junit file does not exist")
+    if not os.path.isfile(path):
+        return JUnitParseResult(dict(ZERO_TESTS), "unreadable", "junit path is not a regular file")
     try:
-        root = ET.parse(path).getroot()
-    except (OSError, ET.ParseError):
-        return dict(ZERO_TESTS), False
+        with open(path, "rb") as stream:
+            data = stream.read()
+    except OSError as exc:
+        return JUnitParseResult(dict(ZERO_TESTS), "unreadable", str(exc))
+    try:
+        root = ET.fromstring(data)
+    except ET.ParseError as exc:
+        return JUnitParseResult(dict(ZERO_TESTS), "malformed", str(exc))
 
-    if root.tag == "testsuites":
-        suites = [node for node in root if node.tag == "testsuite"]
-    elif root.tag == "testsuite":
-        suites = [root]
+    if root.tag == "testsuite":
+        parsed = _parse_testsuite(root)
+        if parsed is None:
+            return JUnitParseResult(dict(ZERO_TESTS), "malformed", "invalid testsuite structure or counters")
+        counts, _, _ = parsed
+    elif root.tag == "testsuites":
+        sum_total = sum_passed = sum_failed = sum_skipped = 0
+        sum_decl_failures = sum_decl_errors = 0
+        for child in root:
+            if child.tag != "testsuite":
+                return JUnitParseResult(dict(ZERO_TESTS), "malformed", "unsupported child under testsuites")
+            parsed = _parse_testsuite(child)
+            if parsed is None:
+                return JUnitParseResult(dict(ZERO_TESTS), "malformed", "invalid testsuite structure or counters")
+            child_counts, decl_failures, decl_errors = parsed
+            sum_total += child_counts["total"]
+            sum_passed += child_counts["passed"]
+            sum_failed += child_counts["failed"]
+            sum_skipped += child_counts["skipped"]
+            sum_decl_failures += decl_failures
+            sum_decl_errors += decl_errors
+
+        root_attrs: dict[str, int | None] = {}
+        for key in ("tests", "failures", "errors", "skipped"):
+            if key in root.attrib:
+                value = xml_int(root, key, required=True)
+                if value is None:
+                    return JUnitParseResult(dict(ZERO_TESTS), "malformed", f"invalid root {key} attribute")
+                root_attrs[key] = value
+            else:
+                root_attrs[key] = None
+
+        if root_attrs["tests"] is not None and root_attrs["tests"] != sum_total:
+            return JUnitParseResult(dict(ZERO_TESTS), "malformed", "root tests counter mismatch")
+        if root_attrs["skipped"] is not None and root_attrs["skipped"] != sum_skipped:
+            return JUnitParseResult(dict(ZERO_TESTS), "malformed", "root skipped counter mismatch")
+        root_failures = root_attrs["failures"]
+        root_errors = root_attrs["errors"]
+        if root_failures is not None and root_errors is not None:
+            if (
+                root_failures != sum_decl_failures
+                or root_errors != sum_decl_errors
+                or (root_failures + root_errors) != sum_failed
+            ):
+                return JUnitParseResult(dict(ZERO_TESTS), "malformed", "root failure/error counter mismatch")
+        elif root_failures is not None and root_failures != sum_failed:
+            return JUnitParseResult(dict(ZERO_TESTS), "malformed", "root failures counter mismatch")
+        elif root_errors is not None and root_errors != sum_failed:
+            return JUnitParseResult(dict(ZERO_TESTS), "malformed", "root errors counter mismatch")
+
+        counts = {
+            "total": sum_total,
+            "passed": sum_passed,
+            "failed": sum_failed,
+            "skipped": sum_skipped,
+        }
     else:
-        return dict(ZERO_TESTS), False
+        return JUnitParseResult(dict(ZERO_TESTS), "malformed", f"unsupported root tag: {root.tag}")
 
-    total = failed = skipped = 0
-    for suite in suites:
-        tests = xml_int(suite, "tests", required=True)
-        failures = xml_int(suite, "failures")
-        errors = xml_int(suite, "errors")
-        omitted = xml_int(suite, "skipped")
-        if None in (tests, failures, errors, omitted):
-            return dict(ZERO_TESTS), False
-        total += tests
-        failed += failures + errors
-        skipped += omitted
-
-    passed = total - failed - skipped
-    if passed < 0:
-        return dict(ZERO_TESTS), False
-    return {"total": total, "passed": passed, "failed": failed, "skipped": skipped}, True
+    if counts["total"] == 0:
+        return JUnitParseResult(dict(ZERO_TESTS), "zero_tests")
+    return JUnitParseResult(counts, "valid")
 
 
 def step_state(outcomes: dict[str, str]) -> tuple[str, str | None]:
-    setup = ("checkout", "setup_php", "composer_install")
+    setup = ("checkout",)
+    if "restore_bytes" in outcomes:
+        setup += ("restore_bytes",)
+    setup += ("setup_php", "composer_install")
     for step in setup:
         if outcomes.get(step) == "failure":
             return "failure", "setup"
@@ -124,28 +307,43 @@ def step_state(outcomes: dict[str, str]) -> tuple[str, str | None]:
 
 def collect(args: argparse.Namespace) -> int:
     platform = args.platform
-    outcomes = {
+    outcomes: dict[str, str] = {
         "checkout": os.getenv("CI_CHECKOUT_OUTCOME", "").strip().lower(),
-        "setup_php": os.getenv("CI_SETUP_PHP_OUTCOME", "").strip().lower(),
-        "composer_install": os.getenv("CI_COMPOSER_OUTCOME", "").strip().lower(),
-        "phpunit": os.getenv("CI_PHPUNIT_OUTCOME", "").strip().lower(),
-        "build_package": os.getenv("CI_BUILD_OUTCOME", "").strip().lower(),
     }
+    restore_bytes = os.getenv("CI_RESTORE_BYTES_OUTCOME", "").strip().lower()
+    if restore_bytes:
+        outcomes["restore_bytes"] = restore_bytes
+    outcomes["setup_php"] = os.getenv("CI_SETUP_PHP_OUTCOME", "").strip().lower()
+    outcomes["composer_install"] = os.getenv("CI_COMPOSER_OUTCOME", "").strip().lower()
+    outcomes["phpunit"] = os.getenv("CI_PHPUNIT_OUTCOME", "").strip().lower()
+    outcomes["build_package"] = os.getenv("CI_BUILD_OUTCOME", "").strip().lower()
+
     result, phase = step_state(outcomes)
     checkout = git_head()
-    tests, junit_ok = parse_junit(args.junit)
 
-    if outcomes["phpunit"] in {"success", "failure"} and not junit_ok:
-        result, phase = "failure", "test"
+    if outcomes["phpunit"] in {"success", "failure"}:
+        junit = parse_junit(args.junit)
+        tests, junit_status = junit.tests, junit.status
+        # Preserve an independently valid testcase failure; never manufacture one
+        # when JUnit is missing, unreadable, malformed, or zero-test.
+        if junit_status == "valid" and tests["failed"] > 0:
+            result, phase = "failure", "test"
+    else:
+        tests, junit_status = dict(ZERO_TESTS), "not_run"
 
     package_name = package_hash = None
-    if outcomes["build_package"] == "success" and checkout:
-        expected = f"persian-gravity-{checkout[:7]}.zip"
-        package_hash = file_sha256(os.path.join(args.package_dir, expected))
-        if package_hash:
-            package_name = expected
+    if outcomes["build_package"] == "failure":
+        package_status = "build_failed"
+    elif outcomes["build_package"] == "success":
+        if checkout:
+            expected = f"persian-gravity-{checkout[:7]}.zip"
+            package_hash, package_status = inspect_package(os.path.join(args.package_dir, expected))
+            if package_status == "valid":
+                package_name = expected
         else:
-            result, phase = "failure", "build"
+            package_status = "missing"
+    else:
+        package_status = "not_run"
 
     record = {
         "job_result": result,
@@ -157,7 +355,101 @@ def collect(args: argparse.Namespace) -> int:
         },
         "tests": tests,
         "package": {"name": package_name, "sha256": package_hash},
+        "junit_status": junit_status,
+        "package_status": package_status,
+        "step_outcomes": outcomes,
     }
+    os.makedirs(os.path.dirname(os.path.abspath(args.output)), exist_ok=True)
+    with open(args.output, "w", encoding="utf-8", newline="\n") as stream:
+        json.dump(record, stream, indent=2)
+        stream.write("\n")
+    return 0
+
+
+def _classify_aux_steps(
+    job: str,
+    steps: dict[str, str],
+    junit_status: str,
+    tests: dict[str, int],
+) -> tuple[str, str | None, str | None]:
+    """Return (classification, failed_category, failed_step) for quality/unit jobs."""
+    if job == "quality":
+        for step in QUALITY_SETUP_STEPS:
+            if steps.get(step) == "failure":
+                return "INFRA_FAILED", "setup", step
+        for step in QUALITY_CHECK_STEPS:
+            if steps.get(step) == "failure":
+                return "TEST_FAILED", "check", step
+        all_steps = QUALITY_SETUP_STEPS + QUALITY_CHECK_STEPS
+        if any(steps.get(step) == "cancelled" for step in all_steps):
+            return "HOLD", None, None
+        if all(steps.get(step) == "success" for step in all_steps):
+            return "PASS", None, None
+        return "HOLD", None, None
+
+    for step in UNIT_SETUP_STEPS:
+        if steps.get(step) == "failure":
+            return "INFRA_FAILED", "setup", step
+    if steps.get("i18n_test") == "failure":
+        return "TEST_FAILED", "check", "i18n_test"
+    phpunit_outcome = steps.get("phpunit")
+    if phpunit_outcome in {"success", "failure"}:
+        if junit_status == "valid" and (
+            tests["failed"] > 0 or (tests["total"] > 0 and tests["passed"] == 0)
+        ):
+            return "TEST_FAILED", "test", "phpunit"
+        if phpunit_outcome == "failure":
+            return "INFRA_FAILED", "process", "phpunit"
+        if (
+            phpunit_outcome == "success"
+            and junit_status == "valid"
+            and tests["passed"] > 0
+            and all(steps.get(step) == "success" for step in UNIT_SETUP_STEPS + UNIT_CHECK_STEPS)
+        ):
+            return "PASS", None, None
+        return "HOLD", None, None
+    return "HOLD", None, None
+
+
+def collect_aux(args: argparse.Namespace) -> int:
+    job = args.job
+    variant = args.variant if job == "unit" else None
+    step_names = (
+        QUALITY_SETUP_STEPS + QUALITY_CHECK_STEPS
+        if job == "quality"
+        else UNIT_SETUP_STEPS + UNIT_CHECK_STEPS
+    )
+    steps = {
+        step: os.getenv(f"CI_STEP_{step.upper()}_OUTCOME", "").strip().lower()
+        for step in step_names
+    }
+    checkout = git_head()
+
+    tests = dict(ZERO_TESTS)
+    junit_status = "not_run"
+    if job == "unit" and steps.get("phpunit") in {"success", "failure"}:
+        if args.junit:
+            junit = parse_junit(args.junit)
+            tests, junit_status = junit.tests, junit.status
+        else:
+            junit_status = "missing"
+
+    classification, failed_category, failed_step = _classify_aux_steps(
+        job, steps, junit_status, tests
+    )
+    record: dict[str, object] = {
+        "job": job,
+        "variant": variant,
+        "checkout_sha": checkout,
+        "classification": classification,
+        "failed_category": failed_category,
+        "failed_step": failed_step,
+        "step_outcomes": steps,
+    }
+    if job == "unit":
+        record["junit_status"] = junit_status
+        record["tests"] = tests
+
     os.makedirs(os.path.dirname(os.path.abspath(args.output)), exist_ok=True)
     with open(args.output, "w", encoding="utf-8", newline="\n") as stream:
         json.dump(record, stream, indent=2)
@@ -198,94 +490,374 @@ def fallback(platform: str, job_result: str) -> dict[str, object]:
     }
 
 
+def _junit_status_consistent(status: str, tests: dict[str, int]) -> bool:
+    if status == "valid":
+        return tests["total"] > 0
+    if status in {"zero_tests", "not_run"}:
+        return tests["total"] == 0
+    return True
+
+
 def load_platform(
     platform: str, path: str, workflow_result: str, head: str | None
 ) -> tuple[dict[str, object], str, bool]:
+    """Adjudicate a platform record in strict relevance-before-verdict order.
+
+    Sequence:
+    1. Validate record JSON shape.
+    2. Validate job_result and supported failed_phase.
+    3. Validate platform identity and expected environment.
+    4. Bind checkout_sha to the expected tested Subject.
+    5. Validate test-count structure, arithmetic, and optional junit_status.
+    6. Validate semantic test result and failure classification.
+    7. Validate package identity/hash where required for PASS.
+    8. Return PASS when all required evidence is valid and passing.
+    """
     workflow_result = (workflow_result or "").strip().lower()
     empty = fallback(platform, workflow_result)
 
+    # 1. Record JSON shape.
     if not path or not os.path.isfile(path):
-        return empty, "INFRA_FAILED" if workflow_result == "failure" else "INCOMPLETE", True
+        return empty, "INFRA_FAILED" if workflow_result == "failure" else "HOLD", True
     try:
         with open(path, encoding="utf-8") as stream:
             raw = json.load(stream)
     except (OSError, ValueError):
-        return empty, "INFRA_FAILED" if workflow_result == "failure" else "INCOMPLETE", True
+        return empty, "INFRA_FAILED" if workflow_result == "failure" else "HOLD", True
     if not isinstance(raw, dict):
-        return empty, "INFRA_FAILED" if workflow_result == "failure" else "INCOMPLETE", True
+        return empty, "INFRA_FAILED" if workflow_result == "failure" else "HOLD", True
 
+    # 2. job_result and failed_phase.
     job = raw.get("job_result")
     if not isinstance(job, str) or job.strip().lower() not in JOB_RESULTS:
-        return empty, "INCOMPLETE", True
+        return empty, "HOLD", True
     job = job.strip().lower()
     effective = workflow_result if workflow_result in JOB_RESULTS else job
     if workflow_result == "success":
         effective = job
 
-    checkout = sha40(raw.get("checkout_sha"))
     phase = raw.get("failed_phase")
     phase_ok = phase is None or (isinstance(phase, str) and phase in PHASES)
+
+    has_step_outcomes = "step_outcomes" in raw
+    step_outcomes: dict[str, str] | None = None
+    steps_valid = True
+    if has_step_outcomes:
+        raw_steps = raw.get("step_outcomes")
+        if isinstance(raw_steps, dict) and all(
+            isinstance(k, str) and isinstance(v, str) for k, v in raw_steps.items()
+        ):
+            step_outcomes = {k: v.strip().lower() for k, v in raw_steps.items()}
+        else:
+            steps_valid = False
+
+    junit_status: str | None = None
+    junit_invalid = False
+    if "junit_status" in raw:
+        raw_junit_status = raw.get("junit_status")
+        if isinstance(raw_junit_status, str) and raw_junit_status in JUNIT_STATUSES:
+            junit_status = raw_junit_status
+        else:
+            junit_invalid = True
+
+    package_status: str | None = None
+    package_status_invalid = False
+    if "package_status" in raw:
+        raw_pkg_status = raw.get("package_status")
+        if isinstance(raw_pkg_status, str) and raw_pkg_status in PACKAGE_STATUSES:
+            package_status = raw_pkg_status
+        else:
+            package_status_invalid = True
+
+    # 3. Platform identity and expected environment (preserve observed values).
     env = raw.get("environment")
     runner = env.get("runner") if isinstance(env, dict) else None
     php = env.get("php") if isinstance(env, dict) else None
     env_ok = runner == RUNNERS[platform] and php == "8.2"
-    if not env_ok:
-        runner, php = RUNNERS[platform], "8.2"
 
+    raw_checkout = raw.get("checkout_sha")
+    checkout = sha40(raw_checkout)
     tests, tests_ok = valid_tests(raw.get("tests"))
     package, package_ok = valid_package(raw.get("package"), head)
-    normalized = {
+    normalized: dict[str, object] = {
         "job_result": effective,
         "checkout_sha": checkout,
         "failed_phase": phase if phase_ok else None,
-        "environment": {"runner": runner, "php": php},
+        "environment": {
+            "runner": runner if isinstance(runner, str) else None,
+            "php": php if isinstance(php, str) else None,
+        },
         "tests": tests,
         "package": package,
     }
 
-    if tests_ok and tests["failed"] > 0:
-        return normalized, "TEST_FAILED", False
+    if not env_ok:
+        return normalized, "HOLD", True
 
-    if effective == "failure":
-        if phase == "setup":
+    # 4. Subject (checkout_sha) binding.
+    if not head:
+        return normalized, "HOLD", True
+    if (
+        raw_checkout is None
+        and phase_ok
+        and phase == "setup"
+        and effective == "failure"
+        and isinstance(step_outcomes, dict)
+        and step_outcomes.get("checkout") == "failure"
+    ):
+        return normalized, "INFRA_FAILED", False
+    if checkout is None or checkout != head:
+        return normalized, "HOLD", True
+
+    # 5. Test-count structure, arithmetic, and optional junit_status consistency.
+    if not tests_ok:
+        return normalized, "HOLD", True
+    if junit_status is not None and not _junit_status_consistent(junit_status, tests):
+        junit_invalid = True
+    junit_valid_for_counts = (not junit_invalid) and (junit_status in {None, "valid"})
+
+    # 6. Semantic test result and failure classification.
+    if junit_valid_for_counts and tests["failed"] > 0:
+        return normalized, "TEST_FAILED", (not phase_ok)
+    if (
+        junit_valid_for_counts
+        and tests["total"] > 0
+        and tests["passed"] == 0
+        and tests["failed"] == 0
+    ):
+        return normalized, "TEST_FAILED", (not phase_ok)
+
+    if effective == "failure" and phase_ok and phase == "setup":
+        if has_step_outcomes:
+            if not steps_valid or step_outcomes is None:
+                return normalized, "HOLD", True
+            if any(step_outcomes.get(key) == "failure" for key in PLATFORM_SETUP_KEYS):
+                return normalized, "INFRA_FAILED", False
+            return normalized, "HOLD", True
+        return normalized, "INFRA_FAILED", False
+
+    if (
+        effective == "failure"
+        and isinstance(step_outcomes, dict)
+        and step_outcomes.get("phpunit") == "failure"
+    ):
+        if junit_valid_for_counts and tests["total"] > 0 and tests["failed"] == 0:
             return normalized, "INFRA_FAILED", False
-        if phase in {"build", "test"}:
-            return normalized, "TEST_FAILED", False
-        if job == "success":
-            return normalized, "INFRA_FAILED", False
-        return normalized, "INCOMPLETE", True
+        return normalized, "INFRA_FAILED", True
+
+    if effective == "failure" and (
+        package_status == "build_failed"
+        or (isinstance(step_outcomes, dict) and step_outcomes.get("build_package") == "failure")
+    ):
+        return normalized, "INFRA_FAILED", False
+
+    if effective == "failure" and job == "success":
+        has_valid_executed_tests = (
+            junit_valid_for_counts
+            and tests["total"] > 0
+            and (tests["passed"] + tests["failed"]) > 0
+        )
+        return normalized, "INFRA_FAILED", (not has_valid_executed_tests)
 
     if effective != "success":
-        if job == "failure" and phase == "setup":
-            return normalized, "INFRA_FAILED", False
-        if job == "failure" and phase in {"build", "test"}:
-            return normalized, "TEST_FAILED", False
-        return normalized, "INCOMPLETE", True
+        return normalized, "HOLD", True
 
-    if not phase_ok or phase is not None or not env_ok:
-        return normalized, "INCOMPLETE", True
-    if not head or checkout != head:
-        return normalized, "INCOMPLETE", True
-    if not tests_ok:
-        return normalized, "TEST_FAILED", False
-    if tests["total"] <= 0 or tests["passed"] + tests["failed"] <= 0 or tests["failed"] > 0:
-        return normalized, "TEST_FAILED", False
-    if not package_ok:
-        return normalized, "TEST_FAILED", False
+    if not phase_ok or phase is not None or not steps_valid:
+        return normalized, "HOLD", True
+    if step_outcomes is not None:
+        core_steps = ("checkout", "setup_php", "composer_install", "phpunit", "build_package")
+        if not all(step_outcomes.get(key) == "success" for key in core_steps):
+            return normalized, "HOLD", True
+        if not all(value == "success" for value in step_outcomes.values()):
+            return normalized, "HOLD", True
+    if junit_invalid or junit_status in {"missing", "unreadable", "malformed", "not_run", "zero_tests"}:
+        return normalized, "HOLD", True
+    if tests["total"] <= 0 or (tests["passed"] + tests["failed"]) <= 0:
+        return normalized, "HOLD", True
+
+    # 7. Package identity/hash required for PASS.
+    if not package_ok or package_status_invalid or (package_status is not None and package_status != "valid"):
+        return normalized, "HOLD", True
+
+    # 8. PASS.
     return normalized, "PASS", False
 
 
-def auxiliary(result: str) -> str:
-    result = (result or "").strip().lower()
-    if result == "success":
-        return "PASS"
-    if result == "failure":
+def load_aux_record(
+    path: str,
+    expected_job: str,
+    expected_variant: str | None,
+    workflow_result: str,
+    head: str | None,
+) -> tuple[str, bool]:
+    workflow_result = (workflow_result or "").strip().lower()
+    if not path or not os.path.isfile(path):
+        return "HOLD", True
+    try:
+        with open(path, encoding="utf-8") as stream:
+            raw = json.load(stream)
+    except (OSError, ValueError):
+        return "HOLD", True
+    if not isinstance(raw, dict):
+        return "HOLD", True
+    if raw.get("job") != expected_job or raw.get("variant") != expected_variant:
+        return "HOLD", True
+
+    raw_steps = raw.get("step_outcomes")
+    if not isinstance(raw_steps, dict) or not all(
+        isinstance(k, str) and isinstance(v, str) for k, v in raw_steps.items()
+    ):
+        return "HOLD", True
+    steps = {k: v.strip().lower() for k, v in raw_steps.items()}
+
+    if not head:
+        return "HOLD", True
+    raw_checkout = raw.get("checkout_sha")
+    if raw_checkout is None and steps.get("checkout") == "failure":
+        return "INFRA_FAILED", False
+    checkout = sha40(raw_checkout)
+    if checkout is None or checkout != head:
+        return "HOLD", True
+
+    if expected_job == "quality":
+        classification, _, _ = _classify_aux_steps("quality", steps, "not_run", ZERO_TESTS)
+        if classification == "PASS":
+            if workflow_result == "failure":
+                return "INFRA_FAILED", False
+            if workflow_result in {"cancelled", "skipped"}:
+                return "HOLD", True
+            return "PASS", False
+        if classification in {"TEST_FAILED", "INFRA_FAILED"}:
+            return classification, False
+        return "HOLD", True
+
+    tests, tests_ok = valid_tests(raw.get("tests"))
+    junit_status = raw.get("junit_status")
+    if not tests_ok or not isinstance(junit_status, str) or junit_status not in JUNIT_STATUSES:
+        return "HOLD", True
+    if not _junit_status_consistent(junit_status, tests):
+        return "HOLD", True
+
+    classification, failed_category, _ = _classify_aux_steps("unit", steps, junit_status, tests)
+    if classification == "PASS":
+        if workflow_result == "failure":
+            return "INFRA_FAILED", False
+        if workflow_result in {"cancelled", "skipped"}:
+            return "HOLD", True
+        return "PASS", False
+    if classification == "TEST_FAILED":
+        return "TEST_FAILED", False
+    if classification == "INFRA_FAILED":
+        if failed_category == "process":
+            incomplete = not (junit_status == "valid" and tests["total"] > 0 and tests["failed"] == 0)
+            return "INFRA_FAILED", incomplete
+        return "INFRA_FAILED", False
+    return "HOLD", True
+
+
+def adjudicate_quality(workflow_result: str, quality_json: str, head: str | None) -> tuple[str, bool]:
+    workflow_result = (workflow_result or "").strip().lower()
+    if quality_json:
+        return load_aux_record(quality_json, "quality", None, workflow_result, head)
+    if workflow_result == "success":
+        return "PASS", False
+    return "HOLD", True
+
+
+def combine_verdicts(verdicts: list[str] | tuple[str, ...]) -> str:
+    if "TEST_FAILED" in verdicts:
         return "TEST_FAILED"
-    return "INCOMPLETE"
+    if "INFRA_FAILED" in verdicts:
+        return "INFRA_FAILED"
+    if "HOLD" in verdicts:
+        return "HOLD"
+    return "PASS"
+
+
+def adjudicate_unit(workflow_result: str, unit_dir: str, head: str | None) -> tuple[str, bool]:
+    workflow_result = (workflow_result or "").strip().lower()
+    if not unit_dir:
+        if workflow_result == "success":
+            return "PASS", False
+        return "HOLD", True
+
+    verdicts: list[str] = []
+    any_incomplete = False
+    for variant in UNIT_VARIANTS:
+        path = os.path.join(unit_dir, f"aux-unit-{variant}.json")
+        # Evaluate each matrix leg independently; apply matrix-wide workflow_result
+        # only after all 4 legs are combined so passing legs cannot fabricate INFRA_FAILED.
+        verdict, inc = load_aux_record(path, "unit", variant, "", head)
+        verdicts.append(verdict)
+        if inc:
+            any_incomplete = True
+
+    combined = combine_verdicts(verdicts)
+    if combined == "PASS" and not any_incomplete:
+        if workflow_result == "failure":
+            return "INFRA_FAILED", False
+        if workflow_result in {"cancelled", "skipped"}:
+            return "HOLD", True
+    return combined, any_incomplete
+
+
+def resolve_identity(
+    event: str,
+    head_raw: str,
+    source_head_raw: str,
+    base_raw: str,
+    tested_merge_raw: str,
+) -> dict[str, object]:
+    """Resolve distinct PR vs push identity fields while preserving head_sha."""
+    head = sha40(head_raw)
+    if event == "pull_request":
+        source_head_sha = sha40(source_head_raw)
+        base_sha = sha40(base_raw)
+        tested_merge_sha = sha40(tested_merge_raw) if tested_merge_raw.strip() else head
+        expected_subject = (
+            tested_merge_sha if (head and tested_merge_sha and tested_merge_sha == head) else None
+        )
+        identity_incomplete = (
+            expected_subject is None or source_head_sha is None or base_sha is None
+        )
+    else:
+        source_head_sha = sha40(source_head_raw) if source_head_raw.strip() else head
+        base_sha = None
+        tested_merge_sha = None
+        expected_subject = head
+        identity_incomplete = (
+            head is None
+            or source_head_sha != head
+            or bool(base_raw.strip())
+            or bool(tested_merge_raw.strip())
+        )
+    return {
+        "head_sha": head or head_raw,
+        "source_head_sha": source_head_sha,
+        "base_sha": base_sha,
+        "tested_merge_sha": tested_merge_sha,
+        "expected_subject": expected_subject,
+        "identity_incomplete": identity_incomplete,
+    }
+
+
+def gate_passes(outcome: str | None, execution_state: str) -> bool:
+    return outcome == "PASS" and execution_state == "complete"
 
 
 def aggregate(args: argparse.Namespace) -> int:
-    head = sha40(os.getenv("CI_HEAD_SHA", ""))
+    event = os.getenv("CI_EVENT", "").strip()
+    identity = resolve_identity(
+        event=event,
+        head_raw=os.getenv("CI_HEAD_SHA", ""),
+        source_head_raw=os.getenv("CI_SOURCE_HEAD_SHA", ""),
+        base_raw=os.getenv("CI_BASE_SHA", ""),
+        tested_merge_raw=os.getenv("CI_TESTED_MERGE_SHA", ""),
+    )
+    expected_subject = identity["expected_subject"]
+    assert expected_subject is None or isinstance(expected_subject, str)
+    identity_incomplete = bool(identity["identity_incomplete"])
+
     attempt_raw = os.getenv("CI_RUN_ATTEMPT", "1")
     try:
         attempt = int(attempt_raw)
@@ -295,51 +867,72 @@ def aggregate(args: argparse.Namespace) -> int:
         attempt = 1
 
     ubuntu, uv, ubuntu_incomplete = load_platform(
-        "ubuntu", args.ubuntu_json, os.getenv("CI_UBUNTU_JOB_RESULT", ""), head
+        "ubuntu", args.ubuntu_json, os.getenv("CI_UBUNTU_JOB_RESULT", ""), expected_subject
     )
     windows, wv, windows_incomplete = load_platform(
-        "windows", args.windows_json, os.getenv("CI_WINDOWS_JOB_RESULT", ""), head
+        "windows", args.windows_json, os.getenv("CI_WINDOWS_JOB_RESULT", ""), expected_subject
     )
-    verdicts = (
-        uv, wv,
-        auxiliary(os.getenv("CI_QUALITY_RESULT", "")),
-        auxiliary(os.getenv("CI_UNIT_RESULT", "")),
+    qv, quality_incomplete = adjudicate_quality(
+        os.getenv("CI_QUALITY_RESULT", ""), args.quality_json, expected_subject
     )
+    unv, unit_incomplete = adjudicate_unit(
+        os.getenv("CI_UNIT_RESULT", ""), args.unit_dir, expected_subject
+    )
+    verdicts = (uv, wv, qv, unv)
+    combined = combine_verdicts(verdicts)
 
-    if "TEST_FAILED" in verdicts:
-        outcome = "TEST_FAILED"
-    elif "INFRA_FAILED" in verdicts:
+    if combined == "TEST_FAILED":
+        outcome: str | None = "TEST_FAILED"
+    elif combined == "INFRA_FAILED":
         outcome = "INFRA_FAILED"
-    elif "INCOMPLETE" in verdicts:
+    elif combined == "HOLD" or identity_incomplete:
         outcome = None
     else:
         outcome = "PASS"
 
     execution_state = (
         "incomplete"
-        if "INCOMPLETE" in verdicts or ubuntu_incomplete or windows_incomplete
+        if (
+            combined == "HOLD"
+            or ubuntu_incomplete
+            or windows_incomplete
+            or quality_incomplete
+            or unit_incomplete
+            or identity_incomplete
+        )
         else "complete"
     )
-    root_checkout = head if (
-        head and uv == "PASS" and wv == "PASS"
-        and ubuntu["checkout_sha"] == head and windows["checkout_sha"] == head
-    ) else None
+    root_checkout = (
+        expected_subject
+        if (
+            expected_subject
+            and uv == "PASS"
+            and wv == "PASS"
+            and ubuntu["checkout_sha"] == expected_subject
+            and windows["checkout_sha"] == expected_subject
+        )
+        else None
+    )
     finished = datetime.now(timezone.utc).replace(microsecond=0).isoformat().replace("+00:00", "Z")
+    head_for_artifact = sha40(identity["head_sha"])
 
     document = {
         "schema": "ci-result/2",
         "execution_state": execution_state,
         "outcome": outcome,
-        "head_sha": head or os.getenv("CI_HEAD_SHA", ""),
+        "head_sha": identity["head_sha"],
+        "source_head_sha": identity["source_head_sha"],
+        "base_sha": identity["base_sha"],
+        "tested_merge_sha": identity["tested_merge_sha"],
         "checkout_sha": root_checkout,
         "branch": os.getenv("CI_BRANCH", ""),
-        "event": os.getenv("CI_EVENT", ""),
+        "event": event,
         "run_id": str(os.getenv("CI_RUN_ID", "")),
         "run_attempt": attempt,
         "finished_at": finished,
         "platforms": {"ubuntu": ubuntu, "windows": windows},
     }
-    artifact = f"ci-result_{head[:7] if head else '0000000'}_a{attempt}"
+    artifact = f"ci-result_{head_for_artifact[:7] if head_for_artifact else '0000000'}_a{attempt}"
     os.makedirs(args.output_dir, exist_ok=True)
     with open(os.path.join(args.output_dir, "ci-result.json"), "w", encoding="utf-8", newline="\n") as stream:
         json.dump(document, stream, indent=2)
@@ -357,6 +950,7 @@ def aggregate(args: argparse.Namespace) -> int:
 def main() -> int:
     parser = argparse.ArgumentParser(description="ci-result/2 collector and aggregator")
     sub = parser.add_subparsers(dest="command", required=True)
+
     collect_parser = sub.add_parser("collect")
     collect_parser.add_argument("--platform", choices=("ubuntu", "windows"), required=True)
     collect_parser.add_argument("--runner", default="")
@@ -365,11 +959,22 @@ def main() -> int:
     collect_parser.add_argument("--package-dir", required=True)
     collect_parser.add_argument("--output", required=True)
     collect_parser.set_defaults(func=collect)
+
+    collect_aux_parser = sub.add_parser("collect-aux")
+    collect_aux_parser.add_argument("--job", choices=("quality", "unit"), required=True)
+    collect_aux_parser.add_argument("--variant", default="")
+    collect_aux_parser.add_argument("--junit", default="")
+    collect_aux_parser.add_argument("--output", required=True)
+    collect_aux_parser.set_defaults(func=collect_aux)
+
     aggregate_parser = sub.add_parser("aggregate")
     aggregate_parser.add_argument("--ubuntu-json", required=True)
     aggregate_parser.add_argument("--windows-json", required=True)
+    aggregate_parser.add_argument("--quality-json", default="")
+    aggregate_parser.add_argument("--unit-dir", default="")
     aggregate_parser.add_argument("--output-dir", required=True)
     aggregate_parser.set_defaults(func=aggregate)
+
     args = parser.parse_args()
     return args.func(args)
 

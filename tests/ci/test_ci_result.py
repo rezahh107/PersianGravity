@@ -1,0 +1,1206 @@
+#!/usr/bin/env python3
+"""Standard-library unit tests for tools/ci/ci_result.py."""
+
+from __future__ import annotations
+
+import argparse
+import hashlib
+import importlib.util
+import json
+import os
+from pathlib import Path
+import tempfile
+import unittest
+from unittest import mock
+
+REPO_ROOT = Path(__file__).resolve().parents[2]
+MODULE_PATH = REPO_ROOT / "tools" / "ci" / "ci_result.py"
+SPEC = importlib.util.spec_from_file_location("ci_result", MODULE_PATH)
+assert SPEC is not None and SPEC.loader is not None
+ci_result = importlib.util.module_from_spec(SPEC)
+SPEC.loader.exec_module(ci_result)
+
+MERGE_SHA = "a" * 40
+SOURCE_HEAD_SHA = "b" * 40
+BASE_SHA = "c" * 40
+OTHER_SHA = "d" * 40
+PUSH_SHA = "e" * 40
+VALID_PKG_SHA256 = "1" * 64
+
+
+def write_text(path: Path, content: str) -> Path:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(content, encoding="utf-8", newline="\n")
+    return path
+
+
+def write_json(path: Path, payload: object) -> Path:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps(payload, indent=2) + "\n", encoding="utf-8", newline="\n")
+    return path
+
+
+def valid_junit_xml(passed: int = 2, failed: int = 0, skipped: int = 0) -> str:
+    total = passed + failed + skipped
+    cases: list[str] = []
+    for idx in range(passed):
+        cases.append(f'<testcase name="test_pass_{idx}" class="SampleTest"/>')
+    for idx in range(failed):
+        cases.append(
+            f'<testcase name="test_fail_{idx}" class="SampleTest">'
+            f'<failure type="AssertionError">boom</failure>'
+            f"</testcase>"
+        )
+    for idx in range(skipped):
+        cases.append(
+            f'<testcase name="test_skip_{idx}" class="SampleTest">'
+            f'<skipped message="skip"/>'
+            f"</testcase>"
+        )
+    return (
+        '<?xml version="1.0" encoding="UTF-8"?>\n'
+        f'<testsuite name="Sample" tests="{total}" failures="{failed}" errors="0" skipped="{skipped}">'
+        + "".join(cases)
+        + "</testsuite>\n"
+    )
+
+
+def platform_record(
+    platform: str = "ubuntu",
+    *,
+    checkout_sha: object = MERGE_SHA,
+    job_result: str = "success",
+    failed_phase: object = None,
+    runner: object = None,
+    php: object = "8.2",
+    tests: object = None,
+    junit_status: object = "valid",
+    package: object = None,
+    package_status: object = "valid",
+    step_outcomes: object = None,
+    omit_junit_status: bool = False,
+    omit_package_status: bool = False,
+    omit_step_outcomes: bool = False,
+) -> dict[str, object]:
+    default_runner = "ubuntu-24.04" if platform == "ubuntu" else "windows-2025"
+    sha_for_pkg = checkout_sha if isinstance(checkout_sha, str) and len(checkout_sha) >= 7 else MERGE_SHA
+    record: dict[str, object] = {
+        "job_result": job_result,
+        "checkout_sha": checkout_sha,
+        "failed_phase": failed_phase,
+        "environment": {
+            "runner": default_runner if runner is None else runner,
+            "php": php,
+        },
+        "tests": {"total": 3, "passed": 3, "failed": 0, "skipped": 0} if tests is None else tests,
+        "package": (
+            {"name": f"persian-gravity-{sha_for_pkg[:7]}.zip", "sha256": VALID_PKG_SHA256}
+            if package is None
+            else package
+        ),
+    }
+    if not omit_junit_status:
+        record["junit_status"] = junit_status
+    if not omit_package_status:
+        record["package_status"] = package_status
+    if not omit_step_outcomes:
+        record["step_outcomes"] = (
+            {
+                "checkout": "success",
+                "setup_php": "success",
+                "composer_install": "success",
+                "phpunit": "success",
+                "build_package": "success",
+            }
+            if step_outcomes is None
+            else step_outcomes
+        )
+    return record
+
+
+def quality_aux_record(
+    checkout_sha: object = MERGE_SHA,
+    overrides: dict[str, str] | None = None,
+) -> dict[str, object]:
+    steps = {step: "success" for step in ci_result.QUALITY_SETUP_STEPS + ci_result.QUALITY_CHECK_STEPS}
+    if overrides:
+        steps.update(overrides)
+    return {
+        "job": "quality",
+        "variant": None,
+        "checkout_sha": checkout_sha,
+        "classification": "PASS",
+        "failed_category": None,
+        "failed_step": None,
+        "step_outcomes": steps,
+    }
+
+
+def unit_aux_record(
+    variant: str,
+    checkout_sha: object = MERGE_SHA,
+    *,
+    overrides: dict[str, str] | None = None,
+    junit_status: str = "valid",
+    tests: dict[str, int] | None = None,
+) -> dict[str, object]:
+    steps = {step: "success" for step in ci_result.UNIT_SETUP_STEPS + ci_result.UNIT_CHECK_STEPS}
+    if overrides:
+        steps.update(overrides)
+    return {
+        "job": "unit",
+        "variant": variant,
+        "checkout_sha": checkout_sha,
+        "classification": "PASS",
+        "failed_category": None,
+        "failed_step": None,
+        "step_outcomes": steps,
+        "junit_status": junit_status,
+        "tests": {"total": 2, "passed": 2, "failed": 0, "skipped": 0} if tests is None else tests,
+    }
+
+
+class TestParseJUnit(unittest.TestCase):
+    def setUp(self) -> None:
+        self.tmp = tempfile.TemporaryDirectory(prefix="ci-result-junit-")
+        self.addCleanup(self.tmp.cleanup)
+        self.root = Path(self.tmp.name)
+
+    def test_single_testsuite_all_passed(self) -> None:
+        xml = write_text(self.root / "junit.xml", valid_junit_xml(passed=3, failed=0, skipped=0))
+        res = ci_result.parse_junit(str(xml))
+        self.assertEqual(res.status, "valid")
+        self.assertTrue(res.ok)
+        self.assertEqual(res.tests, {"total": 3, "passed": 3, "failed": 0, "skipped": 0})
+
+    def test_testsuite_with_failure_testcase(self) -> None:
+        xml = write_text(
+            self.root / "junit.xml",
+            '<testsuite name="S" tests="2" failures="1" errors="0" skipped="0">'
+            '<testcase name="a"/>'
+            '<testcase name="b"><failure type="AssertionError">fail</failure></testcase>'
+            "</testsuite>",
+        )
+        res = ci_result.parse_junit(str(xml))
+        self.assertEqual(res.status, "valid")
+        self.assertEqual(res.tests, {"total": 2, "passed": 1, "failed": 1, "skipped": 0})
+
+    def test_testsuite_with_error_testcase(self) -> None:
+        xml = write_text(
+            self.root / "junit.xml",
+            '<testsuite name="S" tests="2" failures="0" errors="1" skipped="0">'
+            '<testcase name="a"/>'
+            '<testcase name="b"><error type="RuntimeException">err</error></testcase>'
+            "</testsuite>",
+        )
+        res = ci_result.parse_junit(str(xml))
+        self.assertEqual(res.status, "valid")
+        self.assertEqual(res.tests, {"total": 2, "passed": 1, "failed": 1, "skipped": 0})
+
+    def test_testsuite_with_skipped_testcase(self) -> None:
+        xml = write_text(
+            self.root / "junit.xml",
+            '<testsuite name="S" tests="2" failures="0" errors="0" skipped="1">'
+            '<testcase name="a"/>'
+            '<testcase name="b"><skipped/></testcase>'
+            "</testsuite>",
+        )
+        res = ci_result.parse_junit(str(xml))
+        self.assertEqual(res.status, "valid")
+        self.assertEqual(res.tests, {"total": 2, "passed": 1, "failed": 0, "skipped": 1})
+
+    def test_testcase_with_failure_and_skipped_counted_once_as_failed(self) -> None:
+        xml = write_text(
+            self.root / "junit.xml",
+            '<testsuite name="S" tests="1" failures="1" errors="0" skipped="0">'
+            '<testcase name="a"><failure>bad</failure><skipped/></testcase>'
+            "</testsuite>",
+        )
+        res = ci_result.parse_junit(str(xml))
+        self.assertEqual(res.status, "valid")
+        self.assertEqual(res.tests, {"total": 1, "passed": 0, "failed": 1, "skipped": 0})
+
+    def test_testcase_with_failure_and_error_counted_once_as_failed(self) -> None:
+        xml = write_text(
+            self.root / "junit.xml",
+            '<testsuite name="S" tests="1" failures="1" errors="0" skipped="0">'
+            '<testcase name="a"><failure>bad</failure><error>err</error></testcase>'
+            "</testsuite>",
+        )
+        res = ci_result.parse_junit(str(xml))
+        self.assertEqual(res.status, "valid")
+        self.assertEqual(res.tests, {"total": 1, "passed": 0, "failed": 1, "skipped": 0})
+
+    def test_testcase_with_failure_and_error_double_declared_is_rejected(self) -> None:
+        xml = write_text(
+            self.root / "junit.xml",
+            '<testsuite name="S" tests="1" failures="1" errors="1" skipped="0">'
+            '<testcase name="a"><failure>bad</failure><error>err</error></testcase>'
+            "</testsuite>",
+        )
+        res = ci_result.parse_junit(str(xml))
+        self.assertEqual(res.status, "malformed")
+        self.assertFalse(res.ok)
+
+    def test_multiple_direct_suites_under_testsuites_without_root_attrs(self) -> None:
+        xml = write_text(
+            self.root / "junit.xml",
+            "<testsuites>"
+            '<testsuite name="A" tests="2" failures="0" errors="0" skipped="1">'
+            '<testcase name="a1"/><testcase name="a2"><skipped/></testcase>'
+            "</testsuite>"
+            '<testsuite name="B" tests="2" failures="1" errors="0" skipped="0">'
+            '<testcase name="b1"/><testcase name="b2"><failure>x</failure></testcase>'
+            "</testsuite>"
+            "</testsuites>",
+        )
+        res = ci_result.parse_junit(str(xml))
+        self.assertEqual(res.status, "valid")
+        self.assertEqual(res.tests, {"total": 4, "passed": 2, "failed": 1, "skipped": 1})
+
+    def test_multiple_direct_suites_with_matching_root_attrs(self) -> None:
+        xml = write_text(
+            self.root / "junit.xml",
+            '<testsuites tests="3" failures="1" errors="1" skipped="0">'
+            '<testsuite name="A" tests="2" failures="1" errors="0" skipped="0">'
+            '<testcase name="a1"/><testcase name="a2"><failure>x</failure></testcase>'
+            "</testsuite>"
+            '<testsuite name="B" tests="1" failures="0" errors="1" skipped="0">'
+            '<testcase name="b1"><error>y</error></testcase>'
+            "</testsuite>"
+            "</testsuites>",
+        )
+        res = ci_result.parse_junit(str(xml))
+        self.assertEqual(res.status, "valid")
+        self.assertEqual(res.tests, {"total": 3, "passed": 1, "failed": 2, "skipped": 0})
+
+    def test_nested_suites_without_double_counting(self) -> None:
+        xml = write_text(
+            self.root / "junit.xml",
+            '<testsuites tests="4" failures="1" errors="1" skipped="1">'
+            '<testsuite name="Root" tests="4" failures="1" errors="1" skipped="1">'
+            "<properties><property name=\"env\" value=\"ci\"/></properties>"
+            '<testsuite name="ClassA" tests="3" failures="1" errors="0" skipped="1">'
+            '<testcase name="direct_pass"/>'
+            '<testsuite name="DataProvider" tests="2" failures="1" errors="0" skipped="1">'
+            '<testcase name="dp_0"><failure>bad</failure></testcase>'
+            '<testcase name="dp_1"><skipped/></testcase>'
+            "</testsuite>"
+            "</testsuite>"
+            '<testcase name="direct_error"><error>boom</error></testcase>'
+            "</testsuite>"
+            "</testsuites>",
+        )
+        res = ci_result.parse_junit(str(xml))
+        self.assertEqual(res.status, "valid")
+        self.assertEqual(res.tests, {"total": 4, "passed": 1, "failed": 2, "skipped": 1})
+
+    def test_declared_counters_disagree_with_actual_testcases(self) -> None:
+        cases = {
+            "counter_only_no_testcases": '<testsuite name="S" tests="2" failures="0" errors="0" skipped="0"/>',
+            "tests_mismatch": (
+                '<testsuite name="S" tests="3" failures="0" errors="0" skipped="0">'
+                '<testcase name="a"/><testcase name="b"/></testsuite>'
+            ),
+            "failures_mismatch": (
+                '<testsuite name="S" tests="1" failures="1" errors="0" skipped="0">'
+                '<testcase name="a"/></testsuite>'
+            ),
+            "skipped_mismatch": (
+                '<testsuite name="S" tests="1" failures="0" errors="0" skipped="1">'
+                '<testcase name="a"/></testsuite>'
+            ),
+            "root_aggregate_mismatch": (
+                '<testsuites tests="5" failures="0" errors="0" skipped="0">'
+                '<testsuite name="A" tests="1"><testcase name="a"/></testsuite>'
+                "</testsuites>"
+            ),
+            "root_failure_error_split_mismatch": (
+                '<testsuites tests="1" failures="1" errors="0" skipped="0">'
+                '<testsuite name="A" tests="1" failures="0" errors="1" skipped="0">'
+                '<testcase name="a"><error>e</error></testcase></testsuite>'
+                "</testsuites>"
+            ),
+        }
+        for name, content in cases.items():
+            with self.subTest(case=name):
+                xml = write_text(self.root / f"{name}.xml", content)
+                res = ci_result.parse_junit(str(xml))
+                self.assertEqual(res.status, "malformed")
+                self.assertFalse(res.ok)
+                self.assertEqual(res.tests, {"total": 0, "passed": 0, "failed": 0, "skipped": 0})
+
+    def test_invalid_negative_and_missing_counters(self) -> None:
+        cases = {
+            "alpha_counter": '<testsuite name="S" tests="abc"/>',
+            "float_counter": '<testsuite name="S" tests="1.0"><testcase name="a"/></testsuite>',
+            "empty_counter": '<testsuite name="S" tests=""/>',
+            "non_ascii_digits": '<testsuite name="S" tests="\u0661"><testcase name="a"/></testsuite>',
+            "negative_tests": '<testsuite name="S" tests="-1"/>',
+            "negative_failures": '<testsuite name="S" tests="1" failures="-1"><testcase name="a"/></testsuite>',
+            "missing_tests": '<testsuite name="S" failures="0"><testcase name="a"/></testsuite>',
+            "invalid_root_counter": '<testsuites tests="-2"><testsuite name="A" tests="0"/></testsuites>',
+        }
+        for name, content in cases.items():
+            with self.subTest(case=name):
+                xml = write_text(self.root / f"{name}.xml", content)
+                res = ci_result.parse_junit(str(xml))
+                self.assertEqual(res.status, "malformed")
+                self.assertFalse(res.ok)
+
+    def test_missing_file(self) -> None:
+        res = ci_result.parse_junit(str(self.root / "does-not-exist.xml"))
+        self.assertEqual(res.status, "missing")
+        self.assertFalse(res.ok)
+        self.assertEqual(res.tests, {"total": 0, "passed": 0, "failed": 0, "skipped": 0})
+
+    def test_unreadable_file_directory_and_permission_error(self) -> None:
+        dir_res = ci_result.parse_junit(str(self.root))
+        self.assertEqual(dir_res.status, "unreadable")
+        self.assertFalse(dir_res.ok)
+
+        xml = write_text(self.root / "secret.xml", valid_junit_xml(1))
+        with mock.patch("builtins.open", side_effect=PermissionError("denied")):
+            perm_res = ci_result.parse_junit(str(xml))
+        self.assertEqual(perm_res.status, "unreadable")
+        self.assertFalse(perm_res.ok)
+
+    def test_malformed_xml_and_empty_file(self) -> None:
+        bad = write_text(self.root / "bad.xml", "<testsuite tests='1'><testcase>")
+        self.assertEqual(ci_result.parse_junit(str(bad)).status, "malformed")
+
+        empty = write_text(self.root / "empty.xml", "")
+        self.assertEqual(ci_result.parse_junit(str(empty)).status, "malformed")
+
+    def test_unsupported_roots_and_child_tags(self) -> None:
+        cases = {
+            "report_root": "<report><testsuite tests='0'/></report>",
+            "testrun_root": "<testrun/>",
+            "namespaced_root": '<testsuite xmlns="http://example.com/junit" tests="0"/>',
+            "orphan_testcase": '<testsuites><testcase name="x"/></testsuites>',
+            "nested_testsuite_in_testcase": (
+                '<testsuite tests="1"><testcase name="x"><testsuite tests="0"/></testcase></testsuite>'
+            ),
+            "unknown_suite_child": '<testsuite tests="0"><weird/></testsuite>',
+        }
+        for name, content in cases.items():
+            with self.subTest(case=name):
+                xml = write_text(self.root / f"{name}.xml", content)
+                res = ci_result.parse_junit(str(xml))
+                self.assertEqual(res.status, "malformed")
+                self.assertFalse(res.ok)
+
+    def test_valid_zero_test_reports(self) -> None:
+        ts_empty = write_text(self.root / "ts.xml", '<testsuite name="Empty" tests="0"/>')
+        res1 = ci_result.parse_junit(str(ts_empty))
+        self.assertEqual(res1.status, "zero_tests")
+        self.assertTrue(res1.ok)
+        self.assertEqual(res1.tests, {"total": 0, "passed": 0, "failed": 0, "skipped": 0})
+
+        tss_empty = write_text(self.root / "tss.xml", "<testsuites/>")
+        res2 = ci_result.parse_junit(str(tss_empty))
+        self.assertEqual(res2.status, "zero_tests")
+        self.assertTrue(res2.ok)
+
+
+class TestCollect(unittest.TestCase):
+    def setUp(self) -> None:
+        self.tmp = tempfile.TemporaryDirectory(prefix="ci-result-collect-")
+        self.addCleanup(self.tmp.cleanup)
+        self.root = Path(self.tmp.name)
+        self.pkg_dir = self.root / "pkgs"
+        self.pkg_dir.mkdir()
+        self.out_path = self.root / "platform.json"
+
+    def _run_collect(
+        self,
+        *,
+        platform: str = "ubuntu",
+        junit_path: Path | None = None,
+        env_overrides: dict[str, str] | None = None,
+        checkout_sha: str | None = MERGE_SHA,
+    ) -> dict[str, object]:
+        env = {
+            "CI_CHECKOUT_OUTCOME": "success",
+            "CI_RESTORE_BYTES_OUTCOME": "",
+            "CI_SETUP_PHP_OUTCOME": "success",
+            "CI_COMPOSER_OUTCOME": "success",
+            "CI_PHPUNIT_OUTCOME": "success",
+            "CI_BUILD_OUTCOME": "success",
+        }
+        if env_overrides:
+            env.update(env_overrides)
+        args = argparse.Namespace(
+            platform=platform,
+            runner="",
+            php_version="8.2",
+            junit=str(junit_path if junit_path is not None else self.root / "missing.xml"),
+            package_dir=str(self.pkg_dir),
+            output=str(self.out_path),
+        )
+        with mock.patch.dict(os.environ, env, clear=False), mock.patch.object(
+            ci_result, "git_head", return_value=checkout_sha
+        ):
+            rc = ci_result.collect(args)
+        self.assertEqual(rc, 0)
+        return json.loads(self.out_path.read_text(encoding="utf-8"))
+
+    def _create_package(self, content: bytes = b"zipdata") -> str:
+        pkg = self.pkg_dir / f"persian-gravity-{MERGE_SHA[:7]}.zip"
+        pkg.write_bytes(content)
+        return hashlib.sha256(content).hexdigest()
+
+    def test_valid_pass_collect(self) -> None:
+        junit = write_text(self.root / "junit.xml", valid_junit_xml(passed=3))
+        digest = self._create_package(b"archive-bytes")
+        rec = self._run_collect(junit_path=junit)
+        self.assertEqual(rec["job_result"], "success")
+        self.assertIsNone(rec["failed_phase"])
+        self.assertEqual(rec["junit_status"], "valid")
+        self.assertEqual(rec["package_status"], "valid")
+        self.assertEqual(rec["package"], {"name": f"persian-gravity-{MERGE_SHA[:7]}.zip", "sha256": digest})
+        self.assertEqual(rec["tests"], {"total": 3, "passed": 3, "failed": 0, "skipped": 0})
+
+    def test_valid_failed_testcase_preserved_even_with_missing_package(self) -> None:
+        junit = write_text(self.root / "junit.xml", valid_junit_xml(passed=1, failed=1))
+        rec = self._run_collect(junit_path=junit, env_overrides={"CI_PHPUNIT_OUTCOME": "failure"})
+        self.assertEqual(rec["job_result"], "failure")
+        self.assertEqual(rec["failed_phase"], "test")
+        self.assertEqual(rec["junit_status"], "valid")
+        self.assertEqual(rec["package_status"], "missing")
+        self.assertEqual(rec["tests"]["failed"], 1)
+
+    def test_missing_junit_on_success_does_not_manufacture_test_failure(self) -> None:
+        self._create_package()
+        rec = self._run_collect(junit_path=self.root / "absent.xml")
+        self.assertEqual(rec["job_result"], "success")
+        self.assertIsNone(rec["failed_phase"])
+        self.assertEqual(rec["junit_status"], "missing")
+
+    def test_malformed_junit_on_success_does_not_manufacture_test_failure(self) -> None:
+        bad = write_text(self.root / "bad.xml", "<testsuite tests='1'>")
+        self._create_package()
+        rec = self._run_collect(junit_path=bad)
+        self.assertEqual(rec["job_result"], "success")
+        self.assertIsNone(rec["failed_phase"])
+        self.assertEqual(rec["junit_status"], "malformed")
+
+    def test_nonzero_phpunit_without_valid_failed_testcase_records_raw_evidence(self) -> None:
+        junit = write_text(self.root / "zero-fail.xml", valid_junit_xml(passed=2, failed=0))
+        rec = self._run_collect(junit_path=junit, env_overrides={"CI_PHPUNIT_OUTCOME": "failure"})
+        self.assertEqual(rec["step_outcomes"]["phpunit"], "failure")
+        self.assertEqual(rec["junit_status"], "valid")
+        self.assertEqual(rec["tests"]["failed"], 0)
+
+        rec_missing = self._run_collect(
+            junit_path=self.root / "missing.xml", env_overrides={"CI_PHPUNIT_OUTCOME": "failure"}
+        )
+        self.assertEqual(rec_missing["step_outcomes"]["phpunit"], "failure")
+        self.assertEqual(rec_missing["junit_status"], "missing")
+        self.assertEqual(rec_missing["tests"]["failed"], 0)
+
+    def test_build_failure_vs_empty_and_missing_package(self) -> None:
+        junit = write_text(self.root / "junit.xml", valid_junit_xml(passed=1))
+        rec_build_fail = self._run_collect(
+            junit_path=junit, env_overrides={"CI_BUILD_OUTCOME": "failure"}
+        )
+        self.assertEqual(rec_build_fail["package_status"], "build_failed")
+        self.assertEqual(rec_build_fail["failed_phase"], "build")
+
+        self._create_package(b"")
+        rec_empty = self._run_collect(junit_path=junit)
+        self.assertEqual(rec_empty["job_result"], "success")
+        self.assertIsNone(rec_empty["failed_phase"])
+        self.assertEqual(rec_empty["package_status"], "empty")
+
+    def test_windows_restore_bytes_failure_is_setup_phase(self) -> None:
+        rec = self._run_collect(
+            platform="windows",
+            env_overrides={
+                "CI_RESTORE_BYTES_OUTCOME": "failure",
+                "CI_SETUP_PHP_OUTCOME": "skipped",
+                "CI_COMPOSER_OUTCOME": "skipped",
+                "CI_PHPUNIT_OUTCOME": "skipped",
+                "CI_BUILD_OUTCOME": "skipped",
+            },
+        )
+        self.assertEqual(rec["job_result"], "failure")
+        self.assertEqual(rec["failed_phase"], "setup")
+        self.assertEqual(rec["junit_status"], "not_run")
+        self.assertEqual(rec["package_status"], "not_run")
+
+
+class TestLoadPlatform(unittest.TestCase):
+    def setUp(self) -> None:
+        self.tmp = tempfile.TemporaryDirectory(prefix="ci-result-platform-")
+        self.addCleanup(self.tmp.cleanup)
+        self.root = Path(self.tmp.name)
+
+    def _adjudicate(
+        self,
+        record: dict[str, object],
+        *,
+        platform: str = "ubuntu",
+        workflow_result: str = "success",
+        head: str | None = MERGE_SHA,
+    ) -> tuple[dict[str, object], str, bool]:
+        path = write_json(self.root / f"{platform}.json", record)
+        return ci_result.load_platform(platform, str(path), workflow_result, head)
+
+    def test_valid_pass_on_ubuntu_and_windows(self) -> None:
+        for plat in ("ubuntu", "windows"):
+            with self.subTest(platform=plat):
+                _, verdict, inc = self._adjudicate(platform_record(platform=plat), platform=plat)
+                self.assertEqual(verdict, "PASS")
+                self.assertFalse(inc)
+
+    def test_relevant_actual_test_failure_returns_test_failed_even_without_package(self) -> None:
+        rec = platform_record(
+            job_result="failure",
+            failed_phase=None,
+            tests={"total": 3, "passed": 2, "failed": 1, "skipped": 0},
+            package={"name": None, "sha256": None},
+            package_status="missing",
+            step_outcomes={
+                "checkout": "success",
+                "setup_php": "success",
+                "composer_install": "success",
+                "phpunit": "failure",
+                "build_package": "skipped",
+            },
+        )
+        _, verdict, inc = self._adjudicate(rec, workflow_result="failure")
+        self.assertEqual(verdict, "TEST_FAILED")
+        self.assertFalse(inc)
+
+    def test_mismatched_checkout_sha_not_attributed_to_current_candidate(self) -> None:
+        rec = platform_record(
+            checkout_sha=OTHER_SHA,
+            job_result="failure",
+            failed_phase="test",
+            tests={"total": 2, "passed": 1, "failed": 1, "skipped": 0},
+            package={"name": None, "sha256": None},
+        )
+        _, verdict, inc = self._adjudicate(rec, workflow_result="failure")
+        self.assertEqual(verdict, "HOLD")
+        self.assertTrue(inc)
+
+    def test_malformed_checkout_sha_is_unresolved(self) -> None:
+        rec = platform_record(
+            checkout_sha="not-a-sha",
+            job_result="failure",
+            failed_phase="test",
+            tests={"total": 2, "passed": 1, "failed": 1, "skipped": 0},
+        )
+        _, verdict, inc = self._adjudicate(rec, workflow_result="failure")
+        self.assertEqual(verdict, "HOLD")
+        self.assertTrue(inc)
+
+    def test_invalid_environment_not_attributed_and_preserves_observed_values(self) -> None:
+        rec_runner = platform_record(
+            runner="ubuntu-22.04",
+            job_result="failure",
+            failed_phase="test",
+            tests={"total": 2, "passed": 1, "failed": 1, "skipped": 0},
+        )
+        norm, verdict, inc = self._adjudicate(rec_runner, workflow_result="failure")
+        self.assertEqual(verdict, "HOLD")
+        self.assertTrue(inc)
+        self.assertEqual(norm["environment"], {"runner": "ubuntu-22.04", "php": "8.2"})
+
+        rec_php = platform_record(php="8.3")
+        norm2, verdict2, inc2 = self._adjudicate(rec_php)
+        self.assertEqual(verdict2, "HOLD")
+        self.assertTrue(inc2)
+        self.assertEqual(norm2["environment"], {"runner": "ubuntu-24.04", "php": "8.3"})
+
+    def test_inconsistent_counts_return_hold_incomplete(self) -> None:
+        bad_counts = [
+            {"total": 5, "passed": 2, "failed": 1, "skipped": 0},
+            {"total": 1, "passed": -1, "failed": 2, "skipped": 0},
+            {"total": 1, "passed": True, "failed": 0, "skipped": 0},
+        ]
+        for counts in bad_counts:
+            with self.subTest(counts=counts):
+                rec = platform_record(tests=counts, omit_junit_status=True)
+                _, verdict, inc = self._adjudicate(rec)
+                self.assertEqual(verdict, "HOLD")
+                self.assertTrue(inc)
+
+    def test_missing_or_malformed_junit_returns_hold_incomplete(self) -> None:
+        for status in ("missing", "unreadable", "malformed"):
+            with self.subTest(junit_status=status):
+                rec = platform_record(
+                    junit_status=status,
+                    tests={"total": 0, "passed": 0, "failed": 0, "skipped": 0},
+                    failed_phase="test",
+                )
+                _, verdict, inc = self._adjudicate(rec)
+                self.assertEqual(verdict, "HOLD")
+                self.assertTrue(inc)
+
+    def test_all_skipped_returns_test_failed(self) -> None:
+        rec = platform_record(tests={"total": 3, "passed": 0, "failed": 0, "skipped": 3})
+        _, verdict, inc = self._adjudicate(rec)
+        self.assertEqual(verdict, "TEST_FAILED")
+        self.assertFalse(inc)
+
+    def test_zero_executed_tests_returns_hold_incomplete(self) -> None:
+        rec = platform_record(
+            junit_status="zero_tests",
+            tests={"total": 0, "passed": 0, "failed": 0, "skipped": 0},
+        )
+        _, verdict, inc = self._adjudicate(rec)
+        self.assertEqual(verdict, "HOLD")
+        self.assertTrue(inc)
+
+    def test_missing_or_invalid_package_cannot_pass(self) -> None:
+        cases = [
+            {"package": {"name": None, "sha256": None}, "package_status": "missing"},
+            {"package": {"name": f"persian-gravity-{MERGE_SHA[:7]}.zip", "sha256": "xyz"}, "package_status": "valid"},
+            {"package": None, "package_status": "empty"},
+        ]
+        for kwargs in cases:
+            with self.subTest(kwargs=kwargs):
+                rec = platform_record(**kwargs)
+                _, verdict, inc = self._adjudicate(rec)
+                self.assertEqual(verdict, "HOLD")
+                self.assertTrue(inc)
+
+    def test_demonstrated_setup_and_checkout_failures_return_infra_failed(self) -> None:
+        checkout_fail = platform_record(
+            checkout_sha=None,
+            job_result="failure",
+            failed_phase="setup",
+            junit_status="not_run",
+            tests={"total": 0, "passed": 0, "failed": 0, "skipped": 0},
+            package={"name": None, "sha256": None},
+            package_status="not_run",
+            step_outcomes={
+                "checkout": "failure",
+                "setup_php": "skipped",
+                "composer_install": "skipped",
+                "phpunit": "skipped",
+                "build_package": "skipped",
+            },
+        )
+        _, v1, inc1 = self._adjudicate(checkout_fail, workflow_result="failure")
+        self.assertEqual(v1, "INFRA_FAILED")
+        self.assertFalse(inc1)
+
+        setup_fail = platform_record(
+            job_result="failure",
+            failed_phase="setup",
+            junit_status="not_run",
+            tests={"total": 0, "passed": 0, "failed": 0, "skipped": 0},
+            package={"name": None, "sha256": None},
+            package_status="not_run",
+            step_outcomes={
+                "checkout": "success",
+                "setup_php": "failure",
+                "composer_install": "skipped",
+                "phpunit": "skipped",
+                "build_package": "skipped",
+            },
+        )
+        _, v2, inc2 = self._adjudicate(setup_fail, workflow_result="failure")
+        self.assertEqual(v2, "INFRA_FAILED")
+        self.assertFalse(inc2)
+
+    def test_packaging_tool_failure_returns_infra_failed(self) -> None:
+        rec = platform_record(
+            job_result="failure",
+            failed_phase="build",
+            package={"name": None, "sha256": None},
+            package_status="build_failed",
+            step_outcomes={
+                "checkout": "success",
+                "setup_php": "success",
+                "composer_install": "success",
+                "phpunit": "success",
+                "build_package": "failure",
+            },
+        )
+        _, verdict, inc = self._adjudicate(rec, workflow_result="failure")
+        self.assertEqual(verdict, "INFRA_FAILED")
+        self.assertFalse(inc)
+
+    def test_phpunit_process_failure_without_failed_testcase_is_infra_failed(self) -> None:
+        rec_missing = platform_record(
+            job_result="failure",
+            failed_phase="test",
+            junit_status="missing",
+            tests={"total": 0, "passed": 0, "failed": 0, "skipped": 0},
+            package={"name": None, "sha256": None},
+            package_status="not_run",
+            step_outcomes={
+                "checkout": "success",
+                "setup_php": "success",
+                "composer_install": "success",
+                "phpunit": "failure",
+                "build_package": "skipped",
+            },
+        )
+        _, v1, inc1 = self._adjudicate(rec_missing, workflow_result="failure")
+        self.assertEqual(v1, "INFRA_FAILED")
+        self.assertTrue(inc1)
+
+        rec_zero_fail = platform_record(
+            job_result="failure",
+            failed_phase="test",
+            junit_status="valid",
+            tests={"total": 2, "passed": 2, "failed": 0, "skipped": 0},
+            package={"name": None, "sha256": None},
+            package_status="not_run",
+            step_outcomes={
+                "checkout": "success",
+                "setup_php": "success",
+                "composer_install": "success",
+                "phpunit": "failure",
+                "build_package": "skipped",
+            },
+        )
+        _, v2, inc2 = self._adjudicate(rec_zero_fail, workflow_result="failure")
+        self.assertEqual(v2, "INFRA_FAILED")
+        self.assertFalse(inc2)
+
+    def test_success_with_non_success_step_outcome_returns_hold(self) -> None:
+        rec_build_skipped = platform_record(
+            job_result="success",
+            step_outcomes={
+                "checkout": "success",
+                "setup_php": "success",
+                "composer_install": "success",
+                "phpunit": "success",
+                "build_package": "skipped",
+            },
+        )
+        _, v1, inc1 = self._adjudicate(rec_build_skipped)
+        self.assertEqual(v1, "HOLD")
+        self.assertTrue(inc1)
+
+        rec_restore_skipped = platform_record(
+            platform="windows",
+            job_result="success",
+            step_outcomes={
+                "checkout": "success",
+                "restore_bytes": "skipped",
+                "setup_php": "success",
+                "composer_install": "success",
+                "phpunit": "success",
+                "build_package": "success",
+            },
+        )
+        _, v2, inc2 = self._adjudicate(rec_restore_skipped, platform="windows")
+        self.assertEqual(v2, "HOLD")
+        self.assertTrue(inc2)
+
+    def test_contradictory_success_with_failed_phpunit_step_returns_hold(self) -> None:
+        rec = platform_record(
+            job_result="success",
+            failed_phase=None,
+            step_outcomes={
+                "checkout": "success",
+                "setup_php": "success",
+                "composer_install": "success",
+                "phpunit": "failure",
+                "build_package": "success",
+            },
+        )
+        _, verdict, inc = self._adjudicate(rec, workflow_result="success")
+        self.assertEqual(verdict, "HOLD")
+        self.assertTrue(inc)
+
+    def test_legacy_failed_phase_test_without_evidence_returns_hold(self) -> None:
+        rec = platform_record(
+            job_result="failure",
+            failed_phase="test",
+            tests={"total": 0, "passed": 0, "failed": 0, "skipped": 0},
+            omit_junit_status=True,
+            omit_step_outcomes=True,
+            omit_package_status=True,
+        )
+        _, verdict, inc = self._adjudicate(rec, workflow_result="failure")
+        self.assertEqual(verdict, "HOLD")
+        self.assertTrue(inc)
+
+    def test_legacy_failed_phase_build_without_evidence_returns_hold(self) -> None:
+        rec = platform_record(
+            job_result="failure",
+            failed_phase="build",
+            tests={"total": 3, "passed": 3, "failed": 0, "skipped": 0},
+            package={"name": None, "sha256": None},
+            omit_junit_status=True,
+            omit_step_outcomes=True,
+            omit_package_status=True,
+        )
+        _, verdict, inc = self._adjudicate(rec, workflow_result="failure")
+        self.assertEqual(verdict, "HOLD")
+        self.assertTrue(inc)
+
+
+class TestAuxiliaryClassification(unittest.TestCase):
+    def setUp(self) -> None:
+        self.tmp = tempfile.TemporaryDirectory(prefix="ci-result-aux-")
+        self.addCleanup(self.tmp.cleanup)
+        self.root = Path(self.tmp.name)
+
+    def test_quality_failure_without_aux_record_is_hold(self) -> None:
+        verdict, inc = ci_result.adjudicate_quality("failure", "", MERGE_SHA)
+        self.assertEqual(verdict, "HOLD")
+        self.assertTrue(inc)
+
+    def test_quality_setup_failure_is_infra_failed(self) -> None:
+        q = write_json(
+            self.root / "q-setup.json",
+            quality_aux_record(overrides={"composer_install": "failure", "wpcs": "skipped"}),
+        )
+        verdict, inc = ci_result.adjudicate_quality("failure", str(q), MERGE_SHA)
+        self.assertEqual(verdict, "INFRA_FAILED")
+        self.assertFalse(inc)
+
+    def test_quality_policy_check_failure_is_test_failed(self) -> None:
+        for step in ("validate_composer", "wpcs", "runtime_guard"):
+            with self.subTest(step=step):
+                q = write_json(
+                    self.root / f"q-{step}.json",
+                    quality_aux_record(overrides={step: "failure"}),
+                )
+                verdict, inc = ci_result.adjudicate_quality("failure", str(q), MERGE_SHA)
+                self.assertEqual(verdict, "TEST_FAILED")
+                self.assertFalse(inc)
+
+    def test_unit_setup_failure_on_one_leg(self) -> None:
+        unit_dir = self.root / "unit-setup"
+        for variant in ci_result.UNIT_VARIANTS:
+            overrides = {"setup_php": "failure", "phpunit": "skipped"} if variant == "8.3" else None
+            junit_status = "not_run" if variant == "8.3" else "valid"
+            tests = {"total": 0, "passed": 0, "failed": 0, "skipped": 0} if variant == "8.3" else None
+            write_json(
+                unit_dir / f"aux-unit-{variant}.json",
+                unit_aux_record(variant, overrides=overrides, junit_status=junit_status, tests=tests),
+            )
+        verdict, inc = ci_result.adjudicate_unit("failure", str(unit_dir), MERGE_SHA)
+        self.assertEqual(verdict, "INFRA_FAILED")
+        self.assertFalse(inc)
+
+    def test_unit_test_failure_plus_missing_leg_is_test_failed_incomplete(self) -> None:
+        unit_dir = self.root / "unit-mix"
+        write_json(
+            unit_dir / "aux-unit-8.2.json",
+            unit_aux_record(
+                "8.2",
+                overrides={"phpunit": "failure"},
+                tests={"total": 2, "passed": 1, "failed": 1, "skipped": 0},
+            ),
+        )
+        verdict, inc = ci_result.adjudicate_unit("failure", str(unit_dir), MERGE_SHA)
+        self.assertEqual(verdict, "TEST_FAILED")
+        self.assertTrue(inc)
+
+    def test_unit_phpunit_process_failure_without_failed_testcase_is_infra_failed(self) -> None:
+        unit_dir = self.root / "unit-proc"
+        for variant in ci_result.UNIT_VARIANTS:
+            if variant == "8.4":
+                write_json(
+                    unit_dir / f"aux-unit-{variant}.json",
+                    unit_aux_record(
+                        variant,
+                        overrides={"phpunit": "failure"},
+                        junit_status="missing",
+                        tests={"total": 0, "passed": 0, "failed": 0, "skipped": 0},
+                    ),
+                )
+            else:
+                write_json(unit_dir / f"aux-unit-{variant}.json", unit_aux_record(variant))
+        verdict, inc = ci_result.adjudicate_unit("failure", str(unit_dir), MERGE_SHA)
+        self.assertEqual(verdict, "INFRA_FAILED")
+        self.assertTrue(inc)
+
+    def test_aux_mismatched_checkout_sha_is_hold_incomplete(self) -> None:
+        q = write_json(
+            self.root / "q-wrong-sha.json",
+            quality_aux_record(checkout_sha=OTHER_SHA, overrides={"wpcs": "failure"}),
+        )
+        verdict, inc = ci_result.adjudicate_quality("failure", str(q), MERGE_SHA)
+        self.assertEqual(verdict, "HOLD")
+        self.assertTrue(inc)
+
+    def test_unit_three_passing_plus_one_missing_leg_on_failure_is_hold(self) -> None:
+        unit_dir = self.root / "unit-three-pass-one-missing"
+        for variant in ("8.2", "8.3", "8.4"):
+            write_json(unit_dir / f"aux-unit-{variant}.json", unit_aux_record(variant))
+        verdict, inc = ci_result.adjudicate_unit("failure", str(unit_dir), MERGE_SHA)
+        self.assertEqual(verdict, "HOLD")
+        self.assertTrue(inc)
+
+    def test_unit_all_four_passing_legs_with_workflow_failure_is_infra_failed(self) -> None:
+        unit_dir = self.root / "unit-four-pass-wf-fail"
+        for variant in ci_result.UNIT_VARIANTS:
+            write_json(unit_dir / f"aux-unit-{variant}.json", unit_aux_record(variant))
+        verdict, inc = ci_result.adjudicate_unit("failure", str(unit_dir), MERGE_SHA)
+        self.assertEqual(verdict, "INFRA_FAILED")
+        self.assertFalse(inc)
+
+
+class TestAggregateAndGate(unittest.TestCase):
+    def setUp(self) -> None:
+        self.tmp = tempfile.TemporaryDirectory(prefix="ci-result-agg-")
+        self.addCleanup(self.tmp.cleanup)
+        self.root = Path(self.tmp.name)
+
+    def _run_aggregate(
+        self,
+        ubuntu_rec: dict[str, object] | None,
+        windows_rec: dict[str, object] | None,
+        *,
+        event: str = "pull_request",
+        head_sha: str = MERGE_SHA,
+        source_head_sha: str = SOURCE_HEAD_SHA,
+        base_sha: str = BASE_SHA,
+        tested_merge_sha: str = MERGE_SHA,
+        ubuntu_job: str = "success",
+        windows_job: str = "success",
+        quality_job: str = "success",
+        unit_job: str = "success",
+        with_aux: bool = True,
+        unit_override: dict[str, dict[str, object]] | None = None,
+    ) -> tuple[dict[str, object], dict[str, str]]:
+        u_path = self.root / "u.json"
+        w_path = self.root / "w.json"
+        if ubuntu_rec is not None:
+            write_json(u_path, ubuntu_rec)
+        if windows_rec is not None:
+            write_json(w_path, windows_rec)
+
+        q_path = ""
+        unit_dir = ""
+        if with_aux:
+            qf = write_json(self.root / "aux-quality.json", quality_aux_record(checkout_sha=head_sha))
+            q_path = str(qf)
+            ud = self.root / "unit"
+            ud.mkdir(exist_ok=True)
+            for variant in ci_result.UNIT_VARIANTS:
+                rec = (
+                    unit_override[variant]
+                    if unit_override and variant in unit_override
+                    else unit_aux_record(variant, checkout_sha=head_sha)
+                )
+                write_json(ud / f"aux-unit-{variant}.json", rec)
+            unit_dir = str(ud)
+
+        out_dir = self.root / "out"
+        gh_out = self.root / "github_output.txt"
+        gh_out.write_text("", encoding="utf-8")
+
+        env = {
+            "CI_EVENT": event,
+            "CI_HEAD_SHA": head_sha,
+            "CI_SOURCE_HEAD_SHA": source_head_sha,
+            "CI_BASE_SHA": base_sha,
+            "CI_TESTED_MERGE_SHA": tested_merge_sha,
+            "CI_BRANCH": "feat/example",
+            "CI_RUN_ID": "12345",
+            "CI_RUN_ATTEMPT": "2",
+            "CI_UBUNTU_JOB_RESULT": ubuntu_job,
+            "CI_WINDOWS_JOB_RESULT": windows_job,
+            "CI_QUALITY_RESULT": quality_job,
+            "CI_UNIT_RESULT": unit_job,
+            "GITHUB_OUTPUT": str(gh_out),
+        }
+        args = argparse.Namespace(
+            ubuntu_json=str(u_path),
+            windows_json=str(w_path),
+            quality_json=q_path,
+            unit_dir=unit_dir,
+            output_dir=str(out_dir),
+        )
+        with mock.patch.dict(os.environ, env, clear=False):
+            rc = ci_result.aggregate(args)
+        self.assertEqual(rc, 0)
+        doc = json.loads((out_dir / "ci-result.json").read_text(encoding="utf-8"))
+        outputs = dict(
+            line.split("=", 1) for line in gh_out.read_text(encoding="utf-8").splitlines() if "=" in line
+        )
+        return doc, outputs
+
+    def test_pass_complete_pr_identity(self) -> None:
+        doc, outputs = self._run_aggregate(
+            platform_record("ubuntu"),
+            platform_record("windows"),
+        )
+        self.assertEqual(doc["outcome"], "PASS")
+        self.assertEqual(doc["execution_state"], "complete")
+        self.assertEqual(doc["head_sha"], MERGE_SHA)
+        self.assertEqual(doc["source_head_sha"], SOURCE_HEAD_SHA)
+        self.assertEqual(doc["base_sha"], BASE_SHA)
+        self.assertEqual(doc["tested_merge_sha"], MERGE_SHA)
+        self.assertEqual(doc["checkout_sha"], MERGE_SHA)
+        self.assertEqual(outputs["outcome"], "PASS")
+        self.assertEqual(outputs["execution_state"], "complete")
+
+    def test_push_identity_fields(self) -> None:
+        doc, _ = self._run_aggregate(
+            platform_record("ubuntu", checkout_sha=PUSH_SHA),
+            platform_record("windows", checkout_sha=PUSH_SHA),
+            event="push",
+            head_sha=PUSH_SHA,
+            source_head_sha=PUSH_SHA,
+            base_sha="",
+            tested_merge_sha="",
+        )
+        self.assertEqual(doc["outcome"], "PASS")
+        self.assertEqual(doc["execution_state"], "complete")
+        self.assertEqual(doc["head_sha"], PUSH_SHA)
+        self.assertEqual(doc["source_head_sha"], PUSH_SHA)
+        self.assertIsNone(doc["base_sha"])
+        self.assertIsNone(doc["tested_merge_sha"])
+        self.assertEqual(doc["checkout_sha"], PUSH_SHA)
+
+    def test_test_failed_plus_incomplete_platform(self) -> None:
+        doc, outputs = self._run_aggregate(
+            platform_record(
+                "ubuntu",
+                job_result="failure",
+                failed_phase="test",
+                tests={"total": 2, "passed": 1, "failed": 1, "skipped": 0},
+            ),
+            None,
+            ubuntu_job="failure",
+            windows_job="cancelled",
+        )
+        self.assertEqual(doc["outcome"], "TEST_FAILED")
+        self.assertEqual(doc["execution_state"], "incomplete")
+        self.assertIsNone(doc["checkout_sha"])
+        self.assertEqual(outputs["outcome"], "TEST_FAILED")
+        self.assertEqual(outputs["execution_state"], "incomplete")
+
+    def test_infra_failed_plus_incomplete_evidence(self) -> None:
+        setup_fail = platform_record(
+            "ubuntu",
+            job_result="failure",
+            failed_phase="setup",
+            junit_status="not_run",
+            tests={"total": 0, "passed": 0, "failed": 0, "skipped": 0},
+            package={"name": None, "sha256": None},
+            package_status="not_run",
+            step_outcomes={
+                "checkout": "success",
+                "setup_php": "failure",
+                "composer_install": "skipped",
+                "phpunit": "skipped",
+                "build_package": "skipped",
+            },
+        )
+        doc, _ = self._run_aggregate(
+            setup_fail,
+            None,
+            ubuntu_job="failure",
+            windows_job="cancelled",
+        )
+        self.assertEqual(doc["outcome"], "INFRA_FAILED")
+        self.assertEqual(doc["execution_state"], "incomplete")
+
+    def test_only_incomplete_evidence_yields_null_incomplete(self) -> None:
+        doc, outputs = self._run_aggregate(
+            platform_record(
+                "ubuntu",
+                junit_status="missing",
+                tests={"total": 0, "passed": 0, "failed": 0, "skipped": 0},
+            ),
+            platform_record(
+                "windows",
+                tests={"total": 4, "passed": 1, "failed": 0, "skipped": 0},
+                omit_junit_status=True,
+            ),
+        )
+        self.assertIsNone(doc["outcome"])
+        self.assertEqual(doc["execution_state"], "incomplete")
+        self.assertEqual(outputs["outcome"], "")
+        self.assertEqual(outputs["execution_state"], "incomplete")
+
+    def test_skipped_only_platform_returns_test_failed(self) -> None:
+        doc, _ = self._run_aggregate(
+            platform_record("ubuntu"),
+            platform_record("windows", tests={"total": 3, "passed": 0, "failed": 0, "skipped": 3}),
+        )
+        self.assertEqual(doc["outcome"], "TEST_FAILED")
+        self.assertEqual(doc["execution_state"], "complete")
+
+    def test_wrong_subject_failure_plus_pass_yields_null_incomplete(self) -> None:
+        doc, _ = self._run_aggregate(
+            platform_record("ubuntu"),
+            platform_record(
+                "windows",
+                checkout_sha=SOURCE_HEAD_SHA,  # wrong: PR must bind to tested_merge_sha
+                job_result="failure",
+                failed_phase="test",
+                tests={"total": 2, "passed": 1, "failed": 1, "skipped": 0},
+            ),
+            windows_job="failure",
+        )
+        self.assertIsNone(doc["outcome"])
+        self.assertEqual(doc["execution_state"], "incomplete")
+
+    def test_gate_condition(self) -> None:
+        self.assertTrue(ci_result.gate_passes("PASS", "complete"))
+        self.assertFalse(ci_result.gate_passes(None, "complete"))
+        self.assertFalse(ci_result.gate_passes(None, "incomplete"))
+        self.assertFalse(ci_result.gate_passes("TEST_FAILED", "complete"))
+        self.assertFalse(ci_result.gate_passes("INFRA_FAILED", "complete"))
+        self.assertFalse(ci_result.gate_passes("PASS", "incomplete"))
+
+    def test_artifact_shape_and_package_sha256_preservation(self) -> None:
+        expected_pkg_name = f"persian-gravity-{MERGE_SHA[:7]}.zip"
+        ubuntu_hash = "2" * 64
+        windows_hash = "2" * 64
+        doc, _ = self._run_aggregate(
+            platform_record(
+                "ubuntu",
+                package={"name": expected_pkg_name, "sha256": ubuntu_hash},
+            ),
+            platform_record(
+                "windows",
+                package={"name": expected_pkg_name, "sha256": windows_hash},
+            ),
+        )
+        expected_root_keys = {
+            "schema",
+            "execution_state",
+            "outcome",
+            "head_sha",
+            "source_head_sha",
+            "base_sha",
+            "tested_merge_sha",
+            "checkout_sha",
+            "branch",
+            "event",
+            "run_id",
+            "run_attempt",
+            "finished_at",
+            "platforms",
+        }
+        expected_platform_keys = {
+            "job_result",
+            "checkout_sha",
+            "failed_phase",
+            "environment",
+            "tests",
+            "package",
+        }
+        self.assertEqual(set(doc.keys()), expected_root_keys)
+        self.assertEqual(set(doc["platforms"].keys()), {"ubuntu", "windows"})
+        self.assertEqual(set(doc["platforms"]["ubuntu"].keys()), expected_platform_keys)
+        self.assertEqual(set(doc["platforms"]["windows"].keys()), expected_platform_keys)
+        self.assertEqual(
+            doc["platforms"]["ubuntu"]["package"],
+            {"name": expected_pkg_name, "sha256": ubuntu_hash},
+        )
+        self.assertEqual(
+            doc["platforms"]["windows"]["package"],
+            {"name": expected_pkg_name, "sha256": windows_hash},
+        )
+
+
+if __name__ == "__main__":
+    unittest.main()
