@@ -82,8 +82,13 @@ final class JalaliPresentationArchitectureTest extends TestCase {
 
 		$this->assertStringContainsString( '$expected_pgr_version = getenv( \'G006_PGR_EXPECTED_VERSION\' );', $harness );
 		$this->assertStringContainsString( '$expected_pgr_version === $versions[\'persiangravity\']', $harness );
+		$hardcoded_version_pattern = '/\'[0-9]+\.[0-9]+\.[0-9]+\'\s*===\s*\$versions\[\'persiangravity\'\]/';
+		$this->assertMatchesRegularExpression(
+			$hardcoded_version_pattern,
+			'\'4.11.0\' === $versions[\'persiangravity\']'
+		);
 		$this->assertDoesNotMatchRegularExpression(
-			"/'[0-9]+\\.[0-9]+\\.[0-9]+'\\s*===\\s*\\$versions\\['persiangravity'\\]/",
+			$hardcoded_version_pattern,
 			$harness
 		);
 
