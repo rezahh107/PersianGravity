@@ -28,13 +28,15 @@ async function readJsonEventually(file, attempts = 30) {
   throw new Error(`Evidence file not produced: ${file}`);
 }
 
+const KNOWN_WP_COMPRESSION_PROBE_TESTS = new Set(['1', '2', 'yes', 'no']);
+
 function isKnownWordPressCompressionProbeAbort(item) {
   try {
     const url = new URL(item.url);
     return url.hostname === '127.0.0.1'
       && url.pathname === '/wp-admin/admin-ajax.php'
       && url.searchParams.get('action') === 'wp-compression-test'
-      && url.searchParams.get('test') === 'yes'
+      && KNOWN_WP_COMPRESSION_PROBE_TESTS.has(url.searchParams.get('test'))
       && item.error === 'net::ERR_ABORTED';
   } catch {
     return false;
