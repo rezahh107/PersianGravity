@@ -9,9 +9,11 @@ import importlib.util
 import json
 import os
 from pathlib import Path
+import re
 import tempfile
 import unittest
 from unittest import mock
+import xml.etree.ElementTree as ET
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 MODULE_PATH = REPO_ROOT / "tools" / "ci" / "ci_result.py"
@@ -1200,6 +1202,298 @@ class TestAggregateAndGate(unittest.TestCase):
             doc["platforms"]["windows"]["package"],
             {"name": expected_pkg_name, "sha256": windows_hash},
         )
+
+
+_GHA_TOKEN_RE = re.compile(
+    r"\s*(?:"
+    r"(?P<op>&&|\|\||==|!=|[()!])"
+    r"|(?P<str>'(?:[^']|'')*'|\"(?:[^\"]|\\\")*\")"
+    r"|(?P<ident>[A-Za-z_][A-Za-z0-9_.-]*)"
+    r")"
+)
+
+
+def _strip_yaml_quotes(value: str) -> str:
+    value = value.strip()
+    if len(value) >= 2 and value[0] == value[-1] and value[0] in ("'", '"'):
+        return value[1:-1]
+    return value
+
+
+def _extract_workflow_step(yml_text: str, job_name: str, step_name: str) -> dict[str, str]:
+    """Extract one step's scalar/block keys from jobs.<job_name>.steps using indentation."""
+    lines = yml_text.splitlines()
+
+    def indent_of(line: str) -> int:
+        return len(line) - len(line.lstrip(" "))
+
+    def is_ignorable(line: str) -> bool:
+        stripped = line.lstrip(" ")
+        return not stripped or stripped.startswith("#")
+
+    jobs_indent: int | None = None
+    job_indent: int | None = None
+    steps_indent: int | None = None
+    in_job = False
+    in_steps = False
+    raw_steps: list[dict[str, str]] = []
+    current_step: dict[str, str] | None = None
+    step_item_indent: int | None = None
+
+    idx = 0
+    while idx < len(lines):
+        line = lines[idx]
+        if is_ignorable(line):
+            idx += 1
+            continue
+        ind = indent_of(line)
+        stripped = line.strip()
+
+        if jobs_indent is None:
+            if stripped == "jobs:":
+                jobs_indent = ind
+            idx += 1
+            continue
+
+        if ind <= jobs_indent:
+            break
+
+        if not in_job:
+            if job_indent is None:
+                job_indent = ind
+            if ind == job_indent and stripped == f"{job_name}:":
+                in_job = True
+            idx += 1
+            continue
+
+        if job_indent is not None and ind <= job_indent:
+            break
+
+        if not in_steps:
+            if steps_indent is None and stripped == "steps:":
+                steps_indent = ind
+                in_steps = True
+            idx += 1
+            continue
+
+        if steps_indent is not None and ind <= steps_indent:
+            break
+
+        if stripped.startswith("- "):
+            if step_item_indent is None or ind == step_item_indent:
+                step_item_indent = ind
+                if current_step is not None:
+                    raw_steps.append(current_step)
+                current_step = {}
+                rest = stripped[2:].strip()
+                if ":" in rest:
+                    k, v = rest.split(":", 1)
+                    current_step[k.strip()] = _strip_yaml_quotes(v)
+                idx += 1
+                continue
+
+        if current_step is not None and step_item_indent is not None and ind > step_item_indent:
+            if ":" in stripped:
+                key, rest = stripped.split(":", 1)
+                key = key.strip()
+                val = rest.strip()
+                if val in ("|", "|-", "|+", ">", ">-", ">+"):
+                    block_lines: list[str] = []
+                    idx += 1
+                    while idx < len(lines):
+                        nxt = lines[idx]
+                        if not nxt.strip():
+                            block_lines.append("")
+                            idx += 1
+                            continue
+                        if indent_of(nxt) <= ind:
+                            break
+                        block_lines.append(nxt.strip())
+                        idx += 1
+                    current_step[key] = "\n".join(block_lines).strip()
+                    continue
+                current_step[key] = _strip_yaml_quotes(val)
+        idx += 1
+
+    if current_step is not None:
+        raw_steps.append(current_step)
+
+    for step in raw_steps:
+        if step.get("name") == step_name:
+            return step
+    raise AssertionError(f"Step {step_name!r} not found under jobs.{job_name}.steps")
+
+
+def _tokenize_gha_expr(expr: str) -> list[tuple[str, str]]:
+    tokens: list[tuple[str, str]] = []
+    pos = 0
+    while pos < len(expr):
+        if expr[pos:].isspace():
+            break
+        match = _GHA_TOKEN_RE.match(expr, pos)
+        if not match:
+            raise ValueError(f"Unsupported token near {expr[pos:]!r}")
+        if match.group("op"):
+            tokens.append(("OP", match.group("op")))
+        elif match.group("str"):
+            raw = match.group("str")
+            if raw[0] == "'":
+                tokens.append(("STR", raw[1:-1].replace("''", "'")))
+            else:
+                tokens.append(("STR", raw[1:-1].replace('\\"', '"')))
+        else:
+            tokens.append(("IDENT", match.group("ident")))
+        pos = match.end()
+    return tokens
+
+
+def _eval_gha_gate_expr(expr: str, context: dict[str, object]) -> tuple[bool, bool]:
+    """Safely evaluate a GitHub Actions gate `if:` expression without eval().
+
+    Returns (result, used_always).
+    """
+    tokens = _tokenize_gha_expr(expr)
+    pos = 0
+    used_always = False
+
+    def peek() -> tuple[str, str] | None:
+        return tokens[pos] if pos < len(tokens) else None
+
+    def consume() -> tuple[str, str]:
+        nonlocal pos
+        tok = tokens[pos]
+        pos += 1
+        return tok
+
+    def parse_or() -> bool:
+        left = parse_and()
+        while peek() == ("OP", "||"):
+            consume()
+            right = parse_and()
+            left = left or right
+        return left
+
+    def parse_and() -> bool:
+        left = parse_cmp()
+        while peek() == ("OP", "&&"):
+            consume()
+            right = parse_cmp()
+            left = left and right
+        return left
+
+    def parse_value() -> object:
+        nonlocal used_always
+        tok = peek()
+        if tok is None:
+            raise ValueError("Unexpected end of expression")
+        if tok == ("OP", "("):
+            consume()
+            val = parse_or()
+            if consume() != ("OP", ")"):
+                raise ValueError("Expected closing parenthesis")
+            return val
+        if tok == ("OP", "!"):
+            consume()
+            return not bool(parse_value())
+        if tok[0] == "STR":
+            consume()
+            return tok[1]
+        if tok[0] == "IDENT":
+            ident = consume()[1]
+            if peek() == ("OP", "("):
+                consume()
+                if consume() != ("OP", ")"):
+                    raise ValueError(f"Unsupported arguments for {ident}()")
+                if ident == "always":
+                    used_always = True
+                    return True
+                raise ValueError(f"Unsupported function call: {ident}()")
+            if ident == "true":
+                return True
+            if ident == "false":
+                return False
+            if ident not in context:
+                raise ValueError(f"Unknown identifier: {ident}")
+            return context[ident]
+        raise ValueError(f"Unexpected token: {tok!r}")
+
+    def parse_cmp() -> bool:
+        left = parse_value()
+        nxt = peek()
+        if nxt in (("OP", "=="), ("OP", "!=")):
+            op = consume()[1]
+            right = parse_value()
+            return (left == right) if op == "==" else (left != right)
+        return bool(left)
+
+    result = parse_or()
+    if pos != len(tokens):
+        raise ValueError(f"Unexpected trailing token: {tokens[pos]!r}")
+    return result, used_always
+
+
+class TestWorkflowAndPhpunitContracts(unittest.TestCase):
+    def _gate_expr_mismatches(self, expr: str) -> list[str]:
+        mismatches: list[str] = []
+        for outcome in ("PASS", "TEST_FAILED", "INFRA_FAILED", None, ""):
+            for execution_state in ("complete", "incomplete", ""):
+                ctx = {
+                    "steps.aggregate.outputs.outcome": "" if outcome is None else outcome,
+                    "steps.aggregate.outputs.execution_state": execution_state,
+                }
+                gate_triggers, used_always = _eval_gha_gate_expr(expr, ctx)
+                if not used_always:
+                    mismatches.append(f"missing always() for ({outcome!r}, {execution_state!r})")
+                if (not gate_triggers) != ci_result.gate_passes(outcome, execution_state):
+                    mismatches.append(
+                        f"mismatch for ({outcome!r}, {execution_state!r}): "
+                        f"workflow_allows={not gate_triggers}, gate_passes={ci_result.gate_passes(outcome, execution_state)}"
+                    )
+        return mismatches
+
+    def _assert_expr_matches_gate_passes(self, expr: str) -> None:
+        mismatches = self._gate_expr_mismatches(expr)
+        self.assertEqual(mismatches, [], f"Gate expression {expr!r} diverged: {mismatches}")
+
+    def test_ci_workflow_gate_condition_matches_gate_passes(self) -> None:
+        ci_yml = (REPO_ROOT / ".github" / "workflows" / "ci.yml").read_text(encoding="utf-8")
+        gate_step = _extract_workflow_step(ci_yml, "ci-result-aggregate", "Enforce ci-result/2 gate")
+
+        self.assertIn("if", gate_step, "Gate step missing if: condition")
+        self.assertIn("run", gate_step, "Gate step missing run: script")
+        self._assert_expr_matches_gate_passes(gate_step["if"])
+
+        exit_match = re.search(r"\bexit\s+([0-9]+)\b", gate_step["run"])
+        self.assertIsNotNone(exit_match, "Gate step must exit with a non-zero status code")
+        assert exit_match is not None
+        self.assertGreater(int(exit_match.group(1)), 0)
+
+    def test_gate_semantic_evaluator_accepts_reformatting_and_rejects_weakened_exprs(self) -> None:
+        # Harmless reformatting (double quotes, reversed operands, extra whitespace) must pass.
+        reformatted = (
+            '(  "complete" != steps.aggregate.outputs.execution_state '
+            '|| "PASS" != steps.aggregate.outputs.outcome ) && always()'
+        )
+        self._assert_expr_matches_gate_passes(reformatted)
+
+        # Weakened expressions must fail to match ci_result.gate_passes().
+        weakened_exprs = (
+            "always() && steps.aggregate.outputs.outcome != 'PASS'",
+            "always() && (steps.aggregate.outputs.outcome != 'PASS' && steps.aggregate.outputs.execution_state != 'complete')",
+            "steps.aggregate.outputs.outcome != 'PASS' || steps.aggregate.outputs.execution_state != 'complete'",
+        )
+        for bad_expr in weakened_exprs:
+            with self.subTest(bad_expr=bad_expr):
+                self.assertNotEqual(self._gate_expr_mismatches(bad_expr), [])
+
+    def test_phpunit_config_exposes_warning_and_deprecation_details_without_changing_pass_policy(self) -> None:
+        config_path = REPO_ROOT / "phpunit.xml.dist"
+        root = ET.parse(config_path).getroot()
+        self.assertEqual(root.tag, "phpunit")
+        self.assertEqual(root.attrib.get("displayDetailsOnTestsThatTriggerWarnings"), "true")
+        self.assertEqual(root.attrib.get("displayDetailsOnTestsThatTriggerDeprecations"), "true")
+        self.assertNotEqual(root.attrib.get("failOnWarning"), "true")
+        self.assertNotEqual(root.attrib.get("failOnDeprecation"), "true")
 
 
 if __name__ == "__main__":
