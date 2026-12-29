@@ -298,10 +298,55 @@ jobs:
         run: |
           set -euo pipefail
           git config --local core.autocrlf false
+          git config --local core.eol lf
+          rm -f .git/index
           git reset --hard HEAD
-          git checkout-index --force --all
-          git cat-file blob HEAD:tools/i18n/admission/gravityview-source-evidence.json > tools/i18n/admission/gravityview-source-evidence.json
           php -r '
+          $tree = shell_exec("git ls-tree -r -z HEAD");
+          if (!is_string($tree) || $tree === "") {
+              fwrite(STDERR, "Failed to read committed Git tree." . PHP_EOL);
+              exit(1);
+          }
+          $checked = 0;
+          foreach (explode(chr(0), $tree) as $entry) {
+              if ($entry === "") {
+                  continue;
+              }
+              $parts = explode("\t", $entry, 2);
+              if (count($parts) !== 2) {
+                  fwrite(STDERR, "Malformed git ls-tree entry." . PHP_EOL);
+                  exit(1);
+              }
+              list($meta, $file) = $parts;
+              $meta_parts = preg_split("/\s+/", $meta);
+              if (count($meta_parts) !== 3) {
+                  fwrite(STDERR, "Malformed git ls-tree metadata for: " . $file . PHP_EOL);
+                  exit(1);
+              }
+              list($mode, $type, $expected_blob) = $meta_parts;
+              if ($type !== "blob" || !in_array($mode, array("100644", "100755"), true)) {
+                  continue;
+              }
+              if (!is_file($file)) {
+                  fwrite(STDERR, "Missing tracked file: " . $file . PHP_EOL);
+                  exit(1);
+              }
+              $bytes = file_get_contents($file);
+              if (!is_string($bytes)) {
+                  fwrite(STDERR, "Unreadable tracked file: " . $file . PHP_EOL);
+                  exit(1);
+              }
+              $actual_blob = sha1("blob " . strlen($bytes) . chr(0) . $bytes);
+              if (!hash_equals($expected_blob, $actual_blob)) {
+                  fwrite(STDERR, "Tracked file byte mismatch: " . $file . PHP_EOL);
+                  fwrite(STDERR, "Expected Git blob SHA-1: " . $expected_blob . PHP_EOL);
+                  fwrite(STDERR, "Actual raw blob SHA-1: " . $actual_blob . PHP_EOL);
+                  fwrite(STDERR, "Raw byte size: " . strlen($bytes) . PHP_EOL);
+                  exit(1);
+              }
+              $checked++;
+          }
+          echo "Verified committed raw bytes for " . $checked . " tracked blobs." . PHP_EOL;
           $baseline = json_decode(file_get_contents("tools/i18n/admission/baseline.json"), true, 512, JSON_THROW_ON_ERROR);
           $record = null;
           foreach ($baseline["products"] as $product) {
@@ -313,7 +358,7 @@ jobs:
           $path = $record["source_evidence_index_path"] ?? null;
           $expected = $record["source_evidence_index_sha256"] ?? null;
           if (!is_string($path) || !is_string($expected) || !is_file($path)) {
-              fwrite(STDERR, "GravityView source evidence identity is unavailable.\\n");
+              fwrite(STDERR, "GravityView source evidence identity is unavailable.\n");
               exit(1);
           }
           $actual = hash_file("sha256", $path);

@@ -10,6 +10,7 @@ import json
 import os
 from pathlib import Path
 import re
+import subprocess
 import tempfile
 import unittest
 from unittest import mock
@@ -1494,6 +1495,68 @@ class TestWorkflowAndPhpunitContracts(unittest.TestCase):
         self.assertEqual(root.attrib.get("displayDetailsOnTestsThatTriggerDeprecations"), "true")
         self.assertNotEqual(root.attrib.get("failOnWarning"), "true")
         self.assertNotEqual(root.attrib.get("failOnDeprecation"), "true")
+
+    def test_windows_restore_bytes_clears_git_index_and_verifies_full_tree_blobs(self) -> None:
+        ci_yml = (REPO_ROOT / ".github" / "workflows" / "ci.yml").read_text(encoding="utf-8")
+        step = _extract_workflow_step(
+            ci_yml,
+            "ci-result-windows",
+            "Restore committed file bytes before Windows tests",
+        )
+        run_script = step.get("run", "")
+        self.assertIn("git config --local core.autocrlf false", run_script)
+        self.assertIn("git config --local core.eol lf", run_script)
+        self.assertIn("rm -f .git/index", run_script)
+        self.assertIn("git reset --hard HEAD", run_script)
+        self.assertLess(
+            run_script.index("rm -f .git/index"),
+            run_script.index("git reset --hard HEAD"),
+            ".git/index must be removed before git reset --hard HEAD",
+        )
+        self.assertIn("git ls-tree -r -z HEAD", run_script)
+        self.assertIn("git diff --exit-code", run_script)
+        self.assertNotIn("git cat-file blob", run_script)
+
+    def test_windows_index_reset_restores_exact_lf_bytes_even_with_non_racy_stat_cache(self) -> None:
+        with tempfile.TemporaryDirectory(prefix="ci-result-crlf-") as tmp:
+            repo = Path(tmp)
+            tracked = repo / "sample.txt"
+            env = dict(
+                os.environ,
+                GIT_AUTHOR_NAME="CI Test",
+                GIT_AUTHOR_EMAIL="ci-test@example.invalid",
+                GIT_COMMITTER_NAME="CI Test",
+                GIT_COMMITTER_EMAIL="ci-test@example.invalid",
+            )
+
+            def git(*args: str) -> None:
+                subprocess.run(["git", "-C", str(repo), *args], env=env, check=True, capture_output=True)
+
+            git("init")
+            git("config", "--local", "core.autocrlf", "false")
+            tracked.write_bytes(b"line1\nline2\n")
+            git("add", "sample.txt")
+            git("commit", "-m", "init lf fixture")
+
+            # Simulate Windows autocrlf=true checkout followed by non-racy stat cache:
+            # file's mtime still matches its cached index entry, while .git/index's own
+            # mtime is strictly newer (checkout crossed a 1-second boundary).
+            git("config", "--local", "core.autocrlf", "true")
+            tracked.write_bytes(b"line1\r\nline2\r\n")
+            git("add", "sample.txt")
+            index_path = repo / ".git" / "index"
+            now = index_path.stat().st_mtime
+            os.utime(index_path, (now + 5, now + 5))
+            git("config", "--local", "core.autocrlf", "false")
+            git("config", "--local", "core.eol", "lf")
+            # Confirm the bug exists before clearing .git/index, then confirm the fix.
+            git("reset", "--hard", "HEAD")
+            self.assertEqual(tracked.read_bytes(), b"line1\r\nline2\r\n")
+            index_path.unlink()
+            git("reset", "--hard", "HEAD")
+
+            self.assertEqual(tracked.read_bytes(), b"line1\nline2\n")
+            git("diff", "--exit-code")
 
 
 if __name__ == "__main__":
