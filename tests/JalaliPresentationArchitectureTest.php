@@ -82,10 +82,24 @@ final class JalaliPresentationArchitectureTest extends TestCase {
 
 		$this->assertStringContainsString( '$expected_pgr_version = getenv( \'G006_PGR_EXPECTED_VERSION\' );', $harness );
 		$this->assertStringContainsString( '$expected_pgr_version === $versions[\'persiangravity\']', $harness );
-		$hardcoded_version_pattern = '/\'[0-9]+\.[0-9]+\.[0-9]+\'\s*===\s*\$versions\[\'persiangravity\'\]/';
+		$semver_literal            = '(?:\'[0-9]+\.[0-9]+\.[0-9]+\'|"[0-9]+\.[0-9]+\.[0-9]+")';
+		$version_access            = '\$versions\[\s*(?:\'persiangravity\'|"persiangravity")\s*\]';
+		$hardcoded_version_pattern = '/(?:' . $semver_literal . '\s*===?\s*' . $version_access . '|' . $version_access . '\s*===?\s*' . $semver_literal . ')/';
 		$this->assertMatchesRegularExpression(
 			$hardcoded_version_pattern,
 			'\'4.11.0\' === $versions[\'persiangravity\']'
+		);
+		$this->assertMatchesRegularExpression(
+			$hardcoded_version_pattern,
+			'"4.11.0" === $versions["persiangravity"]'
+		);
+		$this->assertMatchesRegularExpression(
+			$hardcoded_version_pattern,
+			'$versions[\'persiangravity\'] === \'4.11.0\''
+		);
+		$this->assertMatchesRegularExpression(
+			$hardcoded_version_pattern,
+			'$versions[ \'persiangravity\' ] == "4.11.0"'
 		);
 		$this->assertDoesNotMatchRegularExpression(
 			$hardcoded_version_pattern,
