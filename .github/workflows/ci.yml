@@ -134,6 +134,8 @@ jobs:
           CI_STEP_WP_CORE_I18N_OUTCOME: ${{ steps.wp_core_i18n.outcome }}
           CI_STEP_PROVIDER_CATALOG_OUTCOME: ${{ steps.provider_catalog.outcome }}
           CI_STEP_RUNTIME_GUARD_OUTCOME: ${{ steps.runtime_guard.outcome }}
+          CI_RUN_ID: ${{ github.run_id }}
+          CI_RUN_ATTEMPT: ${{ github.run_attempt }}
           RUNNER_TEMP_DIR: ${{ runner.temp }}
         run: |
           set -euo pipefail
@@ -145,7 +147,7 @@ jobs:
         if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
-          name: aux-quality
+          name: aux-quality-a${{ github.run_attempt }}
           path: ${{ runner.temp }}/aux-quality.json
           if-no-files-found: warn
           retention-days: 1
@@ -204,6 +206,8 @@ jobs:
           CI_STEP_CHECKOUT_WP_OUTCOME: ${{ steps.checkout_wp.outcome }}
           CI_STEP_I18N_TEST_OUTCOME: ${{ steps.i18n_test.outcome }}
           CI_STEP_PHPUNIT_OUTCOME: ${{ steps.phpunit.outcome }}
+          CI_RUN_ID: ${{ github.run_id }}
+          CI_RUN_ATTEMPT: ${{ github.run_attempt }}
           RUNNER_TEMP_DIR: ${{ runner.temp }}
         run: |
           set -euo pipefail
@@ -217,7 +221,7 @@ jobs:
         if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
-          name: aux-unit-${{ matrix.php }}
+          name: aux-unit-${{ matrix.php }}-a${{ github.run_attempt }}
           path: ${{ runner.temp }}/aux-unit-${{ matrix.php }}.json
           if-no-files-found: warn
           retention-days: 1
@@ -266,6 +270,8 @@ jobs:
           CI_COMPOSER_OUTCOME: ${{ steps.composer_install.outcome }}
           CI_PHPUNIT_OUTCOME: ${{ steps.phpunit.outcome }}
           CI_BUILD_OUTCOME: ${{ steps.build_package.outcome }}
+          CI_RUN_ID: ${{ github.run_id }}
+          CI_RUN_ATTEMPT: ${{ github.run_attempt }}
           RUNNER_TEMP_DIR: ${{ runner.temp }}
         run: |
           set -euo pipefail
@@ -281,7 +287,7 @@ jobs:
         if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
-          name: platform-ubuntu
+          name: platform-ubuntu-a${{ github.run_attempt }}
           path: ${{ runner.temp }}/platform-ubuntu.json
           if-no-files-found: warn
           retention-days: 1
@@ -411,6 +417,8 @@ jobs:
           CI_COMPOSER_OUTCOME: ${{ steps.composer_install.outcome }}
           CI_PHPUNIT_OUTCOME: ${{ steps.phpunit.outcome }}
           CI_BUILD_OUTCOME: ${{ steps.build_package.outcome }}
+          CI_RUN_ID: ${{ github.run_id }}
+          CI_RUN_ATTEMPT: ${{ github.run_attempt }}
           RUNNER_TEMP_DIR: ${{ runner.temp }}
         run: |
           set -euo pipefail
@@ -431,7 +439,7 @@ jobs:
         if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
-          name: platform-windows
+          name: platform-windows-a${{ github.run_attempt }}
           path: ${{ runner.temp }}/platform-windows.json
           if-no-files-found: warn
           retention-days: 1
@@ -447,29 +455,28 @@ jobs:
         continue-on-error: true
         uses: actions/download-artifact@634f93cb2916e3fdff6788551b99b062d0335ce0 # v5
         with:
-          name: platform-ubuntu
+          pattern: platform-ubuntu-a*
           path: ${{ runner.temp }}/platforms/ubuntu
 
       - name: Download windows platform record
         continue-on-error: true
         uses: actions/download-artifact@634f93cb2916e3fdff6788551b99b062d0335ce0 # v5
         with:
-          name: platform-windows
+          pattern: platform-windows-a*
           path: ${{ runner.temp }}/platforms/windows
 
       - name: Download quality auxiliary record
         continue-on-error: true
         uses: actions/download-artifact@634f93cb2916e3fdff6788551b99b062d0335ce0 # v5
         with:
-          name: aux-quality
+          pattern: aux-quality-a*
           path: ${{ runner.temp }}/aux/quality
 
       - name: Download unit auxiliary records
         continue-on-error: true
         uses: actions/download-artifact@634f93cb2916e3fdff6788551b99b062d0335ce0 # v5
         with:
-          pattern: aux-unit-*
-          merge-multiple: true
+          pattern: aux-unit-*-a*
           path: ${{ runner.temp }}/aux/unit
 
       - id: aggregate
@@ -492,9 +499,9 @@ jobs:
         run: |
           set -euo pipefail
           python3 tools/ci/ci_result.py aggregate \
-            --ubuntu-json "${RUNNER_TEMP_DIR}/platforms/ubuntu/platform-ubuntu.json" \
-            --windows-json "${RUNNER_TEMP_DIR}/platforms/windows/platform-windows.json" \
-            --quality-json "${RUNNER_TEMP_DIR}/aux/quality/aux-quality.json" \
+            --ubuntu-json "${RUNNER_TEMP_DIR}/platforms/ubuntu" \
+            --windows-json "${RUNNER_TEMP_DIR}/platforms/windows" \
+            --quality-json "${RUNNER_TEMP_DIR}/aux/quality" \
             --unit-dir "${RUNNER_TEMP_DIR}/aux/unit" \
             --output-dir "${RUNNER_TEMP_DIR}/ci-result-out"
 

@@ -25,6 +25,7 @@ JUNIT_STATUSES = {"valid", "zero_tests", "missing", "unreadable", "malformed", "
 PACKAGE_STATUSES = {"valid", "missing", "empty", "unreadable", "build_failed", "not_run"}
 VERDICTS = {"PASS", "TEST_FAILED", "INFRA_FAILED", "HOLD"}
 UNIT_VARIANTS = ("8.2", "8.3", "8.4", "8.5")
+SUPPORTED_EVENTS = {"push", "pull_request", "workflow_dispatch"}
 
 PLATFORM_SETUP_KEYS = ("checkout", "restore_bytes", "setup_php", "composer_install")
 SUITE_META_TAGS = {"properties", "system-out", "system-err"}
@@ -124,6 +125,103 @@ def xml_int(node: ET.Element, key: str, required: bool = False) -> int | None:
     return int(stripped) if ASCII_INT.fullmatch(stripped) else None
 
 
+def _parse_positive_int(raw: object) -> int | None:
+    if isinstance(raw, bool):
+        return None
+    if isinstance(raw, int):
+        return raw if raw >= 1 else None
+    if isinstance(raw, str):
+        stripped = raw.strip()
+        if ASCII_INT.fullmatch(stripped):
+            value = int(stripped)
+            return value if value >= 1 else None
+    return None
+
+
+def _current_run_meta() -> tuple[str, int | None]:
+    run_id = (os.getenv("CI_RUN_ID") or os.getenv("GITHUB_RUN_ID") or "").strip()
+    attempt_raw = (os.getenv("CI_RUN_ATTEMPT") or os.getenv("GITHUB_RUN_ATTEMPT") or "").strip()
+    return run_id, _parse_positive_int(attempt_raw)
+
+
+def _validate_run_binding(
+    raw: dict[str, object],
+    expected_run_id: str = "",
+    expected_attempt: int | None = None,
+) -> tuple[bool, bool]:
+    """Validate optional/required run_id and run_attempt binding (fail-closed).
+
+    Returns (binding_ok, is_prior_attempt).
+    """
+    expected_run_id = (expected_run_id or "").strip()
+    if expected_run_id:
+        if "run_id" not in raw:
+            return False, False
+        rec_run_id = raw.get("run_id")
+        if not isinstance(rec_run_id, str) or not rec_run_id.strip() or rec_run_id.strip() != expected_run_id:
+            return False, False
+    elif "run_id" in raw:
+        rec_run_id = raw.get("run_id")
+        if not isinstance(rec_run_id, str) or not rec_run_id.strip():
+            return False, False
+
+    is_prior_attempt = False
+    if expected_attempt is not None:
+        if "run_attempt" not in raw:
+            return False, False
+        raw_attempt = raw.get("run_attempt")
+        if not valid_int(raw_attempt) or raw_attempt < 1:
+            return False, False
+        assert isinstance(raw_attempt, int)
+        if raw_attempt > expected_attempt:
+            return False, False
+        is_prior_attempt = raw_attempt < expected_attempt
+    elif "run_attempt" in raw:
+        raw_attempt = raw.get("run_attempt")
+        if not valid_int(raw_attempt) or raw_attempt < 1:
+            return False, False
+
+    return True, is_prior_attempt
+
+
+def resolve_record_path(
+    path_or_dir: str,
+    prefix: str,
+    filename: str,
+    current_attempt: int | None = None,
+) -> str:
+    """Resolve a direct record file path or highest eligible attempt-scoped artifact."""
+    if not path_or_dir:
+        return ""
+    if os.path.isfile(path_or_dir):
+        return path_or_dir
+    if os.path.isdir(path_or_dir):
+        pattern = re.compile(rf"^{re.escape(prefix)}-a([1-9][0-9]*)$")
+        best_attempt = -1
+        best_path = ""
+        try:
+            entries = os.listdir(path_or_dir)
+        except OSError:
+            return ""
+        for entry in entries:
+            match = pattern.fullmatch(entry)
+            if not match:
+                continue
+            attempt_num = int(match.group(1))
+            if current_attempt is not None and attempt_num > current_attempt:
+                continue
+            candidate = os.path.join(path_or_dir, entry, filename)
+            if os.path.isfile(candidate) and attempt_num > best_attempt:
+                best_attempt = attempt_num
+                best_path = candidate
+        if best_path:
+            return best_path
+        flat = os.path.join(path_or_dir, filename)
+        if os.path.isfile(flat):
+            return flat
+    return ""
+
+
 def _parse_testsuite(suite: ET.Element) -> tuple[dict[str, int], int, int] | None:
     """Validate one <testsuite> node recursively using direct children only.
 
@@ -141,16 +239,19 @@ def _parse_testsuite(suite: ET.Element) -> tuple[dict[str, int], int, int] | Non
         return None
 
     actual_total = actual_passed = actual_failed = actual_skipped = 0
+    min_failures = min_errors = 0
     for child in suite:
         if child.tag == "testsuite":
             parsed = _parse_testsuite(child)
             if parsed is None:
                 return None
-            child_counts, _, _ = parsed
+            child_counts, child_failures, child_errors = parsed
             actual_total += child_counts["total"]
             actual_passed += child_counts["passed"]
             actual_failed += child_counts["failed"]
             actual_skipped += child_counts["skipped"]
+            min_failures += child_failures
+            min_errors += child_errors
         elif child.tag == "testcase":
             child_tags: set[str] = set()
             for sub in child:
@@ -158,7 +259,15 @@ def _parse_testsuite(suite: ET.Element) -> tuple[dict[str, int], int, int] | Non
                     return None
                 child_tags.add(sub.tag)
             # Classify each testcase exactly once: failure/error > skipped > passed.
-            if child_tags & {"failure", "error"}:
+            has_failure = "failure" in child_tags
+            has_error = "error" in child_tags
+            if has_failure and not has_error:
+                min_failures += 1
+                actual_failed += 1
+            elif has_error and not has_failure:
+                min_errors += 1
+                actual_failed += 1
+            elif has_failure and has_error:
                 actual_failed += 1
             elif "skipped" in child_tags:
                 actual_skipped += 1
@@ -173,6 +282,8 @@ def _parse_testsuite(suite: ET.Element) -> tuple[dict[str, int], int, int] | Non
     if (
         tests != actual_total
         or (failures + errors) != actual_failed
+        or failures < min_failures
+        or errors < min_errors
         or omitted != actual_skipped
     ):
         return None
@@ -193,7 +304,9 @@ def parse_junit(path: str) -> JUnitParseResult:
     - Root element must be un-namespaced <testsuite> or <testsuites>.
     - Under <testsuites>, only direct <testsuite> children are allowed. Optional
       root attributes (tests, failures, errors, skipped), when present, must be
-      non-negative ASCII integers reconciling with the sum of direct suites.
+      non-negative ASCII integers reconciling independently with the sum of
+      direct suites' declared counters (`failures` vs `sum(failures)`, `errors`
+      vs `sum(errors)`, `tests` vs `total`, `skipped` vs `skipped`).
     - Each <testsuite> requires a non-negative ASCII integer `tests` attribute;
       `failures`, `errors`, and `skipped` are optional (default 0) and must be
       non-negative ASCII integers when present.
@@ -202,8 +315,9 @@ def parse_junit(path: str) -> JUnitParseResult:
       from direct children only, so nested suites are never double-counted.
     - Each <testcase> is classified exactly once:
       failure or error -> failed; otherwise skipped -> skipped; otherwise passed.
-    - Every suite's declared counters must reconcile with its testcase-derived
-      counts (`tests == total`, `failures + errors == failed`, `skipped == skipped`).
+    - Every suite's declared counters must reconcile with its child-derived
+      counts (`tests == total`, `failures + errors == failed`, `failures >=
+      min_failures`, `errors >= min_errors`, `skipped == skipped`).
     - A structurally valid report with zero testcases returns status="zero_tests",
       distinct from "missing", "unreadable", and "malformed".
     """
@@ -259,16 +373,9 @@ def parse_junit(path: str) -> JUnitParseResult:
             return JUnitParseResult(dict(ZERO_TESTS), "malformed", "root skipped counter mismatch")
         root_failures = root_attrs["failures"]
         root_errors = root_attrs["errors"]
-        if root_failures is not None and root_errors is not None:
-            if (
-                root_failures != sum_decl_failures
-                or root_errors != sum_decl_errors
-                or (root_failures + root_errors) != sum_failed
-            ):
-                return JUnitParseResult(dict(ZERO_TESTS), "malformed", "root failure/error counter mismatch")
-        elif root_failures is not None and root_failures != sum_failed:
+        if root_failures is not None and root_failures != sum_decl_failures:
             return JUnitParseResult(dict(ZERO_TESTS), "malformed", "root failures counter mismatch")
-        elif root_errors is not None and root_errors != sum_failed:
+        if root_errors is not None and root_errors != sum_decl_errors:
             return JUnitParseResult(dict(ZERO_TESTS), "malformed", "root errors counter mismatch")
 
         counts = {
@@ -311,7 +418,7 @@ def collect(args: argparse.Namespace) -> int:
         "checkout": os.getenv("CI_CHECKOUT_OUTCOME", "").strip().lower(),
     }
     restore_bytes = os.getenv("CI_RESTORE_BYTES_OUTCOME", "").strip().lower()
-    if restore_bytes:
+    if platform == "windows" or restore_bytes:
         outcomes["restore_bytes"] = restore_bytes
     outcomes["setup_php"] = os.getenv("CI_SETUP_PHP_OUTCOME", "").strip().lower()
     outcomes["composer_install"] = os.getenv("CI_COMPOSER_OUTCOME", "").strip().lower()
@@ -345,7 +452,7 @@ def collect(args: argparse.Namespace) -> int:
     else:
         package_status = "not_run"
 
-    record = {
+    record: dict[str, object] = {
         "job_result": result,
         "checkout_sha": checkout,
         "failed_phase": phase,
@@ -359,6 +466,11 @@ def collect(args: argparse.Namespace) -> int:
         "package_status": package_status,
         "step_outcomes": outcomes,
     }
+    run_id, run_attempt = _current_run_meta()
+    if run_id:
+        record["run_id"] = run_id
+    if run_attempt is not None:
+        record["run_attempt"] = run_attempt
     os.makedirs(os.path.dirname(os.path.abspath(args.output)), exist_ok=True)
     with open(args.output, "w", encoding="utf-8", newline="\n") as stream:
         json.dump(record, stream, indent=2)
@@ -374,30 +486,32 @@ def _classify_aux_steps(
 ) -> tuple[str, str | None, str | None]:
     """Return (classification, failed_category, failed_step) for quality/unit jobs."""
     if job == "quality":
-        for step in QUALITY_SETUP_STEPS:
-            if steps.get(step) == "failure":
-                return "INFRA_FAILED", "setup", step
         for step in QUALITY_CHECK_STEPS:
             if steps.get(step) == "failure":
                 return "TEST_FAILED", "check", step
+        for step in QUALITY_SETUP_STEPS:
+            if steps.get(step) == "failure":
+                return "INFRA_FAILED", "setup", step
         all_steps = QUALITY_SETUP_STEPS + QUALITY_CHECK_STEPS
         if any(steps.get(step) == "cancelled" for step in all_steps):
             return "HOLD", None, None
-        if all(steps.get(step) == "success" for step in all_steps):
+        if all(steps.get(step) == "success" for step in all_steps) and all(
+            value == "success" for value in steps.values()
+        ):
             return "PASS", None, None
         return "HOLD", None, None
 
-    for step in UNIT_SETUP_STEPS:
-        if steps.get(step) == "failure":
-            return "INFRA_FAILED", "setup", step
     if steps.get("i18n_test") == "failure":
         return "TEST_FAILED", "check", "i18n_test"
     phpunit_outcome = steps.get("phpunit")
+    if phpunit_outcome in {"success", "failure"} and junit_status == "valid" and (
+        tests["failed"] > 0 or (tests["total"] > 0 and tests["passed"] == 0)
+    ):
+        return "TEST_FAILED", "test", "phpunit"
+    for step in UNIT_SETUP_STEPS:
+        if steps.get(step) == "failure":
+            return "INFRA_FAILED", "setup", step
     if phpunit_outcome in {"success", "failure"}:
-        if junit_status == "valid" and (
-            tests["failed"] > 0 or (tests["total"] > 0 and tests["passed"] == 0)
-        ):
-            return "TEST_FAILED", "test", "phpunit"
         if phpunit_outcome == "failure":
             return "INFRA_FAILED", "process", "phpunit"
         if (
@@ -405,6 +519,7 @@ def _classify_aux_steps(
             and junit_status == "valid"
             and tests["passed"] > 0
             and all(steps.get(step) == "success" for step in UNIT_SETUP_STEPS + UNIT_CHECK_STEPS)
+            and all(value == "success" for value in steps.values())
         ):
             return "PASS", None, None
         return "HOLD", None, None
@@ -449,6 +564,11 @@ def collect_aux(args: argparse.Namespace) -> int:
     if job == "unit":
         record["junit_status"] = junit_status
         record["tests"] = tests
+    run_id, run_attempt = _current_run_meta()
+    if run_id:
+        record["run_id"] = run_id
+    if run_attempt is not None:
+        record["run_attempt"] = run_attempt
 
     os.makedirs(os.path.dirname(os.path.abspath(args.output)), exist_ok=True)
     with open(args.output, "w", encoding="utf-8", newline="\n") as stream:
@@ -499,13 +619,18 @@ def _junit_status_consistent(status: str, tests: dict[str, int]) -> bool:
 
 
 def load_platform(
-    platform: str, path: str, workflow_result: str, head: str | None
+    platform: str,
+    path: str,
+    workflow_result: str,
+    head: str | None,
+    expected_run_id: str = "",
+    expected_attempt: int | None = None,
 ) -> tuple[dict[str, object], str, bool]:
     """Adjudicate a platform record in strict relevance-before-verdict order.
 
     Sequence:
     1. Validate record JSON shape.
-    2. Validate job_result and supported failed_phase.
+    2. Validate job_result, failed_phase, and run_id/run_attempt binding.
     3. Validate platform identity and expected environment.
     4. Bind checkout_sha to the expected tested Subject.
     5. Validate test-count structure, arithmetic, and optional junit_status.
@@ -514,25 +639,27 @@ def load_platform(
     8. Return PASS when all required evidence is valid and passing.
     """
     workflow_result = (workflow_result or "").strip().lower()
+    workflow_known = workflow_result in JOB_RESULTS
+    wf_incomplete = (workflow_result == "cancelled") or (not workflow_known)
     empty = fallback(platform, workflow_result)
 
-    # 1. Record JSON shape.
+    # 1. Record JSON shape (missing/malformed JSON is unresolved HOLD, not fabricated INFRA_FAILED).
     if not path or not os.path.isfile(path):
-        return empty, "INFRA_FAILED" if workflow_result == "failure" else "HOLD", True
+        return empty, "HOLD", True
     try:
         with open(path, encoding="utf-8") as stream:
             raw = json.load(stream)
     except (OSError, ValueError):
-        return empty, "INFRA_FAILED" if workflow_result == "failure" else "HOLD", True
+        return empty, "HOLD", True
     if not isinstance(raw, dict):
-        return empty, "INFRA_FAILED" if workflow_result == "failure" else "HOLD", True
+        return empty, "HOLD", True
 
     # 2. job_result and failed_phase.
     job = raw.get("job_result")
     if not isinstance(job, str) or job.strip().lower() not in JOB_RESULTS:
         return empty, "HOLD", True
     job = job.strip().lower()
-    effective = workflow_result if workflow_result in JOB_RESULTS else job
+    effective = workflow_result if workflow_known else job
     if workflow_result == "success":
         effective = job
 
@@ -591,6 +718,18 @@ def load_platform(
         "package": package,
     }
 
+    if workflow_result == "skipped":
+        return normalized, "HOLD", True
+
+    binding_ok, is_prior_attempt = _validate_run_binding(raw, expected_run_id, expected_attempt)
+    if not binding_ok:
+        return normalized, "HOLD", True
+
+    def finalize(verdict: str, incomplete: bool) -> tuple[dict[str, object], str, bool]:
+        if is_prior_attempt and (verdict != "PASS" or incomplete or workflow_result != "success"):
+            return normalized, "HOLD", True
+        return normalized, verdict, incomplete
+
     if not env_ok:
         return normalized, "HOLD", True
 
@@ -602,10 +741,11 @@ def load_platform(
         and phase_ok
         and phase == "setup"
         and effective == "failure"
+        and workflow_result != "success"
         and isinstance(step_outcomes, dict)
         and step_outcomes.get("checkout") == "failure"
     ):
-        return normalized, "INFRA_FAILED", False
+        return finalize("INFRA_FAILED", wf_incomplete)
     if checkout is None or checkout != head:
         return normalized, "HOLD", True
 
@@ -618,23 +758,23 @@ def load_platform(
 
     # 6. Semantic test result and failure classification.
     if junit_valid_for_counts and tests["failed"] > 0:
-        return normalized, "TEST_FAILED", (not phase_ok)
+        return finalize("TEST_FAILED", (not phase_ok) or wf_incomplete)
     if (
         junit_valid_for_counts
         and tests["total"] > 0
         and tests["passed"] == 0
         and tests["failed"] == 0
     ):
-        return normalized, "TEST_FAILED", (not phase_ok)
+        return finalize("TEST_FAILED", (not phase_ok) or wf_incomplete)
 
     if effective == "failure" and phase_ok and phase == "setup":
         if has_step_outcomes:
             if not steps_valid or step_outcomes is None:
                 return normalized, "HOLD", True
             if any(step_outcomes.get(key) == "failure" for key in PLATFORM_SETUP_KEYS):
-                return normalized, "INFRA_FAILED", False
+                return finalize("INFRA_FAILED", wf_incomplete)
             return normalized, "HOLD", True
-        return normalized, "INFRA_FAILED", False
+        return finalize("INFRA_FAILED", wf_incomplete)
 
     if (
         effective == "failure"
@@ -642,30 +782,44 @@ def load_platform(
         and step_outcomes.get("phpunit") == "failure"
     ):
         if junit_valid_for_counts and tests["total"] > 0 and tests["failed"] == 0:
-            return normalized, "INFRA_FAILED", False
-        return normalized, "INFRA_FAILED", True
+            return finalize("INFRA_FAILED", (not phase_ok) or (not steps_valid) or wf_incomplete)
+        return finalize("INFRA_FAILED", True)
 
     if effective == "failure" and (
         package_status == "build_failed"
         or (isinstance(step_outcomes, dict) and step_outcomes.get("build_package") == "failure")
     ):
-        return normalized, "INFRA_FAILED", False
+        tests_observed_pass = (
+            junit_valid_for_counts
+            and tests["total"] > 0
+            and tests["passed"] > 0
+            and tests["failed"] == 0
+        )
+        return finalize("INFRA_FAILED", (not tests_observed_pass) or (not phase_ok) or (not steps_valid) or wf_incomplete)
 
     if effective == "failure" and job == "success":
+        if not steps_valid or (
+            step_outcomes is not None and not all(value == "success" for value in step_outcomes.values())
+        ):
+            return normalized, "HOLD", True
         has_valid_executed_tests = (
             junit_valid_for_counts
             and tests["total"] > 0
             and (tests["passed"] + tests["failed"]) > 0
         )
-        return normalized, "INFRA_FAILED", (not has_valid_executed_tests)
+        return finalize("INFRA_FAILED", (not has_valid_executed_tests) or (not phase_ok) or wf_incomplete)
 
-    if effective != "success":
+    if effective != "success" or workflow_result != "success":
         return normalized, "HOLD", True
 
     if not phase_ok or phase is not None or not steps_valid:
         return normalized, "HOLD", True
     if step_outcomes is not None:
-        core_steps = ("checkout", "setup_php", "composer_install", "phpunit", "build_package")
+        core_steps = (
+            ("checkout", "restore_bytes", "setup_php", "composer_install", "phpunit", "build_package")
+            if platform == "windows"
+            else ("checkout", "setup_php", "composer_install", "phpunit", "build_package")
+        )
         if not all(step_outcomes.get(key) == "success" for key in core_steps):
             return normalized, "HOLD", True
         if not all(value == "success" for value in step_outcomes.values()):
@@ -680,7 +834,7 @@ def load_platform(
         return normalized, "HOLD", True
 
     # 8. PASS.
-    return normalized, "PASS", False
+    return finalize("PASS", False)
 
 
 def load_aux_record(
@@ -689,8 +843,16 @@ def load_aux_record(
     expected_variant: str | None,
     workflow_result: str,
     head: str | None,
+    expected_run_id: str = "",
+    expected_attempt: int | None = None,
+    require_workflow_result: bool = True,
 ) -> tuple[str, bool]:
     workflow_result = (workflow_result or "").strip().lower()
+    if workflow_result == "skipped":
+        return "HOLD", True
+    wf_incomplete = (workflow_result == "cancelled") or (
+        require_workflow_result and workflow_result not in JOB_RESULTS
+    )
     if not path or not os.path.isfile(path):
         return "HOLD", True
     try:
@@ -701,6 +863,10 @@ def load_aux_record(
     if not isinstance(raw, dict):
         return "HOLD", True
     if raw.get("job") != expected_job or raw.get("variant") != expected_variant:
+        return "HOLD", True
+
+    binding_ok, is_prior_attempt = _validate_run_binding(raw, expected_run_id, expected_attempt)
+    if not binding_ok:
         return "HOLD", True
 
     raw_steps = raw.get("step_outcomes")
@@ -714,7 +880,9 @@ def load_aux_record(
         return "HOLD", True
     raw_checkout = raw.get("checkout_sha")
     if raw_checkout is None and steps.get("checkout") == "failure":
-        return "INFRA_FAILED", False
+        if is_prior_attempt or workflow_result == "success":
+            return "HOLD", True
+        return "INFRA_FAILED", wf_incomplete
     checkout = sha40(raw_checkout)
     if checkout is None or checkout != head:
         return "HOLD", True
@@ -722,13 +890,17 @@ def load_aux_record(
     if expected_job == "quality":
         classification, _, _ = _classify_aux_steps("quality", steps, "not_run", ZERO_TESTS)
         if classification == "PASS":
+            if not require_workflow_result:
+                return "PASS", False
+            if workflow_result == "success":
+                return "PASS", False
             if workflow_result == "failure":
-                return "INFRA_FAILED", False
-            if workflow_result in {"cancelled", "skipped"}:
-                return "HOLD", True
-            return "PASS", False
+                return ("HOLD", True) if is_prior_attempt else ("INFRA_FAILED", False)
+            return "HOLD", True
         if classification in {"TEST_FAILED", "INFRA_FAILED"}:
-            return classification, False
+            if is_prior_attempt:
+                return "HOLD", True
+            return classification, wf_incomplete or (workflow_result == "success")
         return "HOLD", True
 
     tests, tests_ok = valid_tests(raw.get("tests"))
@@ -738,30 +910,59 @@ def load_aux_record(
     if not _junit_status_consistent(junit_status, tests):
         return "HOLD", True
 
-    classification, failed_category, _ = _classify_aux_steps("unit", steps, junit_status, tests)
+    classification, failed_category, failed_step = _classify_aux_steps("unit", steps, junit_status, tests)
     if classification == "PASS":
+        if not require_workflow_result:
+            return "PASS", False
+        if workflow_result == "success":
+            return "PASS", False
         if workflow_result == "failure":
-            return "INFRA_FAILED", False
-        if workflow_result in {"cancelled", "skipped"}:
-            return "HOLD", True
-        return "PASS", False
+            return ("HOLD", True) if is_prior_attempt else ("INFRA_FAILED", False)
+        return "HOLD", True
     if classification == "TEST_FAILED":
-        return "TEST_FAILED", False
+        if is_prior_attempt:
+            return "HOLD", True
+        if failed_step == "phpunit":
+            prior_incomplete = any(steps.get(s) != "success" for s in UNIT_SETUP_STEPS + ("i18n_test",))
+        elif failed_step == "i18n_test":
+            prior_incomplete = any(steps.get(s) != "success" for s in UNIT_SETUP_STEPS)
+        else:
+            prior_incomplete = True
+        return "TEST_FAILED", prior_incomplete or wf_incomplete or (workflow_result == "success")
     if classification == "INFRA_FAILED":
+        if is_prior_attempt:
+            return "HOLD", True
         if failed_category == "process":
-            incomplete = not (junit_status == "valid" and tests["total"] > 0 and tests["failed"] == 0)
+            prior_incomplete = any(steps.get(s) != "success" for s in UNIT_SETUP_STEPS + ("i18n_test",))
+            incomplete = (
+                not (junit_status == "valid" and tests["total"] > 0 and tests["failed"] == 0)
+            ) or prior_incomplete or wf_incomplete or (workflow_result == "success")
             return "INFRA_FAILED", incomplete
-        return "INFRA_FAILED", False
+        return "INFRA_FAILED", wf_incomplete or (workflow_result == "success")
     return "HOLD", True
 
 
-def adjudicate_quality(workflow_result: str, quality_json: str, head: str | None) -> tuple[str, bool]:
+def adjudicate_quality(
+    workflow_result: str,
+    quality_json: str,
+    head: str | None,
+    expected_run_id: str = "",
+    expected_attempt: int | None = None,
+) -> tuple[str, bool]:
     workflow_result = (workflow_result or "").strip().lower()
-    if quality_json:
-        return load_aux_record(quality_json, "quality", None, workflow_result, head)
-    if workflow_result == "success":
-        return "PASS", False
-    return "HOLD", True
+    if not quality_json:
+        return "HOLD", True
+    resolved = resolve_record_path(quality_json, "aux-quality", "aux-quality.json", expected_attempt)
+    return load_aux_record(
+        resolved,
+        "quality",
+        None,
+        workflow_result,
+        head,
+        expected_run_id=expected_run_id,
+        expected_attempt=expected_attempt,
+        require_workflow_result=True,
+    )
 
 
 def combine_verdicts(verdicts: list[str] | tuple[str, ...]) -> str:
@@ -774,30 +975,69 @@ def combine_verdicts(verdicts: list[str] | tuple[str, ...]) -> str:
     return "PASS"
 
 
-def adjudicate_unit(workflow_result: str, unit_dir: str, head: str | None) -> tuple[str, bool]:
+def _is_prior_attempt_file(path: str, expected_attempt: int | None) -> bool:
+    if expected_attempt is None or not path or not os.path.isfile(path):
+        return False
+    try:
+        with open(path, encoding="utf-8") as stream:
+            raw = json.load(stream)
+    except (OSError, ValueError):
+        return False
+    if not isinstance(raw, dict):
+        return False
+    rec_attempt = raw.get("run_attempt")
+    return valid_int(rec_attempt) and rec_attempt >= 1 and rec_attempt < expected_attempt
+
+
+def adjudicate_unit(
+    workflow_result: str,
+    unit_dir: str,
+    head: str | None,
+    expected_run_id: str = "",
+    expected_attempt: int | None = None,
+) -> tuple[str, bool]:
     workflow_result = (workflow_result or "").strip().lower()
+    if workflow_result == "skipped":
+        return "HOLD", True
     if not unit_dir:
-        if workflow_result == "success":
-            return "PASS", False
         return "HOLD", True
 
     verdicts: list[str] = []
     any_incomplete = False
+    all_prior_attempts = expected_attempt is not None
     for variant in UNIT_VARIANTS:
-        path = os.path.join(unit_dir, f"aux-unit-{variant}.json")
+        path = resolve_record_path(
+            unit_dir, f"aux-unit-{variant}", f"aux-unit-{variant}.json", expected_attempt
+        )
         # Evaluate each matrix leg independently; apply matrix-wide workflow_result
         # only after all 4 legs are combined so passing legs cannot fabricate INFRA_FAILED.
-        verdict, inc = load_aux_record(path, "unit", variant, "", head)
+        verdict, inc = load_aux_record(
+            path,
+            "unit",
+            variant,
+            "",
+            head,
+            expected_run_id=expected_run_id,
+            expected_attempt=expected_attempt,
+            require_workflow_result=False,
+        )
         verdicts.append(verdict)
         if inc:
             any_incomplete = True
+        if expected_attempt is not None and not _is_prior_attempt_file(path, expected_attempt):
+            all_prior_attempts = False
 
     combined = combine_verdicts(verdicts)
+    if workflow_result == "cancelled":
+        any_incomplete = True
     if combined == "PASS" and not any_incomplete:
+        if workflow_result == "success":
+            return "PASS", False
         if workflow_result == "failure":
-            return "INFRA_FAILED", False
-        if workflow_result in {"cancelled", "skipped"}:
-            return "HOLD", True
+            return ("HOLD", True) if all_prior_attempts else ("INFRA_FAILED", False)
+        return "HOLD", True
+    if workflow_result not in JOB_RESULTS:
+        any_incomplete = True
     return combined, any_incomplete
 
 
@@ -808,12 +1048,21 @@ def resolve_identity(
     base_raw: str,
     tested_merge_raw: str,
 ) -> dict[str, object]:
-    """Resolve distinct PR vs push identity fields while preserving head_sha."""
+    """Resolve distinct PR vs push/workflow_dispatch identity fields while preserving head_sha."""
     head = sha40(head_raw)
+    if event not in SUPPORTED_EVENTS:
+        return {
+            "head_sha": head or head_raw,
+            "source_head_sha": sha40(source_head_raw),
+            "base_sha": sha40(base_raw),
+            "tested_merge_sha": sha40(tested_merge_raw),
+            "expected_subject": None,
+            "identity_incomplete": True,
+        }
     if event == "pull_request":
         source_head_sha = sha40(source_head_raw)
         base_sha = sha40(base_raw)
-        tested_merge_sha = sha40(tested_merge_raw) if tested_merge_raw.strip() else head
+        tested_merge_sha = sha40(tested_merge_raw)
         expected_subject = (
             tested_merge_sha if (head and tested_merge_sha and tested_merge_sha == head) else None
         )
@@ -858,25 +1107,53 @@ def aggregate(args: argparse.Namespace) -> int:
     assert expected_subject is None or isinstance(expected_subject, str)
     identity_incomplete = bool(identity["identity_incomplete"])
 
-    attempt_raw = os.getenv("CI_RUN_ATTEMPT", "1")
-    try:
-        attempt = int(attempt_raw)
-        if attempt < 1:
-            raise ValueError
-    except (ValueError, TypeError):
+    run_id = os.getenv("CI_RUN_ID", "").strip()
+    attempt_env = os.getenv("CI_RUN_ATTEMPT")
+    if attempt_env is None or not attempt_env.strip():
         attempt = 1
+    else:
+        parsed_attempt = _parse_positive_int(attempt_env)
+        if parsed_attempt is None:
+            attempt = 1
+            identity_incomplete = True
+        else:
+            attempt = parsed_attempt
 
+    ubuntu_path = resolve_record_path(
+        args.ubuntu_json, "platform-ubuntu", "platform-ubuntu.json", attempt
+    )
+    windows_path = resolve_record_path(
+        args.windows_json, "platform-windows", "platform-windows.json", attempt
+    )
     ubuntu, uv, ubuntu_incomplete = load_platform(
-        "ubuntu", args.ubuntu_json, os.getenv("CI_UBUNTU_JOB_RESULT", ""), expected_subject
+        "ubuntu",
+        ubuntu_path,
+        os.getenv("CI_UBUNTU_JOB_RESULT", ""),
+        expected_subject,
+        expected_run_id=run_id,
+        expected_attempt=attempt,
     )
     windows, wv, windows_incomplete = load_platform(
-        "windows", args.windows_json, os.getenv("CI_WINDOWS_JOB_RESULT", ""), expected_subject
+        "windows",
+        windows_path,
+        os.getenv("CI_WINDOWS_JOB_RESULT", ""),
+        expected_subject,
+        expected_run_id=run_id,
+        expected_attempt=attempt,
     )
     qv, quality_incomplete = adjudicate_quality(
-        os.getenv("CI_QUALITY_RESULT", ""), args.quality_json, expected_subject
+        os.getenv("CI_QUALITY_RESULT", ""),
+        args.quality_json,
+        expected_subject,
+        expected_run_id=run_id,
+        expected_attempt=attempt,
     )
     unv, unit_incomplete = adjudicate_unit(
-        os.getenv("CI_UNIT_RESULT", ""), args.unit_dir, expected_subject
+        os.getenv("CI_UNIT_RESULT", ""),
+        args.unit_dir,
+        expected_subject,
+        expected_run_id=run_id,
+        expected_attempt=attempt,
     )
     verdicts = (uv, wv, qv, unv)
     combined = combine_verdicts(verdicts)
