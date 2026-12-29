@@ -139,6 +139,7 @@ jobs:
           RUNNER_TEMP_DIR: ${{ runner.temp }}
         run: |
           set -euo pipefail
+          rm -f "${RUNNER_TEMP_DIR}/aux-quality.json"
           python3 tools/ci/ci_result.py collect-aux \
             --job quality \
             --output "${RUNNER_TEMP_DIR}/aux-quality.json"
@@ -191,9 +192,13 @@ jobs:
 
       - id: phpunit
         name: Run PHPUnit
+        shell: bash
         env:
           RUNNER_TEMP_DIR: ${{ runner.temp }}
-        run: composer test -- --log-junit "${RUNNER_TEMP_DIR}/junit-unit.xml"
+        run: |
+          set -euo pipefail
+          rm -f "${RUNNER_TEMP_DIR}/junit-unit.xml"
+          composer test -- --log-junit "${RUNNER_TEMP_DIR}/junit-unit.xml"
 
       - id: collect_aux
         name: Collect unit failure classification
@@ -211,6 +216,7 @@ jobs:
           RUNNER_TEMP_DIR: ${{ runner.temp }}
         run: |
           set -euo pipefail
+          rm -f "${RUNNER_TEMP_DIR}/aux-unit-${{ matrix.php }}.json"
           python3 tools/ci/ci_result.py collect-aux \
             --job unit \
             --variant "${{ matrix.php }}" \
@@ -248,7 +254,12 @@ jobs:
       - id: phpunit
         name: Run PHPUnit with JUnit log
         shell: bash
-        run: vendor/bin/phpunit --log-junit junit.xml
+        env:
+          RUNNER_TEMP_DIR: ${{ runner.temp }}
+        run: |
+          set -euo pipefail
+          rm -f "${RUNNER_TEMP_DIR}/junit-platform.xml"
+          vendor/bin/phpunit --log-junit "${RUNNER_TEMP_DIR}/junit-platform.xml"
 
       - id: build_package
         name: Build archive package
@@ -258,6 +269,7 @@ jobs:
         run: |
           set -euo pipefail
           head7="$(git rev-parse HEAD | cut -c1-7)"
+          rm -f "${RUNNER_TEMP_DIR}/persian-gravity-${head7}.zip"
           git archive --format=zip --output="${RUNNER_TEMP_DIR}/persian-gravity-${head7}.zip" HEAD
 
       - id: collect_platform
@@ -275,11 +287,12 @@ jobs:
           RUNNER_TEMP_DIR: ${{ runner.temp }}
         run: |
           set -euo pipefail
+          rm -f "${RUNNER_TEMP_DIR}/platform-ubuntu.json"
           python3 tools/ci/ci_result.py collect \
             --platform ubuntu \
             --runner ubuntu-24.04 \
             --php-version 8.2 \
-            --junit junit.xml \
+            --junit "${RUNNER_TEMP_DIR}/junit-platform.xml" \
             --package-dir "${RUNNER_TEMP_DIR}" \
             --output "${RUNNER_TEMP_DIR}/platform-ubuntu.json"
 
@@ -394,7 +407,12 @@ jobs:
       - id: phpunit
         name: Run PHPUnit with JUnit log
         shell: bash
-        run: vendor/bin/phpunit --log-junit junit.xml
+        env:
+          RUNNER_TEMP_DIR: ${{ runner.temp }}
+        run: |
+          set -euo pipefail
+          rm -f "${RUNNER_TEMP_DIR}/junit-platform.xml"
+          vendor/bin/phpunit --log-junit "${RUNNER_TEMP_DIR}/junit-platform.xml"
 
       - id: build_package
         name: Build archive package
@@ -404,6 +422,7 @@ jobs:
         run: |
           set -euo pipefail
           head7="$(git rev-parse HEAD | cut -c1-7)"
+          rm -f "${RUNNER_TEMP_DIR}/persian-gravity-${head7}.zip"
           git archive --format=zip --output="${RUNNER_TEMP_DIR}/persian-gravity-${head7}.zip" HEAD
 
       - id: collect_platform
@@ -422,6 +441,7 @@ jobs:
           RUNNER_TEMP_DIR: ${{ runner.temp }}
         run: |
           set -euo pipefail
+          rm -f "${RUNNER_TEMP_DIR}/platform-windows.json"
           if command -v python3 >/dev/null 2>&1 && python3 -c "import sys" >/dev/null 2>&1; then
             PYTHON_BIN="python3"
           else
@@ -431,7 +451,7 @@ jobs:
             --platform windows \
             --runner windows-2025 \
             --php-version 8.2 \
-            --junit junit.xml \
+            --junit "${RUNNER_TEMP_DIR}/junit-platform.xml" \
             --package-dir "${RUNNER_TEMP_DIR}" \
             --output "${RUNNER_TEMP_DIR}/platform-windows.json"
 

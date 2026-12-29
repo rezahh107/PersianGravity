@@ -1116,6 +1116,78 @@ class TestLoadPlatform(unittest.TestCase):
         self.assertEqual(verdict, "HOLD")
         self.assertTrue(inc)
 
+    def test_pass_requires_step_outcomes_junit_status_and_package_status(self) -> None:
+        for plat in ("ubuntu", "windows"):
+            for omit_key in ("omit_step_outcomes", "omit_junit_status", "omit_package_status"):
+                with self.subTest(platform=plat, omit=omit_key):
+                    rec = platform_record(platform=plat, **{omit_key: True})
+                    _, verdict, inc = self._adjudicate(rec, platform=plat, workflow_result="success")
+                    self.assertEqual(verdict, "HOLD")
+                    self.assertTrue(inc)
+
+    def test_contradictory_unexecuted_phpunit_setup_incomplete_and_build_status_in_load_platform(self) -> None:
+        unexec_phpunit = platform_record(
+            job_result="failure",
+            failed_phase="test",
+            junit_status="valid",
+            tests={"total": 2, "passed": 1, "failed": 1, "skipped": 0},
+            step_outcomes={
+                "checkout": "success",
+                "setup_php": "success",
+                "composer_install": "success",
+                "phpunit": "skipped",
+                "build_package": "skipped",
+            },
+        )
+        self.assertEqual(self._adjudicate(unexec_phpunit, workflow_result="failure")[1:], ("HOLD", True))
+
+        win_setup_incomplete = platform_record(
+            platform="windows",
+            job_result="failure",
+            failed_phase="test",
+            tests={"total": 2, "passed": 1, "failed": 1, "skipped": 0},
+            step_outcomes={
+                "checkout": "success",
+                "restore_bytes": "skipped",
+                "setup_php": "success",
+                "composer_install": "success",
+                "phpunit": "failure",
+                "build_package": "skipped",
+            },
+        )
+        self.assertEqual(
+            self._adjudicate(win_setup_incomplete, platform="windows", workflow_result="failure")[1:],
+            ("TEST_FAILED", True),
+        )
+
+        wf_success_but_failed = platform_record(
+            job_result="failure",
+            failed_phase="test",
+            tests={"total": 2, "passed": 1, "failed": 1, "skipped": 0},
+        )
+        self.assertEqual(self._adjudicate(wf_success_but_failed, workflow_result="success")[1:], ("TEST_FAILED", True))
+
+        build_status_mismatch = platform_record(
+            job_result="failure",
+            failed_phase="build",
+            package_status="valid",
+            step_outcomes={
+                "checkout": "success",
+                "setup_php": "success",
+                "composer_install": "success",
+                "phpunit": "success",
+                "build_package": "failure",
+            },
+        )
+        self.assertEqual(self._adjudicate(build_status_mismatch, workflow_result="failure")[1:], ("HOLD", True))
+
+        missing_junit_with_counts = platform_record(
+            job_result="success",
+            junit_status="missing",
+            tests={"total": 2, "passed": 2, "failed": 0, "skipped": 0},
+        )
+        self.assertEqual(self._adjudicate(missing_junit_with_counts, workflow_result="success")[1:], ("HOLD", True))
+
 
 class TestAuxiliaryClassification(unittest.TestCase):
     def setUp(self) -> None:
@@ -1348,6 +1420,35 @@ class TestAuxiliaryClassification(unittest.TestCase):
         self.assertEqual(ci_result.adjudicate_unit("failure", str(u_both_dir), MERGE_SHA), ("TEST_FAILED", True))
         self.assertEqual(ci_result.adjudicate_unit("success", str(u_extra_dir), MERGE_SHA), ("HOLD", True))
         self.assertEqual(ci_result.adjudicate_unit("failure", str(u_skip_i18n_dir), MERGE_SHA), ("TEST_FAILED", True))
+
+    def test_unit_aux_rejects_contradictory_junit_status_with_nonzero_counts_or_skipped_phpunit(self) -> None:
+        bad_missing_dir = self.root / "u-bad-missing"
+        bad_skip_phpunit_dir = self.root / "u-bad-skip-phpunit"
+        for variant in ci_result.UNIT_VARIANTS:
+            if variant == "8.2":
+                write_json(
+                    bad_missing_dir / f"aux-unit-{variant}.json",
+                    unit_aux_record(
+                        variant,
+                        junit_status="missing",
+                        tests={"total": 2, "passed": 2, "failed": 0, "skipped": 0},
+                    ),
+                )
+                write_json(
+                    bad_skip_phpunit_dir / f"aux-unit-{variant}.json",
+                    unit_aux_record(
+                        variant,
+                        overrides={"i18n_test": "failure", "phpunit": "skipped"},
+                        junit_status="valid",
+                        tests={"total": 2, "passed": 2, "failed": 0, "skipped": 0},
+                    ),
+                )
+            else:
+                write_json(bad_missing_dir / f"aux-unit-{variant}.json", unit_aux_record(variant))
+                write_json(bad_skip_phpunit_dir / f"aux-unit-{variant}.json", unit_aux_record(variant))
+
+        self.assertEqual(ci_result.adjudicate_unit("success", str(bad_missing_dir), MERGE_SHA), ("HOLD", True))
+        self.assertEqual(ci_result.adjudicate_unit("failure", str(bad_skip_phpunit_dir), MERGE_SHA), ("HOLD", True))
 
 
 class TestAggregateAndGate(unittest.TestCase):
@@ -1903,6 +2004,216 @@ class TestAggregateAndGate(unittest.TestCase):
         self.assertIsNone(doc["tested_merge_sha"])
         self.assertEqual(doc["checkout_sha"], PUSH_SHA)
 
+    def _populate_pass_dirs(self, base_dir: Path, run_id: str = "12345", attempt: int = 1, checkout_sha: str = MERGE_SHA) -> tuple[Path, Path, Path, Path]:
+        u_dir = base_dir / "u"
+        w_dir = base_dir / "w"
+        q_dir = base_dir / "q"
+        un_dir = base_dir / "un"
+        write_json(u_dir / f"platform-ubuntu-a{attempt}" / "platform-ubuntu.json", self._with_run(platform_record("ubuntu", checkout_sha=checkout_sha), run_id, attempt))
+        write_json(
+            w_dir / f"platform-windows-a{attempt}" / "platform-windows.json",
+            self._with_run(platform_record("windows", checkout_sha=checkout_sha), run_id, attempt),
+        )
+        write_json(q_dir / f"aux-quality-a{attempt}" / "aux-quality.json", self._with_run(quality_aux_record(checkout_sha=checkout_sha), run_id, attempt))
+        for variant in ci_result.UNIT_VARIANTS:
+            write_json(
+                un_dir / f"aux-unit-{variant}-a{attempt}" / f"aux-unit-{variant}.json",
+                self._with_run(unit_aux_record(variant, checkout_sha=checkout_sha), run_id, attempt),
+            )
+        return u_dir, w_dir, q_dir, un_dir
+
+    def test_aggregate_rejects_missing_or_blank_run_id_and_run_attempt_and_blocks_foreign_attribution(self) -> None:
+        u_dir, w_dir, q_dir, un_dir = self._populate_pass_dirs(self.root / "f9-pass", run_id="12345", attempt=1)
+        ctrl, _ = self._run_aggregate_dirs(
+            case_name="f9-ctrl",
+            ubuntu_dir=u_dir,
+            windows_dir=w_dir,
+            quality_dir=q_dir,
+            unit_dir=un_dir,
+            run_id="12345",
+            run_attempt="1",
+        )
+        self.assertEqual(ctrl["outcome"], "PASS")
+        self.assertEqual(ctrl["execution_state"], "complete")
+
+        bad_envs = [
+            ("blank_run_id", {"CI_RUN_ID": "", "CI_RUN_ATTEMPT": "1"}),
+            ("ws_run_id", {"CI_RUN_ID": "   ", "CI_RUN_ATTEMPT": "1"}),
+            ("embedded_ws_run_id", {"CI_RUN_ID": "123 456", "CI_RUN_ATTEMPT": "1"}),
+            ("missing_run_id", {"CI_RUN_ID": None, "CI_RUN_ATTEMPT": "1"}),
+            ("blank_run_attempt", {"CI_RUN_ID": "12345", "CI_RUN_ATTEMPT": ""}),
+            ("missing_run_attempt", {"CI_RUN_ID": "12345", "CI_RUN_ATTEMPT": None}),
+        ]
+        for name, overrides in bad_envs:
+            with self.subTest(case=name):
+                out_dir = self.root / f"out-f9-{name}"
+                gh_out = self.root / f"gh-f9-{name}.txt"
+                gh_out.write_text("", encoding="utf-8")
+                env: dict[str, str] = {
+                    "CI_EVENT": "pull_request",
+                    "CI_HEAD_SHA": MERGE_SHA,
+                    "CI_SOURCE_HEAD_SHA": SOURCE_HEAD_SHA,
+                    "CI_BASE_SHA": BASE_SHA,
+                    "CI_TESTED_MERGE_SHA": MERGE_SHA,
+                    "CI_BRANCH": "feat/example",
+                    "CI_UBUNTU_JOB_RESULT": "success",
+                    "CI_WINDOWS_JOB_RESULT": "success",
+                    "CI_QUALITY_RESULT": "success",
+                    "CI_UNIT_RESULT": "success",
+                    "GITHUB_OUTPUT": str(gh_out),
+                }
+                for key, val in overrides.items():
+                    if val is not None:
+                        env[key] = val
+                args = argparse.Namespace(
+                    ubuntu_json=str(u_dir),
+                    windows_json=str(w_dir),
+                    quality_json=str(q_dir),
+                    unit_dir=str(un_dir),
+                    output_dir=str(out_dir),
+                )
+                with mock.patch.dict(os.environ, env, clear=True):
+                    self.assertEqual(ci_result.aggregate(args), 0)
+                doc = json.loads((out_dir / "ci-result.json").read_text(encoding="utf-8"))
+                self.assertIsNone(doc["outcome"])
+                self.assertEqual(doc["execution_state"], "incomplete")
+
+        # F9b: blank CI_RUN_ID / CI_RUN_ATTEMPT must NOT attribute a foreign run's TEST_FAILED.
+        f_u, f_w, f_q, f_un = self._populate_pass_dirs(self.root / "f9b-foreign", run_id="99999", attempt=1)
+        write_json(
+            f_w / "platform-windows-a1" / "platform-windows.json",
+            self._with_run(
+                platform_record(
+                    "windows",
+                    job_result="failure",
+                    failed_phase="test",
+                    tests={"total": 2, "passed": 1, "failed": 1, "skipped": 0},
+                ),
+                "99999",
+                1,
+            ),
+        )
+        for name, run_id, run_attempt in (("blank_run_id_foreign", "", "1"), ("blank_attempt_foreign", "99999", "")):
+            with self.subTest(case=name):
+                doc, _ = self._run_aggregate_dirs(
+                    case_name=name,
+                    ubuntu_dir=f_u,
+                    windows_dir=f_w,
+                    quality_dir=f_q,
+                    unit_dir=f_un,
+                    run_id=run_id,
+                    run_attempt=run_attempt,
+                    windows_job="failure",
+                )
+                self.assertIsNone(doc["outcome"])
+                self.assertEqual(doc["execution_state"], "incomplete")
+
+    def test_aggregate_rejects_corrupt_higher_attempt_dir_future_attempt_dir_ambiguous_flat_and_dir_attempt_spoof(self) -> None:
+        # 1. Empty platform-windows-a2/ must NOT fall back to a1.
+        u1, w1, q1, un1 = self._populate_pass_dirs(self.root / "f10-empty-a2", run_id="12345", attempt=1)
+        (w1 / "platform-windows-a2").mkdir(parents=True, exist_ok=True)
+        doc1, _ = self._run_aggregate_dirs(
+            case_name="f10-empty-a2",
+            ubuntu_dir=u1,
+            windows_dir=w1,
+            quality_dir=q1,
+            unit_dir=un1,
+            run_attempt="2",
+        )
+        self.assertIsNone(doc1["outcome"])
+        self.assertEqual(doc1["execution_state"], "incomplete")
+
+        # 2. Future platform-ubuntu-a2/ alongside valid a1 on Attempt 1.
+        u2, w2, q2, un2 = self._populate_pass_dirs(self.root / "f10-future", run_id="12345", attempt=1)
+        write_json(u2 / "platform-ubuntu-a2" / "platform-ubuntu.json", self._with_run(platform_record("ubuntu"), "12345", 2))
+        doc2, _ = self._run_aggregate_dirs(
+            case_name="f10-future",
+            ubuntu_dir=u2,
+            windows_dir=w2,
+            quality_dir=q2,
+            unit_dir=un2,
+            run_attempt="1",
+        )
+        self.assertIsNone(doc2["outcome"])
+        self.assertEqual(doc2["execution_state"], "incomplete")
+
+        # 3. Ambiguous flat platform-ubuntu.json coexisting with platform-ubuntu-a1/.
+        u3, w3, q3, un3 = self._populate_pass_dirs(self.root / "f10-flat", run_id="12345", attempt=1)
+        write_json(u3 / "platform-ubuntu.json", self._with_run(platform_record("ubuntu"), "12345", 1))
+        doc3, _ = self._run_aggregate_dirs(
+            case_name="f10-flat",
+            ubuntu_dir=u3,
+            windows_dir=w3,
+            quality_dir=q3,
+            unit_dir=un3,
+            run_attempt="1",
+        )
+        self.assertIsNone(doc3["outcome"])
+        self.assertEqual(doc3["execution_state"], "incomplete")
+
+        # 4. Directory/payload attempt spoof: a1 dir claiming run_attempt=2, and a2 dir claiming run_attempt=1.
+        u4, w4, q4, un4 = self._populate_pass_dirs(self.root / "f10-spoof-1", run_id="12345", attempt=1)
+        write_json(w4 / "platform-windows-a1" / "platform-windows.json", self._with_run(platform_record("windows"), "12345", 2))
+        doc4, _ = self._run_aggregate_dirs(
+            case_name="f10-spoof-1",
+            ubuntu_dir=u4,
+            windows_dir=w4,
+            quality_dir=q4,
+            unit_dir=un4,
+            run_attempt="2",
+        )
+        self.assertIsNone(doc4["outcome"])
+        self.assertEqual(doc4["execution_state"], "incomplete")
+
+        u5, w5, q5, un5 = self._populate_pass_dirs(self.root / "f10-spoof-2", run_id="12345", attempt=1)
+        write_json(w5 / "platform-windows-a2" / "platform-windows.json", self._with_run(platform_record("windows"), "12345", 1))
+        doc5, _ = self._run_aggregate_dirs(
+            case_name="f10-spoof-2",
+            ubuntu_dir=u5,
+            windows_dir=w5,
+            quality_dir=q5,
+            unit_dir=un5,
+            run_attempt="2",
+        )
+        self.assertIsNone(doc5["outcome"])
+        self.assertEqual(doc5["execution_state"], "incomplete")
+
+    def test_push_and_workflow_dispatch_reject_missing_source_head_sha(self) -> None:
+        u_dir, w_dir, q_dir, un_dir = self._populate_pass_dirs(self.root / "f14-src", run_id="12345", attempt=1, checkout_sha=PUSH_SHA)
+        ctrl, _ = self._run_aggregate_dirs(
+            case_name="f14-ctrl",
+            ubuntu_dir=u_dir,
+            windows_dir=w_dir,
+            quality_dir=q_dir,
+            unit_dir=un_dir,
+            run_attempt="1",
+            event="push",
+            head_sha=PUSH_SHA,
+            source_head_sha=PUSH_SHA,
+            base_sha="",
+            tested_merge_sha="",
+        )
+        self.assertEqual(ctrl["outcome"], "PASS")
+        self.assertEqual(ctrl["execution_state"], "complete")
+
+        for ev in ("push", "workflow_dispatch"):
+            with self.subTest(event=ev):
+                doc, _ = self._run_aggregate_dirs(
+                    case_name=f"f14-{ev}",
+                    ubuntu_dir=u_dir,
+                    windows_dir=w_dir,
+                    quality_dir=q_dir,
+                    unit_dir=un_dir,
+                    run_attempt="1",
+                    event=ev,
+                    head_sha=PUSH_SHA,
+                    source_head_sha="",
+                    base_sha="",
+                    tested_merge_sha="",
+                )
+                self.assertIsNone(doc["outcome"])
+                self.assertEqual(doc["execution_state"], "incomplete")
+
 
 _GHA_TOKEN_RE = re.compile(
     r"\s*(?:"
@@ -2302,6 +2613,39 @@ class TestWorkflowAndPhpunitContracts(unittest.TestCase):
                 _extract_workflow_step(ci_yml, job_name, step_name)
         self.assertGreaterEqual(ci_yml.count("CI_RUN_ID: ${{ github.run_id }}"), 5)
         self.assertGreaterEqual(ci_yml.count("CI_RUN_ATTEMPT: ${{ github.run_attempt }}"), 5)
+
+    def test_workflow_isolates_junit_in_runner_temp_and_clears_stale_outputs(self) -> None:
+        ci_yml = (REPO_ROOT / ".github" / "workflows" / "ci.yml").read_text(encoding="utf-8")
+
+        for job_name, collect_step_name, out_file in (
+            ("ci-result-ubuntu", "Collect ubuntu ci-result/2 platform record", "${RUNNER_TEMP_DIR}/platform-ubuntu.json"),
+            ("ci-result-windows", "Collect windows ci-result/2 platform record", "${RUNNER_TEMP_DIR}/platform-windows.json"),
+        ):
+            with self.subTest(platform=job_name):
+                phpunit_step = _extract_workflow_step(ci_yml, job_name, "Run PHPUnit with JUnit log")
+                pu_run = phpunit_step.get("run", "")
+                self.assertIn('rm -f "${RUNNER_TEMP_DIR}/junit-platform.xml"', pu_run)
+                self.assertIn('vendor/bin/phpunit --log-junit "${RUNNER_TEMP_DIR}/junit-platform.xml"', pu_run)
+                self.assertNotIn("--log-junit junit.xml", pu_run)
+
+                build_step = _extract_workflow_step(ci_yml, job_name, "Build archive package")
+                self.assertIn('rm -f "${RUNNER_TEMP_DIR}/persian-gravity-${head7}.zip"', build_step.get("run", ""))
+
+                collect_step = _extract_workflow_step(ci_yml, job_name, collect_step_name)
+                c_run = collect_step.get("run", "")
+                self.assertIn(f'rm -f "{out_file}"', c_run)
+                self.assertIn('--junit "${RUNNER_TEMP_DIR}/junit-platform.xml"', c_run)
+
+        unit_phpunit = _extract_workflow_step(ci_yml, "unit", "Run PHPUnit")
+        self.assertIn('rm -f "${RUNNER_TEMP_DIR}/junit-unit.xml"', unit_phpunit.get("run", ""))
+        unit_collect = _extract_workflow_step(ci_yml, "unit", "Collect unit failure classification")
+        self.assertIn('rm -f "${RUNNER_TEMP_DIR}/aux-unit-${{ matrix.php }}.json"', unit_collect.get("run", ""))
+        quality_collect = _extract_workflow_step(ci_yml, "quality", "Collect quality failure classification")
+        self.assertIn('rm -f "${RUNNER_TEMP_DIR}/aux-quality.json"', quality_collect.get("run", ""))
+
+        agg_section = ci_yml.split("  ci-result-aggregate:\n", 1)[1]
+        self.assertIn("CI_RUN_ID: ${{ github.run_id }}", agg_section)
+        self.assertIn("CI_RUN_ATTEMPT: ${{ github.run_attempt }}", agg_section)
 
 
 if __name__ == "__main__":
