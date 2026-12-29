@@ -69,13 +69,23 @@ final class ScannerFieldCompatibilityTest extends TestCase {
 
 		$temp_file = tempnam( sys_get_temp_dir(), 'pgr-scanner-editor-' );
 		$this->assertNotFalse( $temp_file );
-		file_put_contents( $temp_file, $script );
-		$output = array();
-		$status = 0;
-		exec( 'node --check ' . escapeshellarg( $temp_file ) . ' 2>&1', $output, $status );
-		unlink( $temp_file );
+		$javascript_file = $temp_file . '.cjs';
+		$output          = array();
+		$status          = 0;
 
-		$this->assertSame( 0, $status, implode( "\n", $output ) );
+		try {
+			$this->assertTrue( rename( $temp_file, $javascript_file ) );
+			$this->assertNotFalse( file_put_contents( $javascript_file, $script ) );
+			exec( 'node --check ' . escapeshellarg( $javascript_file ) . ' 2>&1', $output, $status );
+			$this->assertSame( 0, $status, implode( "\n", $output ) );
+		} finally {
+			if ( is_file( $temp_file ) ) {
+				unlink( $temp_file );
+			}
+			if ( is_file( $javascript_file ) ) {
+				unlink( $javascript_file );
+			}
+		}
 	}
 
 	#[RunInSeparateProcess]

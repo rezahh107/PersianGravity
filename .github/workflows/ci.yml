@@ -3,6 +3,7 @@ name: CI
 on:
   push:
   pull_request:
+  workflow_dispatch:
 
 permissions:
   contents: read
@@ -11,27 +12,35 @@ jobs:
   quality:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v7
+      - id: checkout
+        uses: actions/checkout@v7
 
-      - name: Set up PHP 8.3
+      - id: setup_php
+        name: Set up PHP 8.3
         uses: shivammathur/setup-php@v2
         with:
           php-version: '8.3'
           tools: composer, wp-cli
           coverage: none
 
-      - name: Install development dependencies
-        run: |
-          composer validate --strict
-          composer install --no-interaction --no-progress --prefer-dist
+      - id: validate_composer
+        name: Validate Composer manifest
+        run: composer validate --strict
 
-      - name: Install GNU gettext
+      - id: composer_install
+        name: Install development dependencies
+        run: composer install --no-interaction --no-progress --prefer-dist
+
+      - id: install_gettext
+        name: Install GNU gettext
         run: sudo apt-get update && sudo apt-get install --yes gettext
 
-      - name: Validate own-plugin source catalog coverage
+      - id: i18n_source_check
+        name: Validate own-plugin source catalog coverage
         run: composer i18n:source-check
 
-      - name: Validate Persian gettext catalog
+      - id: gettext_catalog
+        name: Validate Persian gettext catalog
         shell: bash
         run: |
           set -euo pipefail
@@ -42,16 +51,20 @@ jobs:
           msgcmp languages/persian-gravityforms-fa_IR.po languages/persian-gravityforms.pot
           cmp -s "$tmp_mo" languages/persian-gravityforms-fa_IR.mo
 
-      - name: Syntax check shipped PHP
+      - id: php_lint
+        name: Syntax check shipped PHP
         run: find persian-gravityforms.php includes admin uninstall.php languages -type f -name '*.php' -print0 | xargs -0 -n1 php -l
 
-      - name: WordPress Coding Standards
+      - id: wpcs
+        name: WordPress Coding Standards
         run: composer cs
 
-      - name: PHPCompatibility minimum baseline
+      - id: php_compat
+        name: PHPCompatibility minimum baseline
         run: composer compat
 
-      - name: Pure JavaScript tests
+      - id: js_tests
+        name: Pure JavaScript tests
         run: |
           node --test tests/js/structured-scanner.test.js
           node --test tests/js/pgr-admin-help.test.js
@@ -60,7 +73,12 @@ jobs:
           node --test tests/real-integration/g008-claim-classification.test.mjs
           node --test tests/real-integration/g008-gravityview-source-evidence.test.mjs
 
-      - name: Check out pinned current WordPress Core
+      - id: ci_result_tests
+        name: CI result Python tests
+        run: python3 -m unittest discover -s tests/ci -p "test_*.py" -v
+
+      - id: checkout_wp
+        name: Check out pinned current WordPress Core
         uses: actions/checkout@v7
         with:
           repository: WordPress/WordPress
@@ -68,15 +86,18 @@ jobs:
           path: .wordpress-core
           persist-credentials: false
 
-      - name: Current WordPress Core localization contracts
+      - id: wp_core_i18n
+        name: Current WordPress Core localization contracts
         run: composer i18n:test
         env:
           PGR_WP_CORE: ${{ github.workspace }}/.wordpress-core
 
-      - name: Provider catalog integrity and deterministic drift
+      - id: provider_catalog
+        name: Provider catalog integrity and deterministic drift
         run: composer i18n:check
 
-      - name: Runtime integrity guard
+      - id: runtime_guard
+        name: Runtime integrity guard
         shell: bash
         run: |
           test ! -d src
@@ -92,6 +113,46 @@ jobs:
           test -f includes/class-pgr-localization.php
           test -f includes/localization/products.php
 
+      - id: collect_aux
+        name: Collect quality failure classification
+        if: always()
+        shell: bash
+        env:
+          CI_STEP_CHECKOUT_OUTCOME: ${{ steps.checkout.outcome }}
+          CI_STEP_SETUP_PHP_OUTCOME: ${{ steps.setup_php.outcome }}
+          CI_STEP_VALIDATE_COMPOSER_OUTCOME: ${{ steps.validate_composer.outcome }}
+          CI_STEP_COMPOSER_INSTALL_OUTCOME: ${{ steps.composer_install.outcome }}
+          CI_STEP_INSTALL_GETTEXT_OUTCOME: ${{ steps.install_gettext.outcome }}
+          CI_STEP_I18N_SOURCE_CHECK_OUTCOME: ${{ steps.i18n_source_check.outcome }}
+          CI_STEP_GETTEXT_CATALOG_OUTCOME: ${{ steps.gettext_catalog.outcome }}
+          CI_STEP_PHP_LINT_OUTCOME: ${{ steps.php_lint.outcome }}
+          CI_STEP_WPCS_OUTCOME: ${{ steps.wpcs.outcome }}
+          CI_STEP_PHP_COMPAT_OUTCOME: ${{ steps.php_compat.outcome }}
+          CI_STEP_JS_TESTS_OUTCOME: ${{ steps.js_tests.outcome }}
+          CI_STEP_CI_RESULT_TESTS_OUTCOME: ${{ steps.ci_result_tests.outcome }}
+          CI_STEP_CHECKOUT_WP_OUTCOME: ${{ steps.checkout_wp.outcome }}
+          CI_STEP_WP_CORE_I18N_OUTCOME: ${{ steps.wp_core_i18n.outcome }}
+          CI_STEP_PROVIDER_CATALOG_OUTCOME: ${{ steps.provider_catalog.outcome }}
+          CI_STEP_RUNTIME_GUARD_OUTCOME: ${{ steps.runtime_guard.outcome }}
+          CI_RUN_ID: ${{ github.run_id }}
+          CI_RUN_ATTEMPT: ${{ github.run_attempt }}
+          RUNNER_TEMP_DIR: ${{ runner.temp }}
+        run: |
+          set -euo pipefail
+          rm -f "${RUNNER_TEMP_DIR}/aux-quality.json"
+          python3 tools/ci/ci_result.py collect-aux \
+            --job quality \
+            --output "${RUNNER_TEMP_DIR}/aux-quality.json"
+
+      - name: Upload quality auxiliary record
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: aux-quality-a${{ github.run_attempt }}
+          path: ${{ runner.temp }}/aux-quality.json
+          if-no-files-found: warn
+          retention-days: 1
+
   unit:
     runs-on: ubuntu-latest
     strategy:
@@ -99,19 +160,23 @@ jobs:
       matrix:
         php: ['8.2', '8.3', '8.4', '8.5']
     steps:
-      - uses: actions/checkout@v7
+      - id: checkout
+        uses: actions/checkout@v7
 
-      - name: Set up PHP
+      - id: setup_php
+        name: Set up PHP
         uses: shivammathur/setup-php@v2
         with:
           php-version: ${{ matrix.php }}
           tools: composer
           coverage: none
 
-      - name: Install development dependencies
+      - id: composer_install
+        name: Install development dependencies
         run: composer install --no-interaction --no-progress --prefer-dist
 
-      - name: Check out pinned WordPress translation implementation
+      - id: checkout_wp
+        name: Check out pinned WordPress translation implementation
         uses: actions/checkout@v7
         with:
           repository: WordPress/WordPress
@@ -119,10 +184,361 @@ jobs:
           path: .wordpress-core
           persist-credentials: false
 
-      - name: Run real WordPress Core localization contracts
+      - id: i18n_test
+        name: Run real WordPress Core localization contracts
         run: composer i18n:test
         env:
           PGR_WP_CORE: ${{ github.workspace }}/.wordpress-core
 
-      - name: Run PHPUnit
-        run: composer test
+      - id: phpunit
+        name: Run PHPUnit
+        shell: bash
+        env:
+          RUNNER_TEMP_DIR: ${{ runner.temp }}
+        run: |
+          set -euo pipefail
+          rm -f "${RUNNER_TEMP_DIR}/junit-unit.xml"
+          composer test -- --log-junit "${RUNNER_TEMP_DIR}/junit-unit.xml"
+
+      - id: collect_aux
+        name: Collect unit failure classification
+        if: always()
+        shell: bash
+        env:
+          CI_STEP_CHECKOUT_OUTCOME: ${{ steps.checkout.outcome }}
+          CI_STEP_SETUP_PHP_OUTCOME: ${{ steps.setup_php.outcome }}
+          CI_STEP_COMPOSER_INSTALL_OUTCOME: ${{ steps.composer_install.outcome }}
+          CI_STEP_CHECKOUT_WP_OUTCOME: ${{ steps.checkout_wp.outcome }}
+          CI_STEP_I18N_TEST_OUTCOME: ${{ steps.i18n_test.outcome }}
+          CI_STEP_PHPUNIT_OUTCOME: ${{ steps.phpunit.outcome }}
+          CI_RUN_ID: ${{ github.run_id }}
+          CI_RUN_ATTEMPT: ${{ github.run_attempt }}
+          RUNNER_TEMP_DIR: ${{ runner.temp }}
+        run: |
+          set -euo pipefail
+          rm -f "${RUNNER_TEMP_DIR}/aux-unit-${{ matrix.php }}.json"
+          python3 tools/ci/ci_result.py collect-aux \
+            --job unit \
+            --variant "${{ matrix.php }}" \
+            --junit "${RUNNER_TEMP_DIR}/junit-unit.xml" \
+            --output "${RUNNER_TEMP_DIR}/aux-unit-${{ matrix.php }}.json"
+
+      - name: Upload unit auxiliary record
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: aux-unit-${{ matrix.php }}-a${{ github.run_attempt }}
+          path: ${{ runner.temp }}/aux-unit-${{ matrix.php }}.json
+          if-no-files-found: warn
+          retention-days: 1
+
+  ci-result-ubuntu:
+    runs-on: ubuntu-24.04
+    steps:
+      - id: checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - id: setup_php
+        name: Set up PHP 8.2
+        uses: shivammathur/setup-php@f3e473d116dcccaddc5834248c87452386958240 # 2.37.2
+        with:
+          php-version: '8.2'
+          tools: composer
+          coverage: none
+
+      - id: composer_install
+        name: Install development dependencies
+        shell: bash
+        run: composer install --no-interaction --no-progress --prefer-dist
+
+      - id: phpunit
+        name: Run PHPUnit with JUnit log
+        shell: bash
+        env:
+          RUNNER_TEMP_DIR: ${{ runner.temp }}
+        run: |
+          set -euo pipefail
+          rm -f "${RUNNER_TEMP_DIR}/junit-platform.xml"
+          vendor/bin/phpunit --log-junit "${RUNNER_TEMP_DIR}/junit-platform.xml"
+
+      - id: build_package
+        name: Build archive package
+        shell: bash
+        env:
+          RUNNER_TEMP_DIR: ${{ runner.temp }}
+        run: |
+          set -euo pipefail
+          head7="$(git rev-parse HEAD | cut -c1-7)"
+          rm -f "${RUNNER_TEMP_DIR}/persian-gravity-${head7}.zip"
+          git archive --format=zip --output="${RUNNER_TEMP_DIR}/persian-gravity-${head7}.zip" HEAD
+
+      - id: collect_platform
+        name: Collect ubuntu ci-result/2 platform record
+        if: always()
+        shell: bash
+        env:
+          CI_CHECKOUT_OUTCOME: ${{ steps.checkout.outcome }}
+          CI_SETUP_PHP_OUTCOME: ${{ steps.setup_php.outcome }}
+          CI_COMPOSER_OUTCOME: ${{ steps.composer_install.outcome }}
+          CI_PHPUNIT_OUTCOME: ${{ steps.phpunit.outcome }}
+          CI_BUILD_OUTCOME: ${{ steps.build_package.outcome }}
+          CI_RUN_ID: ${{ github.run_id }}
+          CI_RUN_ATTEMPT: ${{ github.run_attempt }}
+          RUNNER_TEMP_DIR: ${{ runner.temp }}
+        run: |
+          set -euo pipefail
+          rm -f "${RUNNER_TEMP_DIR}/platform-ubuntu.json"
+          python3 tools/ci/ci_result.py collect \
+            --platform ubuntu \
+            --runner ubuntu-24.04 \
+            --php-version 8.2 \
+            --junit "${RUNNER_TEMP_DIR}/junit-platform.xml" \
+            --package-dir "${RUNNER_TEMP_DIR}" \
+            --output "${RUNNER_TEMP_DIR}/platform-ubuntu.json"
+
+      - name: Upload ubuntu platform record
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: platform-ubuntu-a${{ github.run_attempt }}
+          path: ${{ runner.temp }}/platform-ubuntu.json
+          if-no-files-found: warn
+          retention-days: 1
+
+  ci-result-windows:
+    runs-on: windows-2025
+    steps:
+      - id: checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - id: restore_bytes
+        name: Restore committed file bytes before Windows tests
+        shell: bash
+        run: |
+          set -euo pipefail
+          git config --local core.autocrlf false
+          git config --local core.eol lf
+          rm -f .git/index
+          git reset --hard HEAD
+          php -r '
+          $tree = shell_exec("git ls-tree -r -z HEAD");
+          if (!is_string($tree) || $tree === "") {
+              fwrite(STDERR, "Failed to read committed Git tree." . PHP_EOL);
+              exit(1);
+          }
+          $checked = 0;
+          foreach (explode(chr(0), $tree) as $entry) {
+              if ($entry === "") {
+                  continue;
+              }
+              $parts = explode("\t", $entry, 2);
+              if (count($parts) !== 2) {
+                  fwrite(STDERR, "Malformed git ls-tree entry." . PHP_EOL);
+                  exit(1);
+              }
+              list($meta, $file) = $parts;
+              $meta_parts = preg_split("/\s+/", $meta);
+              if (count($meta_parts) !== 3) {
+                  fwrite(STDERR, "Malformed git ls-tree metadata for: " . $file . PHP_EOL);
+                  exit(1);
+              }
+              list($mode, $type, $expected_blob) = $meta_parts;
+              if ($type !== "blob" || !in_array($mode, array("100644", "100755"), true)) {
+                  continue;
+              }
+              if (!is_file($file)) {
+                  fwrite(STDERR, "Missing tracked file: " . $file . PHP_EOL);
+                  exit(1);
+              }
+              $bytes = file_get_contents($file);
+              if (!is_string($bytes)) {
+                  fwrite(STDERR, "Unreadable tracked file: " . $file . PHP_EOL);
+                  exit(1);
+              }
+              $actual_blob = sha1("blob " . strlen($bytes) . chr(0) . $bytes);
+              if (!hash_equals($expected_blob, $actual_blob)) {
+                  fwrite(STDERR, "Tracked file byte mismatch: " . $file . PHP_EOL);
+                  fwrite(STDERR, "Expected Git blob SHA-1: " . $expected_blob . PHP_EOL);
+                  fwrite(STDERR, "Actual raw blob SHA-1: " . $actual_blob . PHP_EOL);
+                  fwrite(STDERR, "Raw byte size: " . strlen($bytes) . PHP_EOL);
+                  exit(1);
+              }
+              $checked++;
+          }
+          echo "Verified committed raw bytes for " . $checked . " tracked blobs." . PHP_EOL;
+          $baseline = json_decode(file_get_contents("tools/i18n/admission/baseline.json"), true, 512, JSON_THROW_ON_ERROR);
+          $record = null;
+          foreach ($baseline["products"] as $product) {
+              if (($product["product"] ?? null) === "gravityview") {
+                  $record = $product;
+                  break;
+              }
+          }
+          $path = $record["source_evidence_index_path"] ?? null;
+          $expected = $record["source_evidence_index_sha256"] ?? null;
+          if (!is_string($path) || !is_string($expected) || !is_file($path)) {
+              fwrite(STDERR, "GravityView source evidence identity is unavailable.\n");
+              exit(1);
+          }
+          $actual = hash_file("sha256", $path);
+          if (!hash_equals($expected, $actual)) {
+              fwrite(STDERR, "Expected GravityView source evidence SHA-256: " . $expected . PHP_EOL);
+              fwrite(STDERR, "Actual GravityView source evidence SHA-256: " . $actual . PHP_EOL);
+              fwrite(STDERR, "GravityView source evidence size: " . filesize($path) . PHP_EOL);
+              exit(1);
+          }
+          echo "Verified committed GravityView source evidence bytes." . PHP_EOL;
+          '
+          git diff --exit-code
+
+      - id: setup_php
+        name: Set up PHP 8.2
+        uses: shivammathur/setup-php@f3e473d116dcccaddc5834248c87452386958240 # 2.37.2
+        with:
+          php-version: '8.2'
+          tools: composer
+          coverage: none
+
+      - id: composer_install
+        name: Install development dependencies
+        shell: bash
+        run: composer install --no-interaction --no-progress --prefer-dist
+
+      - id: phpunit
+        name: Run PHPUnit with JUnit log
+        shell: bash
+        env:
+          RUNNER_TEMP_DIR: ${{ runner.temp }}
+        run: |
+          set -euo pipefail
+          rm -f "${RUNNER_TEMP_DIR}/junit-platform.xml"
+          vendor/bin/phpunit --log-junit "${RUNNER_TEMP_DIR}/junit-platform.xml"
+
+      - id: build_package
+        name: Build archive package
+        shell: bash
+        env:
+          RUNNER_TEMP_DIR: ${{ runner.temp }}
+        run: |
+          set -euo pipefail
+          head7="$(git rev-parse HEAD | cut -c1-7)"
+          rm -f "${RUNNER_TEMP_DIR}/persian-gravity-${head7}.zip"
+          git archive --format=zip --output="${RUNNER_TEMP_DIR}/persian-gravity-${head7}.zip" HEAD
+
+      - id: collect_platform
+        name: Collect windows ci-result/2 platform record
+        if: always()
+        shell: bash
+        env:
+          CI_CHECKOUT_OUTCOME: ${{ steps.checkout.outcome }}
+          CI_RESTORE_BYTES_OUTCOME: ${{ steps.restore_bytes.outcome }}
+          CI_SETUP_PHP_OUTCOME: ${{ steps.setup_php.outcome }}
+          CI_COMPOSER_OUTCOME: ${{ steps.composer_install.outcome }}
+          CI_PHPUNIT_OUTCOME: ${{ steps.phpunit.outcome }}
+          CI_BUILD_OUTCOME: ${{ steps.build_package.outcome }}
+          CI_RUN_ID: ${{ github.run_id }}
+          CI_RUN_ATTEMPT: ${{ github.run_attempt }}
+          RUNNER_TEMP_DIR: ${{ runner.temp }}
+        run: |
+          set -euo pipefail
+          rm -f "${RUNNER_TEMP_DIR}/platform-windows.json"
+          if command -v python3 >/dev/null 2>&1 && python3 -c "import sys" >/dev/null 2>&1; then
+            PYTHON_BIN="python3"
+          else
+            PYTHON_BIN="python"
+          fi
+          "${PYTHON_BIN}" tools/ci/ci_result.py collect \
+            --platform windows \
+            --runner windows-2025 \
+            --php-version 8.2 \
+            --junit "${RUNNER_TEMP_DIR}/junit-platform.xml" \
+            --package-dir "${RUNNER_TEMP_DIR}" \
+            --output "${RUNNER_TEMP_DIR}/platform-windows.json"
+
+      - name: Upload windows platform record
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: platform-windows-a${{ github.run_attempt }}
+          path: ${{ runner.temp }}/platform-windows.json
+          if-no-files-found: warn
+          retention-days: 1
+
+  ci-result-aggregate:
+    needs: [quality, unit, ci-result-ubuntu, ci-result-windows]
+    if: always()
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Download ubuntu platform record
+        continue-on-error: true
+        uses: actions/download-artifact@634f93cb2916e3fdff6788551b99b062d0335ce0 # v5
+        with:
+          pattern: platform-ubuntu-a*
+          path: ${{ runner.temp }}/platforms/ubuntu
+
+      - name: Download windows platform record
+        continue-on-error: true
+        uses: actions/download-artifact@634f93cb2916e3fdff6788551b99b062d0335ce0 # v5
+        with:
+          pattern: platform-windows-a*
+          path: ${{ runner.temp }}/platforms/windows
+
+      - name: Download quality auxiliary record
+        continue-on-error: true
+        uses: actions/download-artifact@634f93cb2916e3fdff6788551b99b062d0335ce0 # v5
+        with:
+          pattern: aux-quality-a*
+          path: ${{ runner.temp }}/aux/quality
+
+      - name: Download unit auxiliary records
+        continue-on-error: true
+        uses: actions/download-artifact@634f93cb2916e3fdff6788551b99b062d0335ce0 # v5
+        with:
+          pattern: aux-unit-*-a*
+          path: ${{ runner.temp }}/aux/unit
+
+      - id: aggregate
+        name: Aggregate ci-result/2 payload
+        shell: bash
+        env:
+          CI_HEAD_SHA: ${{ github.sha }}
+          CI_SOURCE_HEAD_SHA: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.sha || github.sha }}
+          CI_BASE_SHA: ${{ github.event_name == 'pull_request' && github.event.pull_request.base.sha || '' }}
+          CI_TESTED_MERGE_SHA: ${{ github.event_name == 'pull_request' && github.sha || '' }}
+          CI_BRANCH: ${{ github.head_ref || github.ref_name }}
+          CI_EVENT: ${{ github.event_name }}
+          CI_RUN_ID: ${{ github.run_id }}
+          CI_RUN_ATTEMPT: ${{ github.run_attempt }}
+          CI_QUALITY_RESULT: ${{ needs.quality.result }}
+          CI_UNIT_RESULT: ${{ needs.unit.result }}
+          CI_UBUNTU_JOB_RESULT: ${{ needs.ci-result-ubuntu.result }}
+          CI_WINDOWS_JOB_RESULT: ${{ needs.ci-result-windows.result }}
+          RUNNER_TEMP_DIR: ${{ runner.temp }}
+        run: |
+          set -euo pipefail
+          python3 tools/ci/ci_result.py aggregate \
+            --ubuntu-json "${RUNNER_TEMP_DIR}/platforms/ubuntu" \
+            --windows-json "${RUNNER_TEMP_DIR}/platforms/windows" \
+            --quality-json "${RUNNER_TEMP_DIR}/aux/quality" \
+            --unit-dir "${RUNNER_TEMP_DIR}/aux/unit" \
+            --output-dir "${RUNNER_TEMP_DIR}/ci-result-out"
+
+      - name: Upload ci-result/2 artifact
+        if: always() && steps.aggregate.outputs.artifact_name != ''
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: ${{ steps.aggregate.outputs.artifact_name }}
+          path: ${{ runner.temp }}/ci-result-out/ci-result.json
+          if-no-files-found: error
+
+      - name: Enforce ci-result/2 gate
+        if: always() && (steps.aggregate.outputs.outcome != 'PASS' || steps.aggregate.outputs.execution_state != 'complete')
+        shell: bash
+        env:
+          CI_OUTCOME: ${{ steps.aggregate.outputs.outcome }}
+          CI_EXECUTION_STATE: ${{ steps.aggregate.outputs.execution_state }}
+        run: |
+          echo "ci-result/2 gate did not pass (execution_state=${CI_EXECUTION_STATE}, outcome=${CI_OUTCOME})." >&2
+          exit 1

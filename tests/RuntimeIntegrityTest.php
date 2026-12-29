@@ -43,10 +43,13 @@ final class RuntimeIntegrityTest extends TestCase {
 	}
 
 	public function test_foreign_domains_are_declared_only_in_the_approved_manifest() {
-		$root = dirname( __DIR__ );
+		$root              = dirname( __DIR__ );
+		$approved_manifest = realpath( $root . '/includes/localization/products.php' );
+		$this->assertNotFalse( $approved_manifest );
+
 		foreach ( $this->production_php_files( $root ) as $file ) {
 			$content = file_get_contents( $file );
-			if ( $file !== $root . '/includes/localization/products.php' ) {
+			if ( realpath( $file ) !== $approved_manifest ) {
 				foreach ( array( 'gravityforms', 'gravityflow', 'gk-gravityview' ) as $domain ) {
 					$this->assertStringNotContainsString( "'" . $domain . "'", $content );
 				}
