@@ -2,7 +2,7 @@
 Contributors: rezahh107
 Requires at least: 6.7
 Requires PHP: 8.2
-Stable tag: 5.0.1
+Stable tag: 5.1.0
 Tags: gravity forms, persian, iran, national id, jalali, scanner
 
 Focused Persian and Iranian capabilities for Gravity Forms with runtime module control, bilingual product UI, and local help.
@@ -123,6 +123,8 @@ Source/unit tests are not equivalent to a real licensed WordPress + Gravity Form
 == Changelog ==
 
 = Unreleased =
+
+= 5.1.0 =
 * Migrated Gravity Flow Entry Detail workflow-info date presentation (`jalali_presentation`, OFF by default) from exact `'3.1.0'` version equality to canonical `gravityflow/gravityflow.php` host identity plus its runtime marker/format contract, keeping `GRAVITY_FLOW_VERSION` as bounded diagnostic provenance only.
 * Migrated GP Advanced Select RTL caret compatibility from exact `'1.1.21'` version equality to bounded version-string identity plus runtime `fa_IR`, `is_rtl()`, and registered `gp-advanced-select-tom-select` handle checks, with no new settings or modules.
 * Migrated optional Gravity Flow Inbox RTL (`G-014`, OFF by default) host admission in `pgr_gravity_flow_inbox_rtl_status()` from exact `'3.1.0'` version equality to canonical `gravityflow/gravityflow.php` basename plus a syntactically valid version string (`<= 32` chars), while preserving Contract v1, `DEFAULT OFF`, native producer verification (`is_producer_inbox_grid()`), explicit `enableRtl` ownership, and fail-safe native fallback.
