@@ -55,6 +55,18 @@ final class PGR_GPP_Inbox_RTL_Compatibility {
 	}
 
 	/**
+	 * Scope recorded browser-failure attribution strictly to the exercised
+	 * Gravity Flow 3.1.0 package; untested host versions remain unknown.
+	 *
+	 * @return bool
+	 */
+	private static function is_recorded_browser_evidence_host() {
+		return defined( 'GRAVITY_FLOW_VERSION' )
+			&& is_string( constant( 'GRAVITY_FLOW_VERSION' ) )
+			&& '3.1.0' === trim( constant( 'GRAVITY_FLOW_VERSION' ) );
+	}
+
+	/**
 	 * Classify only actual pinned browser failure evidence.
 	 *
 	 * determine_locale() identifies the effective Admin/request locale; get_locale()
@@ -70,6 +82,7 @@ final class PGR_GPP_Inbox_RTL_Compatibility {
 		$problem     = 'none';
 
 		if ( 'admitted' === $pgr['host'] &&
+			self::is_recorded_browser_evidence_host() &&
 			in_array( $pgr['requested'], array( 'on', 'off' ), true ) &&
 			'supported' === $gpp['interface'] &&
 			in_array( $gpp['requested'], array( 'on', 'off' ), true ) ) {

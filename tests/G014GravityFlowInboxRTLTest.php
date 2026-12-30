@@ -39,6 +39,28 @@ final class PGR_G014_Provider_Double {
 	public const TASK_MODEL = 'inbox.task';
 }
 
+final class PGR_G014_Throwing_Task_Double {
+	public function get_unique_grid_id_from_args( $args ) {
+		throw new \RuntimeException( 'Simulated producer error' );
+	}
+}
+
+final class PGR_G014_Throwing_Container_Double {
+	public function get( $key ) {
+		return new PGR_G014_Throwing_Task_Double();
+	}
+}
+
+final class PGR_G014_Throwing_Flow_Double {
+	public static function get_instance() {
+		return new self();
+	}
+
+	public function container() {
+		return new PGR_G014_Throwing_Container_Double();
+	}
+}
+
 final class G014GravityFlowInboxRTLTest extends TestCase {
 	/**
 	 * @return void
@@ -167,5 +189,126 @@ final class G014GravityFlowInboxRTLTest extends TestCase {
 		foreach ( array( null, false, 'grids', array(), array( 'grids' => null ), array( 'grids' => 'bad' ) ) as $bad ) {
 			$this->assertSame( $bad, $adapter->inbox_grid_config( $bad ) );
 		}
+	}
+
+	#[RunInSeparateProcess]
+	#[PreserveGlobalState( false )]
+	public function test_valid_non_310_version_admits_canonical_host_with_producer_contract_and_default_off() {
+		$this->load_integration();
+		define( 'GRAVITY_FLOW_VERSION', '3.2.0' );
+		define( 'GRAVITY_FLOW_PLUGIN_BASENAME', 'gravityflow/gravityflow.php' );
+		class_alias( PGR_G014_Flow_Double::class, 'Gravity_Flow' );
+		class_alias( PGR_G014_Provider_Double::class, 'Gravity_Flow\\Gravity_Flow\\Inbox\\Inbox_Service_Provider' );
+
+		$GLOBALS['pgr_g014_produced_ids'] = array(
+			'admin-a' => 'user_id_1_inbox_default_admin_a1b2c3d4',
+			'admin-b' => 'user_id_1_inbox_default_admin_e5f6a7b8',
+		);
+		$grid = static function ( $fixture, $extra = array() ) {
+			return array(
+				'current_user_token' => '',
+				'grid_options' => array_merge(
+					array(
+						'columnDefs' => array( array( 'field' => 'id' ) ),
+						'rowData' => array(),
+						'pagination' => true,
+						'paginationPageSize' => 20,
+						'searchArgs' => array( 'fixture' => $fixture ),
+					),
+					$extra
+				),
+			);
+		};
+		$original = array(
+			'grids' => array(
+				'user_id_1_inbox_default_admin_a1b2c3d4' => $grid( 'admin-a' ),
+				'user_id_1_inbox_default_admin_e5f6a7b8' => $grid( 'admin-b', array( 'enableRtl' => false ) ),
+				'non_producer_grid' => $grid( 'admin-a' ),
+			),
+		);
+
+		$adapter = new PGR_Gravity_Flow_Inbox_RTL();
+		foreach ( array( null, array(), array( 'gravity_flow_inbox_rtl' => 0 ), array( 'gravity_flow_inbox_rtl' => '1' ), array( 'gravity_flow_inbox_rtl' => true ) ) as $disabled_value ) {
+			$GLOBALS['pgr_test_options']['pgr_settings'] = $disabled_value;
+			$this->assertFalse( PGR_Gravity_Flow_Inbox_RTL::is_enabled() );
+			$adapter->hooks();
+			$this->assertSame( $original, $adapter->inbox_grid_config( $original ) );
+		}
+		$this->assertArrayNotHasKey( 'gravityflow_js_config_shared', $GLOBALS['pgr_test_filters'] );
+
+		$GLOBALS['pgr_test_options']['pgr_settings'] = array( 'gravity_flow_inbox_rtl' => 1 );
+		$adapter->hooks();
+		$this->assertCount( 1, $GLOBALS['pgr_test_filters']['gravityflow_js_config_shared'][11] );
+
+		$GLOBALS['pgr_test_is_rtl'] = true;
+		$rtl_actual = $adapter->inbox_grid_config( $original );
+		$this->assertTrue( $rtl_actual['grids']['user_id_1_inbox_default_admin_a1b2c3d4']['grid_options']['enableRtl'] );
+		$this->assertFalse( $rtl_actual['grids']['user_id_1_inbox_default_admin_e5f6a7b8']['grid_options']['enableRtl'] );
+		$this->assertSame( $original['grids']['non_producer_grid'], $rtl_actual['grids']['non_producer_grid'] );
+
+		$GLOBALS['pgr_test_is_rtl'] = false;
+		$ltr_actual = $adapter->inbox_grid_config( $original );
+		$this->assertFalse( $ltr_actual['grids']['user_id_1_inbox_default_admin_a1b2c3d4']['grid_options']['enableRtl'] );
+		$this->assertFalse( $ltr_actual['grids']['user_id_1_inbox_default_admin_e5f6a7b8']['grid_options']['enableRtl'] );
+		$this->assertSame( $original['grids']['non_producer_grid'], $ltr_actual['grids']['non_producer_grid'] );
+	}
+
+	#[RunInSeparateProcess]
+	#[PreserveGlobalState( false )]
+	public function test_missing_producer_class_fails_safe_without_php_errors() {
+		$this->load_integration();
+		define( 'GRAVITY_FLOW_VERSION', '3.2.0' );
+		define( 'GRAVITY_FLOW_PLUGIN_BASENAME', 'gravityflow/gravityflow.php' );
+		$GLOBALS['pgr_test_options']['pgr_settings'] = array( 'gravity_flow_inbox_rtl' => 1 );
+		$GLOBALS['pgr_test_is_rtl'] = true;
+
+		$original = array(
+			'grids' => array(
+				'user_id_1_inbox_default_admin_a1b2c3d4' => array(
+					'current_user_token' => '',
+					'grid_options' => array(
+						'columnDefs' => array( array( 'field' => 'id' ) ),
+						'rowData' => array(),
+						'pagination' => true,
+						'paginationPageSize' => 20,
+						'searchArgs' => array( 'fixture' => 'admin-a' ),
+					),
+				),
+			),
+		);
+
+		$adapter = new PGR_Gravity_Flow_Inbox_RTL();
+		$this->assertSame( $original, $adapter->inbox_grid_config( $original ) );
+	}
+
+	#[RunInSeparateProcess]
+	#[PreserveGlobalState( false )]
+	public function test_throwing_producer_fails_safe_without_php_errors() {
+		$this->load_integration();
+		define( 'GRAVITY_FLOW_VERSION', '3.2.0' );
+		define( 'GRAVITY_FLOW_PLUGIN_BASENAME', 'gravityflow/gravityflow.php' );
+		class_alias( PGR_G014_Throwing_Flow_Double::class, 'Gravity_Flow' );
+		class_alias( PGR_G014_Provider_Double::class, 'Gravity_Flow\\Gravity_Flow\\Inbox\\Inbox_Service_Provider' );
+
+		$GLOBALS['pgr_test_options']['pgr_settings'] = array( 'gravity_flow_inbox_rtl' => 1 );
+		$GLOBALS['pgr_test_is_rtl'] = true;
+
+		$original = array(
+			'grids' => array(
+				'user_id_1_inbox_default_admin_a1b2c3d4' => array(
+					'current_user_token' => '',
+					'grid_options' => array(
+						'columnDefs' => array( array( 'field' => 'id' ) ),
+						'rowData' => array(),
+						'pagination' => true,
+						'paginationPageSize' => 20,
+						'searchArgs' => array( 'fixture' => 'admin-a' ),
+					),
+				),
+			),
+		);
+
+		$adapter = new PGR_Gravity_Flow_Inbox_RTL();
+		$this->assertSame( $original, $adapter->inbox_grid_config( $original ) );
 	}
 }

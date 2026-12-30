@@ -65,6 +65,6 @@ Synthetic version-only drift tests demonstrate architecture behavior only. They 
 
 ## Preserved boundaries
 
-WU-04 does not alter the Owner-approved WU-03 Entry Detail four-date exact-target-version safety exception or its future Owner-supplied package requalification protocol. Inbox/Status compatibility contracts, Entry Detail Persian-digit shaping, Status `due_date` and Entry Detail Scheduled dispositions, Gravity Forms/GravityView adapters, localization `target_version` policy, package manifest, plugin version, release/tag/deployment state and WU-05 remain outside this change.
+WU-04 did not alter the WU-03 Entry Detail four-date exact-target-version exception as it stood at that historical checkpoint. The later final Owner decision for release 5.1.0 removes that Entry Detail runtime version-equality gate and accepts bounded, syntactically valid string-version drift under its canonical host/marker contract; this subsequent decision does not change WU-04 Timeline's own capability-local runtime contract or its exact 3.1.0 evidence baseline. Inbox/Status compatibility contracts, Entry Detail Persian-digit shaping, Status `due_date` and Entry Detail Scheduled dispositions, Gravity Forms/GravityView adapters, localization `target_version` policy, package manifest, plugin version, release/tag/deployment state and WU-05 remain outside this change.
 
 Validation claim classes and exact-final-Head completion gates are recorded in [`VALIDATION_G010_WU04.md`](VALIDATION_G010_WU04.md).

@@ -2,7 +2,7 @@
 Contributors: rezahh107
 Requires at least: 6.7
 Requires PHP: 8.2
-Stable tag: 5.0.1
+Stable tag: 5.1.0
 Tags: gravity forms, persian, iran, national id, jalali, scanner
 
 Focused Persian and Iranian capabilities for Gravity Forms with runtime module control, bilingual product UI, and local help.
@@ -123,6 +123,13 @@ Source/unit tests are not equivalent to a real licensed WordPress + Gravity Form
 == Changelog ==
 
 = Unreleased =
+
+= 5.1.0 =
+* Migrated Gravity Flow Entry Detail workflow-info date presentation (`jalali_presentation`, OFF by default) from exact `'3.1.0'` version equality to canonical `gravityflow/gravityflow.php` host identity plus its runtime marker/format contract, keeping `GRAVITY_FLOW_VERSION` as bounded diagnostic provenance only.
+* Migrated GP Advanced Select RTL caret compatibility from exact `'1.1.21'` version equality to bounded version-string identity plus runtime `fa_IR`, `is_rtl()`, and registered `gp-advanced-select-tom-select` handle checks, with no new settings or modules.
+* Migrated optional Gravity Flow Inbox RTL (`G-014`, OFF by default) host admission in `pgr_gravity_flow_inbox_rtl_status()` from exact `'3.1.0'` version equality to canonical `gravityflow/gravityflow.php` basename plus a syntactically valid version string (`<= 32` chars), while preserving Contract v1, `DEFAULT OFF`, native producer verification (`is_producer_inbox_grid()`), explicit `enableRtl` ownership, and fail-safe native fallback.
+* Kept `PGR_GPP_Inbox_RTL_Compatibility::facts()` strictly read-only and scoped historical browser-failure attribution to the recorded Gravity Flow 3.1.0 evidence so untested host versions (such as 3.2.0) honestly report `problem=none` and `compatibility=unknown`, with four-state RTL x GPP contract coverage across Ubuntu and Windows CI.
+* Note: These capability-local contract migrations do not imply real-runtime qualification of newer external plugin versions; GravityView 3.3.4 automatic Jalali date conversion remains protectively suspended and all existing v5.0.1 defaults remain unchanged.
 
 = 5.0.1 =
 * Protective correction: temporarily suspend automatic Jalali conversion of GravityView system date fields (date_created and date_updated) to preserve native display restrictions and avoid reconstructing hidden values from entries. Existing Views retain their native date output without configuration changes; other Jalali capabilities remain unchanged. Safe GravityView Jalali presentation is not yet restored.

@@ -26,7 +26,9 @@ defined( 'ABSPATH' ) || exit;
  * - grid_mode: not_observed (must be checked in the actual browser).
  *
  * Calling before plugins_loaded may return host=unknown, not a guessed absence.
- * The sole supported host is Gravity Flow 3.1.0 with its canonical basename.
+ * Host admission requires the canonical Gravity Flow basename and a
+ * syntactically valid version string (<= 32 chars); version equality is not an
+ * activation gate and does not imply future-version qualification.
  *
  * @return array<string,bool|int|string|null>
  */
@@ -48,10 +50,16 @@ function pgr_gravity_flow_inbox_rtl_status() {
 	$has_basename = defined( 'GRAVITY_FLOW_PLUGIN_BASENAME' );
 
 	if ( $has_version && $has_basename ) {
-		$host = '3.1.0' === (string) constant( 'GRAVITY_FLOW_VERSION' ) &&
-			'gravityflow/gravityflow.php' === str_replace( '\\', '/', (string) constant( 'GRAVITY_FLOW_PLUGIN_BASENAME' ) )
-			? 'admitted'
-			: 'unsupported';
+		$raw_version  = constant( 'GRAVITY_FLOW_VERSION' );
+		$raw_basename = constant( 'GRAVITY_FLOW_PLUGIN_BASENAME' );
+		$version      = is_string( $raw_version ) ? trim( $raw_version ) : '';
+		$basename     = is_string( $raw_basename ) ? str_replace( '\\', '/', $raw_basename ) : '';
+		$valid_host   = '' !== $version
+			&& strlen( $version ) <= 32
+			&& 1 === preg_match( '/^[A-Za-z0-9][A-Za-z0-9._+\-]*$/', $version )
+			&& 'gravityflow/gravityflow.php' === $basename;
+
+		$host = $valid_host ? 'admitted' : 'unsupported';
 	} elseif ( $has_version || $has_basename ) {
 		$host = 'unknown';
 	} elseif ( function_exists( 'did_action' ) && did_action( 'plugins_loaded' ) ) {

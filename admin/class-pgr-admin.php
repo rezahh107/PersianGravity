@@ -243,7 +243,7 @@ final class PGR_Admin {
 			<?php echo esc_html( __( 'Enable native Inbox RTL (default: off)', 'persian-gravityforms' ) ); ?>
 		</label>
 		<p class="description">
-			<?php echo esc_html( __( 'Only the identified Gravity Flow 3.1.0 host is admitted. ON does not prove GPP compatibility.', 'persian-gravityforms' ) ); ?>
+			<?php echo esc_html( __( 'Only the canonical Gravity Flow host with a valid runtime contract is admitted. ON does not prove GPP compatibility.', 'persian-gravityforms' ) ); ?>
 		</p>
 		<div class="notice notice-warning inline" role="note">
 			<p><?php echo esc_html( __( 'RTL compatibility warning: this option changes actual Gravity Flow Grid direction, not only Persian text alignment. An unqualified GPP version may cause header/row scrolling divergence, reversed five-column order or lost saved layout. Check compatibility before enabling; keep the default OFF until qualified.', 'persian-gravityforms' ) ); ?></p>

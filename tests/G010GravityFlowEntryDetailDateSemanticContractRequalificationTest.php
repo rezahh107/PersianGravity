@@ -16,14 +16,14 @@ final class G010GravityFlowEntryDetailDateSemanticContractRequalificationTest ex
 
 	#[RunInSeparateProcess]
 	#[PreserveGlobalState( false )]
-	public function test_fifth_shared_date_call_is_converted_before_post_render_count_can_reject_it(): void {
+	public function test_fifth_shared_date_call_is_converted_on_valid_3_2_0_host_before_post_render_diagnostics(): void {
 		$root = dirname( __DIR__ );
 
 		if ( ! defined( 'ABSPATH' ) ) {
 			define( 'ABSPATH', $root . '/' );
 		}
 		define( 'PGR_PATH', $root . '/' );
-		define( 'GRAVITY_FLOW_VERSION', '3.1.0' );
+		define( 'GRAVITY_FLOW_VERSION', '3.2.0' );
 		define( 'GRAVITY_FLOW_PLUGIN_BASENAME', 'gravityflow/gravityflow.php' );
 
 		require_once $root . '/includes/class-pgr-gregorian-jalali-converter.php';
@@ -34,7 +34,7 @@ final class G010GravityFlowEntryDetailDateSemanticContractRequalificationTest ex
 		$adapter = new PGR_Gravity_Flow_Entry_Detail_Jalali_Presentation_Adapter();
 		$format  = $adapter->filter_entry_detail_date_format( '' );
 
-		$this->assertNotSame( '', $format, 'The exact-qualified baseline must arm the existing family marker.' );
+		$this->assertNotSame( '', $format, 'The valid newer string-version host must arm the existing family marker under the 5.1.0 Owner decision.' );
 
 		$converted = array();
 		for ( $index = 0; $index < 5; ++$index ) {
@@ -70,14 +70,14 @@ final class G010GravityFlowEntryDetailDateSemanticContractRequalificationTest ex
 		$this->assertNotFalse( $method_end );
 
 		$method = substr( $source, $method_start, $method_end - $method_start );
-		$guard  = strpos( $method, '! $this->is_exact_qualified_date_family_host()' );
+		$guard  = strpos( $method, '! $this->has_qualified_host_identity()' );
 		$arm    = strpos( $method, '$this->active_marker_format = $this->marked_format( $native_format );' );
 
 		$this->assertNotFalse( $guard );
 		$this->assertNotFalse( $arm );
-		$this->assertLessThan( $arm, $guard, 'Exact repository-qualified host admission must run before marker ownership is armed.' );
+		$this->assertLessThan( $arm, $guard, 'Canonical host identity and a valid string version must be checked before marker ownership is armed; exact version equality is not required.' );
 
-		$this->assertStringContainsString( "['target_version']", $source );
+		$this->assertStringNotContainsString( "['target_version']", $source );
 		$this->assertStringNotContainsString( "add_filter( 'gravityflow_step_due_date_timestamp'", $source );
 		$this->assertStringNotContainsString( "add_filter( 'gravityflow_step_expiration_timestamp'", $source );
 		$this->assertStringNotContainsString( '::status_snapshot(', $source );

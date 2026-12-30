@@ -15,9 +15,9 @@ The two Entry Detail paths do not share the same forward-compatibility boundary.
 
 The Persian-digit PHP gate follows the WU-03 Batch 1 host-identity pattern: canonical `gravityflow/gravityflow.php`, bounded syntactically valid `GRAVITY_FLOW_VERSION`, exact post-workflow-info hook, `fa_IR`, assets, and the existing browser DOM/text-node contract. Exact target-version equality is not its runtime oracle.
 
-The Jalali date family is stricter. Qualification of Gravity Flow 3.1.0 proves that the shared `gravityflow_date_format_entry_detail` → owned marker → `date_i18n` seam corresponds to exactly four admitted workflow-info date surfaces, but the seam itself exposes no semantic row identity. A later host could reuse that same shared hook for an additional date row. Converting immediately and relying only on post-render call counting would therefore allow an unqualified fifth surface to be converted before the mismatch was detected.
+The Jalali date family still has no semantic row identity at its shared hook. A post-render call-count observer cannot prevent conversion of an additional marked call because conversion has already occurred before the observer runs. The 5.1.0 final Owner decision explicitly accepts this forward-compatible behavior: a correctly marked Entry Detail date on a host that passes the canonical identity and bounded string-version gate may be converted even when the version differs from the historical 3.1.0 baseline. This is a deliberate compatibility choice, not semantic per-row attribution or proof that a real newer package has been qualified.
 
-Accordingly, the date-family adapter retains exact-qualified-version admission using the repository's existing Gravity Flow product authority before marker ownership is armed. No second version SSOT, package hash gate, or compatibility service is introduced.
+Accordingly, the former exact-qualified-version pre-marker gate is removed for 5.1.0. The adapter keeps the canonical host identity, strict string-type/bounded-version validation, and the existing marker/format/timestamp contract; it does not consult the localization product manifest or compare runtime Flow version with `target_version` for admission.
 
 ## Entry Detail date-family enforcement boundary
 
@@ -25,10 +25,10 @@ Marker ownership is admitted only when all preconditions hold:
 
 1. `GRAVITY_FLOW_PLUGIN_BASENAME` is exactly `gravityflow/gravityflow.php`.
 2. `GRAVITY_FLOW_VERSION` is present and syntactically bounded.
-3. `PGR_PATH . 'includes/localization/products.php'` is readable and identifies the existing `gravityflow` product.
-4. Runtime `GRAVITY_FLOW_VERSION` exactly equals that product's existing `target_version`.
-5. `gravityflow_date_format_entry_detail` actually invokes the adapter with an empty native format.
-6. `GFCommon::get_default_date_format()` returns a non-empty native format.
+3. `GRAVITY_FLOW_VERSION` is an actual string (not a castable boolean/integer), non-empty after trimming, at most 32 characters, and matches `/^[A-Za-z0-9][A-Za-z0-9._+\-]*$/`.
+4. `gravityflow_date_format_entry_detail` invokes the adapter with an empty native format.
+5. `GFCommon::get_default_date_format()` returns a non-empty string.
+6. Each actual marked `date_i18n` call must still satisfy `$gmt === true` and integer timestamp-with-offset semantics before conversion.
 7. `PGR_Jalali_Presentation` is available.
 
 Only after those checks may PersianGravity arm its unique escaped `PGRJALALIENTRYDETAIL:` marker plus the exact native format for the current request context.
@@ -44,25 +44,25 @@ Once armed, the existing composed hardening remains unchanged:
 - unrelated non-owned `date_i18n` output remains byte-for-byte native, including literal marker collisions;
 - operational due/schedule/expiration getters and Timeline hooks are not entered.
 
-Wrong/missing canonical identity, malformed version observation, target-version drift, unreadable/malformed product authority, non-empty format override, invalid default format, stale/wrong marker context, unexpected GMT semantics, malformed timestamp, out-of-range date, unavailable conversion facade, or conversion failure all fail to native presentation.
+Wrong/missing canonical identity, missing/non-string/malformed/empty/overlong version observation, non-empty format override, invalid default format, stale/wrong marker context, unexpected GMT semantics, malformed timestamp, out-of-range date, unavailable conversion facade, or conversion failure all fail to native presentation. A valid version-string difference from `target_version` is not a failure condition under the 5.1.0 Owner decision.
 
 ## Version-drift defect-class closure
 
-A synthetic different-version host with otherwise intact callback/marker/timestamp behavior must fail before marker ownership. No Entry Detail workflow-info Jalali date conversion occurs and no four-capability `AVAILABLE` observation is fabricated.
+A synthetic host with valid canonical identity, `GRAVITY_FLOW_VERSION = '3.2.0'`, and otherwise intact callback/marker/timestamp behavior is admitted by the 5.1.0 runtime gate. Five otherwise valid marked calls are all converted; after the fifth call, `finalize_date_family_diagnostics()` observes a count other than four, resets the request-local marker state, and emits no four-capability diagnostic observations. This test records the Owner-approved runtime policy and the diagnostic boundary; it does not qualify a real Gravity Flow 3.2.0 package or claim that the authentic 3.1.0 package emits a fifth row.
 
-The dedicated defect-class falsification exercises five otherwise valid attempts through the shared date seam under an unqualified version. All five remain native. This proves that an additional/unqualified fifth semantic surface cannot slip through before post-render reconciliation.
+The original defect-class falsification was written under the former exact-version policy: five attempts on a version-unqualified host remained native. That historical test rationale is superseded for valid version-string drift by the 5.1.0 Owner decision. The current negative boundary is wrong canonical identity or a missing/non-string/malformed version observation, which must still fail before marker ownership.
 
-This date-family behavior is intentionally different from Batch 1 Inbox/Status and from the Entry Detail Persian-digit adapter. It does not qualify Gravity Flow 3.1.1.1 or any other newer package.
+This date-family behavior remains distinct from Batch 1 Inbox/Status and from the Entry Detail Persian-digit adapter. Synthetic `3.2.0` coverage verifies only acceptance by the new bounded runtime gate; it does not qualify Gravity Flow 3.1.1.1 or any real newer package.
 
 ## Truthful date diagnostics attribution
 
 The four date capability IDs already exist in `PGR_Gravity_Flow_Compatibility_Diagnostics`; no new date IDs are created.
 
-For the exact qualified Flow 3.1.0 host, source/runtime qualification establishes that a complete four-row workflow-info render routes Submitted, Last Updated, Due and Expiration through the shared date-format/date_i18n chain before `gravityflow_below_workflow_info_entry_detail`. Because the shared hooks do not expose semantic row identity, the adapter does not invent per-field attribution.
+For the authentic Flow 3.1.0 evidence baseline, source/runtime qualification establishes that a complete four-row workflow-info render routes Submitted, Last Updated, Due and Expiration through the shared date-format/date_i18n chain before `gravityflow_below_workflow_info_entry_detail`. The same runtime contract can accept other syntactically valid version strings, but those hosts are not thereby source/browser-qualified.
 
-The diagnostics-only post-render observer may record all four IDs as `AVAILABLE / PGR-GFLOW-CONTRACT-SATISFIED` only when exactly four successful marked calls were observed. Partial renders or mixed four-call results emit no per-capability observation. Uniform source/conversion failure may use the existing bounded reason only when that same failure was actually observed across the complete four-call family.
+The diagnostics-only post-render observer may record all four IDs as `AVAILABLE / PGR-GFLOW-CONTRACT-SATISFIED` only when exactly four successful marked calls were observed on the admitted host. Partial renders or mixed four-call results emit no per-capability observation. Five calls (including the explicitly tested synthetic `3.2.0` case) are all converted before this observer runs, after which no four-capability observation is emitted. Uniform source/conversion failure may use the existing bounded reason only when that same failure was observed across the complete four-call family.
 
-An unqualified/different host version never arms the marker, so no marked calls exist to reconcile and no four-capability `AVAILABLE` promotion can occur. Native output / `NOT_EVALUATED` reporting remains applicable. The observer never authorizes conversion and the adapter never reads `status_snapshot()`, `pgr_gravityflow_compatibility_latest`, or persisted diagnostics as activation authority.
+A missing/wrong canonical identity or missing/non-string/malformed version never arms the marker. A syntactically valid version difference alone does not block marker ownership. The observer never authorizes or rolls back conversion and the adapter never reads `status_snapshot()`, `pgr_gravityflow_compatibility_latest`, or persisted diagnostics as activation authority.
 
 ## Persian digit-shaping contract
 
@@ -86,8 +86,8 @@ No `gravityflow.entry-detail.persian-digits` diagnostics capability is added bec
 
 ## Isolation and preservation
 
-- Date-family exact-version failure does not disable the digit adapter.
-- Digit hook/locale/asset/DOM failure does not weaken date-family exact-version admission.
+- Date-family canonical-identity or invalid/non-string-version failure does not disable the independent digit adapter.
+- Digit hook/locale/asset/DOM failure does not weaken the date-family host-identity/marker contract.
 - Inbox/Status Batch 1 contracts are unchanged.
 - DB/GFAPI/REST/query/export/workflow/assignment/deadline/overdue/expiration/schedule semantics remain host-owned.
 - Entry Detail Schedule Jalali calendar admission remains unchanged.
@@ -97,6 +97,6 @@ No `gravityflow.entry-detail.persian-digits` diagnostics capability is added bec
 
 ## Validation boundary
 
-Focused PHP/JS tests cover exact 3.1.0 behavior; date-family synthetic version drift and five-call defect-class fail-closed behavior; marker lifecycle, GMT/timestamp/conversion fallback, partial/mixed diagnostic non-attribution; independent synthetic version drift for the digit adapter; exact DOM root/field scoping; excluded descendants; and machine-state non-mutation.
+Focused PHP/JS tests cover the authentic 3.1.0 behavior baseline; valid newer string-version admission including the five-call `3.2.0` diagnostic boundary; non-string boolean/integer version rejection; marker lifecycle, GMT/timestamp/conversion fallback, partial/mixed diagnostic non-attribution; independent synthetic version drift for the digit adapter; exact DOM root/field scoping; excluded descendants; and machine-state non-mutation.
 
 Authentic acceptance still requires exact-final-Head CI, Artifact Install Smoke, G008 Jalali Presentation Runtime and WU008 Licensed Real Integration against the unchanged Owner-supplied Gravity Flow 3.1.0 package. Unavailable execution is `NOT_PROVEN`, never inferred as pass.

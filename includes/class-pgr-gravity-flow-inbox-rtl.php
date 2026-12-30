@@ -10,7 +10,7 @@
 defined( 'ABSPATH' ) || exit;
 
 final class PGR_Gravity_Flow_Inbox_RTL {
-	/** Only the authentically exercised Gravity Flow host is admitted. */
+	/** Only hosts meeting canonical identity and native producer contracts are admitted. */
 
 	/**
 	 * The Settings API is the sole opt-in authority; missing/malformed means OFF.
@@ -33,7 +33,7 @@ final class PGR_Gravity_Flow_Inbox_RTL {
 			return;
 		}
 
-		// Gravity Flow 3.1.0 builds the grids on this filter at priority 10.
+		// Gravity Flow builds the grids on this filter at priority 10.
 		// Run after that producer, before later presentation integrations.
 		add_filter( 'gravityflow_js_config_shared', array( $this, 'inbox_grid_config' ), 11, 1 );
 	}
@@ -74,7 +74,7 @@ final class PGR_Gravity_Flow_Inbox_RTL {
 	}
 
 	/**
-	 * Admit only a Grid that the real Gravity Flow 3.1.0 Inbox producer
+	 * Admit only a Grid that the native Gravity Flow Inbox producer
 	 * could have emitted in this request. The vendor's Task model computes
 	 * the full assignee/type/location/hash identity from its own searchArgs.
 	 * This covers admin, shortcode and block without guessing an ID prefix.
@@ -90,7 +90,7 @@ final class PGR_Gravity_Flow_Inbox_RTL {
 		}
 
 		$options = $grid['grid_options'];
-		// Gravity Flow 3.1.0 Inbox_Service_Provider::get_config_for_grids().
+		// Gravity Flow Inbox_Service_Provider::get_config_for_grids() structure contract.
 		if ( ! isset( $options['searchArgs'], $options['columnDefs'], $options['rowData'], $options['paginationPageSize'] ) ||
 			! is_array( $options['searchArgs'] ) || ! is_array( $options['columnDefs'] ) ||
 			! count( $options['columnDefs'] ) || ! is_array( $options['rowData'] ) ||
@@ -121,7 +121,7 @@ final class PGR_Gravity_Flow_Inbox_RTL {
 	}
 
 	/**
-	 * Fail closed on absent vendor, aliases, or unqualified versions.
+	 * Fail closed on absent vendor, aliases, or invalid host identity.
 	 *
 	 * @return bool
 	 */

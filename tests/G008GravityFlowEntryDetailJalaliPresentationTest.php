@@ -276,9 +276,10 @@ final class G008GravityFlowEntryDetailJalaliPresentationTest extends TestCase {
 		$this->assertStringContainsString( "'date_i18n'", $source );
 		$this->assertStringContainsString( "'gravityflow_below_workflow_info_entry_detail'", $source );
 		$this->assertStringContainsString( 'true !== $gmt', $source );
-		$this->assertStringContainsString( "PGR_PATH . 'includes/localization/products.php'", $source );
-		$this->assertStringContainsString( "['target_version']", $source );
-		$this->assertStringContainsString( 'is_exact_qualified_date_family_host()', $source );
+		$this->assertStringContainsString( 'has_qualified_host_identity()', $source );
+		$this->assertStringNotContainsString( 'is_exact_qualified_date_family_host', $source );
+		$this->assertStringNotContainsString( 'includes/localization/products.php', $source );
+		$this->assertStringNotContainsString( "['target_version']", $source );
 		$this->assertStringNotContainsString( 'get_due_date_timestamp()', $source );
 		$this->assertStringNotContainsString( 'get_schedule_timestamp()', $source );
 		$this->assertStringNotContainsString( 'get_expiration_timestamp()', $source );

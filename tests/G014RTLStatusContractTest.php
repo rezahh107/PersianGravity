@@ -51,12 +51,66 @@ final class G014RTLStatusContractTest extends TestCase {
 
 	#[RunInSeparateProcess]
 	#[PreserveGlobalState( false )]
-	public function test_unsupported_version_and_partial_host_are_not_admitted() {
+	public function test_partial_host_is_unknown_and_valid_non_310_version_is_admitted() {
 		$this->load_contract();
 		define( 'GRAVITY_FLOW_VERSION', '3.2.0' );
 		$GLOBALS['pgr_test_fired_actions']['plugins_loaded'] = 1;
 		$this->assertSame( 'unknown', pgr_gravity_flow_inbox_rtl_status()['host'] );
 		define( 'GRAVITY_FLOW_PLUGIN_BASENAME', 'gravityflow/gravityflow.php' );
+		$this->assertSame( 'admitted', pgr_gravity_flow_inbox_rtl_status()['host'] );
+	}
+
+	#[RunInSeparateProcess]
+	#[PreserveGlobalState( false )]
+	public function test_empty_version_is_unsupported() {
+		$this->load_contract();
+		define( 'GRAVITY_FLOW_VERSION', '' );
+		define( 'GRAVITY_FLOW_PLUGIN_BASENAME', 'gravityflow/gravityflow.php' );
+		$this->assertSame( 'unsupported', pgr_gravity_flow_inbox_rtl_status()['host'] );
+	}
+
+	#[RunInSeparateProcess]
+	#[PreserveGlobalState( false )]
+	public function test_whitespace_version_is_unsupported() {
+		$this->load_contract();
+		define( 'GRAVITY_FLOW_VERSION', 'not a version' );
+		define( 'GRAVITY_FLOW_PLUGIN_BASENAME', 'gravityflow/gravityflow.php' );
+		$this->assertSame( 'unsupported', pgr_gravity_flow_inbox_rtl_status()['host'] );
+	}
+
+	#[RunInSeparateProcess]
+	#[PreserveGlobalState( false )]
+	public function test_overlong_version_is_unsupported() {
+		$this->load_contract();
+		define( 'GRAVITY_FLOW_VERSION', str_repeat( '1', 33 ) );
+		define( 'GRAVITY_FLOW_PLUGIN_BASENAME', 'gravityflow/gravityflow.php' );
+		$this->assertSame( 'unsupported', pgr_gravity_flow_inbox_rtl_status()['host'] );
+	}
+
+	#[RunInSeparateProcess]
+	#[PreserveGlobalState( false )]
+	public function test_leading_dash_version_is_unsupported() {
+		$this->load_contract();
+		define( 'GRAVITY_FLOW_VERSION', '-3.2.0' );
+		define( 'GRAVITY_FLOW_PLUGIN_BASENAME', 'gravityflow/gravityflow.php' );
+		$this->assertSame( 'unsupported', pgr_gravity_flow_inbox_rtl_status()['host'] );
+	}
+
+	#[RunInSeparateProcess]
+	#[PreserveGlobalState( false )]
+	public function test_special_char_version_is_unsupported() {
+		$this->load_contract();
+		define( 'GRAVITY_FLOW_VERSION', '3.2.0;bad' );
+		define( 'GRAVITY_FLOW_PLUGIN_BASENAME', 'gravityflow/gravityflow.php' );
+		$this->assertSame( 'unsupported', pgr_gravity_flow_inbox_rtl_status()['host'] );
+	}
+
+	#[RunInSeparateProcess]
+	#[PreserveGlobalState( false )]
+	public function test_wrong_basename_with_valid_version_is_unsupported() {
+		$this->load_contract();
+		define( 'GRAVITY_FLOW_VERSION', '3.2.0' );
+		define( 'GRAVITY_FLOW_PLUGIN_BASENAME', 'other/gravityflow.php' );
 		$this->assertSame( 'unsupported', pgr_gravity_flow_inbox_rtl_status()['host'] );
 	}
 

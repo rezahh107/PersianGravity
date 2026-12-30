@@ -1,7 +1,7 @@
 #
 msgid ""
 msgstr ""
-"Project-Id-Version: Persian Gravity Forms 5.0.1\n"
+"Project-Id-Version: Persian Gravity Forms 5.1.0\n"
 "Report-Msgid-Bugs-To: https://wordpress.org/support/plugin/PersianGravity\n"
 "POT-Creation-Date: 2026-09-27T05:44:15+00:00\n"
 "Language: fa_IR\n"
@@ -866,8 +866,8 @@ msgid "Enable native Inbox RTL (default: off)"
 msgstr "فعال‌سازی RTL بومی جدول (پیش‌فرض: خاموش)"
 
 #: admin/class-pgr-admin.php
-msgid "Only the identified Gravity Flow 3.1.0 host is admitted. ON does not prove GPP compatibility."
-msgstr "فقط Gravity Flow 3.1.0 با شناسهٔ رسمی پشتیبانی می‌شود. روشن‌بودن گزینه به معنی سازگاری اثبات‌شده با GPP نیست."
+msgid "Only the canonical Gravity Flow host with a valid runtime contract is admitted. ON does not prove GPP compatibility."
+msgstr "فقط میزبان رسمی Gravity Flow با قرارداد معتبر زمان اجرا پذیرفته می‌شود. روشن‌بودن گزینه به معنی سازگاری اثبات‌شده با GPP نیست."
 
 #: admin/class-pgr-admin.php
 msgid "Check compatibility"
