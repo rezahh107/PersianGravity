@@ -1,3 +1,7 @@
+## Current validation boundary — 2026-12-30
+
+The Owner decision dated 2026-12-29 removes real-site acceptance from active development goals. GitHub currently reports `WU008 Licensed Real Integration` as `disabled_manually`. WU008 run records, test plans and qualification statements below remain evidence scoped to their named historical candidate or feature; they do not create a universal development-completion or acceptance gate. This alignment does not enable, restore or replace WU008, or require full lab restoration. Apply the active CI and product-specific checks relevant to the changed behavior. Preserve exact-package, licensing, privacy, data-integrity and evidence restrictions wherever those apply. A disabled, skipped or unexecuted workflow is not a PASS; report the affected behavior as `NOT_RUN` or `NOT_PROVEN`, as applicable.
+
 ## PGR-29 — GravityView protective suspension (2026-12-16)
 ## Current release 5.1.0 Owner decision — Entry Detail runtime gate
 
