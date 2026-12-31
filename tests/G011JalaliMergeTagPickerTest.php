@@ -564,16 +564,12 @@ final class G011JalaliMergeTagPickerTest extends TestCase {
 		$this->assertStringNotContainsString( 'html', $css );
 
 		// Plain button rule must not share a selector list with :has() so browsers without :has() still apply RTL.
-		$blocks = array_filter( explode( '}', $css ) );
-		$this->assertGreaterThanOrEqual( 2, count( $blocks ) );
-		$plain_selector_found = false;
-		foreach ( $blocks as $block ) {
-			$selector = explode( '{', $block, 2 )[0];
-			if ( false !== strpos( $selector, 'button[data-value^="{pgr_jdate_"]' ) && false === strpos( $selector, ':has(' ) ) {
-				$plain_selector_found = true;
-			}
-		}
-		$this->assertTrue( $plain_selector_found, 'Plain button RTL selector must be isolated from :has() rules.' );
+		$selectors = array_values( array_filter( explode( '{direction:rtl;text-align:right;}', $css ) ) );
+		$this->assertCount( 3, $selectors );
+		$this->assertStringContainsString( 'button[data-value^="{pgr_jdate_"]', $selectors[0] );
+		$this->assertStringNotContainsString( ':has(', $selectors[0], 'Plain button RTL selector must be isolated from :has() rules.' );
+		$this->assertStringContainsString( ':has(', $selectors[1] );
+		$this->assertStringContainsString( ':has(', $selectors[2] );
 
 		// Registered-only gform_admin must be skipped in favor of enqueued gform_settings.
 		$GLOBALS['pgr_test_style_states'] = array(
