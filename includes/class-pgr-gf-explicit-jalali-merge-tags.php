@@ -531,7 +531,7 @@ final class PGR_GF_Explicit_Jalali_Merge_Tags {
 			}
 
 			$raw_label = isset( $field->label ) && null !== $field->label ? (string) $field->label : '';
-			$stripped  = function_exists( 'wp_strip_all_tags' ) ? wp_strip_all_tags( $raw_label ) : strip_tags( $raw_label );
+			$stripped  = wp_strip_all_tags( $raw_label );
 			$collapsed = preg_replace( '/\s+/u', ' ', $stripped );
 			$clean     = trim( is_string( $collapsed ) ? $collapsed : $stripped );
 			$display   = '' === $clean ? 'بدون عنوان' : $clean;

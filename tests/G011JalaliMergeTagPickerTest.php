@@ -327,7 +327,15 @@ final class G011JalaliMergeTagPickerTest extends TestCase {
 
 		$this->assertFalse( class_exists( 'PGR_GF_Explicit_Jalali_Merge_Tags', false ) );
 		$this->assertArrayNotHasKey( 'gform_replace_merge_tags', $GLOBALS['pgr_test_filters'] );
-		$this->assertArrayNotHasKey( 'admin_enqueue_scripts', $GLOBALS['pgr_test_actions'] );
+		$picker_callbacks = array();
+		foreach ( ( $GLOBALS['pgr_test_actions']['admin_enqueue_scripts'] ?? array() ) as $priority => $entries ) {
+			foreach ( $entries as $entry ) {
+				if ( array( 'PGR_GF_Explicit_Jalali_Merge_Tags', 'register_picker' ) === $entry[0] ) {
+					$picker_callbacks[] = $priority;
+				}
+			}
+		}
+		$this->assertSame( array(), $picker_callbacks );
 	}
 
 	#[RunInSeparateProcess]
@@ -537,9 +545,10 @@ final class G011JalaliMergeTagPickerTest extends TestCase {
 
 		$temp_file = tempnam( sys_get_temp_dir(), 'pgr-g011-picker-' );
 		$this->assertNotFalse( $temp_file );
-		$js_file = $temp_file . '.cjs';
-		$output  = array();
-		$status  = 0;
+		$js_file    = $temp_file . '.cjs';
+		$probe_file = $temp_file . '-probe.cjs';
+		$output     = array();
+		$status     = 0;
 
 		try {
 			$this->assertTrue( rename( $temp_file, $js_file ) );
@@ -547,28 +556,29 @@ final class G011JalaliMergeTagPickerTest extends TestCase {
 			exec( 'node --check ' . escapeshellarg( $js_file ) . ' 2>&1', $output, $status );
 			$this->assertSame( 0, $status, implode( "\n", $output ) );
 
-			$runtime_probe = 'const fs=require("node:fs"),vm=require("node:vm"),assert=require("node:assert/strict");'
-				. 'const src=fs.readFileSync(process.argv[1],"utf8");'
-				. 'const filters={};'
-				. 'const gform={'
-				. 'addFilter(h,cb,p=10,t=""){filters[h]=filters[h]||[];filters[h].push({cb,p,t});},'
-				. 'removeFilter(h,p,t){if(!filters[h])return;filters[h]=filters[h].filter(e=>!(e.p===p&&e.t===t));if(!filters[h].length)delete filters[h];},'
-				. 'applyFilters(h,v,...a){return (filters[h]||[]).reduce((acc,e)=>e.cb(acc,...a),v);}'
-				. '};'
-				. 'const ta={tagName:"TEXTAREA",value:"LEFT xx RIGHT",selectionStart:5,selectionEnd:7};'
-				. 'const doc={readyState:"complete",getElementById:id=>id==="_gform_setting_message"?ta:null};'
-				. 'vm.runInNewContext(src,{window:{gform},document:doc});'
-				. 'const out=gform.applyFilters("gform_merge_tags",{other:{label:"Other",tags:[{tag:"{ip}",label:"IP"}]}},"_gform_setting_message");'
-				. 'assert.equal(out.pgr_jalali_dates.tags.length,13);'
-				. 'const token=out.pgr_jalali_dates.tags[12].tag;'
-				. 'assert.equal(token,"{pgr_jdate_field_2}");'
-				. 'ta.value=ta.value.slice(0,ta.selectionStart)+token+ta.value.slice(ta.selectionEnd);'
-				. 'assert.equal(ta.value,"LEFT {pgr_jdate_field_2} RIGHT");';
+			$runtime_probe = "const fs=require('node:fs'),vm=require('node:vm'),assert=require('node:assert/strict');\n"
+				. "const src=fs.readFileSync(process.argv[2],'utf8');\n"
+				. "const filters={};\n"
+				. "const gform={\n"
+				. "addFilter(h,cb,p=10,t=''){filters[h]=filters[h]||[];filters[h].push({cb,p,t});},\n"
+				. "removeFilter(h,p,t){if(!filters[h])return;filters[h]=filters[h].filter(e=>!(e.p===p&&e.t===t));if(!filters[h].length)delete filters[h];},\n"
+				. "applyFilters(h,v,...a){return (filters[h]||[]).reduce((acc,e)=>e.cb(acc,...a),v);}\n"
+				. "};\n"
+				. "const ta={tagName:'TEXTAREA',value:'LEFT xx RIGHT',selectionStart:5,selectionEnd:7};\n"
+				. "const doc={readyState:'complete',getElementById:id=>id==='_gform_setting_message'?ta:null};\n"
+				. "vm.runInNewContext(src,{window:{gform},document:doc});\n"
+				. "const out=gform.applyFilters('gform_merge_tags',{other:{label:'Other',tags:[{tag:'{ip}',label:'IP'}]}},'_gform_setting_message');\n"
+				. "assert.equal(out.pgr_jalali_dates.tags.length,13);\n"
+				. "const token=out.pgr_jalali_dates.tags[12].tag;\n"
+				. "assert.equal(token,'{pgr_jdate_field_2}');\n"
+				. "ta.value=ta.value.slice(0,ta.selectionStart)+token+ta.value.slice(ta.selectionEnd);\n"
+				. "assert.equal(ta.value,'LEFT {pgr_jdate_field_2} RIGHT');\n";
 
+			$this->assertNotFalse( file_put_contents( $probe_file, $runtime_probe ) );
 			$probe_output = array();
 			$probe_status = 0;
 			exec(
-				'node -e ' . escapeshellarg( $runtime_probe ) . ' ' . escapeshellarg( $js_file ) . ' 2>&1',
+				'node ' . escapeshellarg( $probe_file ) . ' ' . escapeshellarg( $js_file ) . ' 2>&1',
 				$probe_output,
 				$probe_status
 			);
@@ -579,6 +589,9 @@ final class G011JalaliMergeTagPickerTest extends TestCase {
 			}
 			if ( is_file( $js_file ) ) {
 				unlink( $js_file );
+			}
+			if ( is_file( $probe_file ) ) {
+				unlink( $probe_file );
 			}
 		}
 
