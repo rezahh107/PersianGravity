@@ -51,3 +51,28 @@ Prior evidence: [PR #84](https://github.com/rezahh107/PersianGravity/pull/84), [
 PR [#86](https://github.com/rezahh107/PersianGravity/pull/86) **MERGED**, final tested Head `cc1f88807e5dedeb560c647df62169eaafb37ed2`, main `06a5406a7b477a0db6485c0901ff894b53a3a0ca`. The earlier historical sentence describing the PR #84 proposal must not be read as current product status. Explicit tags are now production source in main. At this dated post-merge checkpoint, the merge itself was not a release. Public [`v4.9.0`](https://github.com/rezahh107/PersianGravity/releases/tag/v4.9.0) was subsequently published on 2026-10-28; G-012 Help/Overview changes merged via PR #92 after that release remain unreleased. No deployment is claimed.
 
 Exact licensed GF 3.1.1.1 [WU008 #40653366355](https://github.com/rezahh107/PersianGravity/actions/runs/40653366355) SUCCESS: 29 token-matrix checks, Text browser 3/3, Page/Redirect real-browser destination 8/8 enabled/disabled, enabled-handler en_US fallback 13, native 9/9, no-send notification and preserved source data; [G008 #40653366365](https://github.com/rezahh107/PersianGravity/actions/runs/40653366365), [CI #40653366413](https://github.com/rezahh107/PersianGravity/actions/runs/40653366413) and [install smoke #40653366393](https://github.com/rezahh107/PersianGravity/actions/runs/40653366393) SUCCESS. Post-merge main CI and install smoke were also successful. Separate explicit-tag usage in third-party add-on contexts, newer GF packages, real live-site destination routes and actual outbound email delivery remain NOT QUALIFIED. Do not equate merged code or CI success with a public release.
+
+## Native Merge Tag picker discoverability (PGR-12)
+
+When `jalali_presentation` is enabled and site locale is `fa_IR`, the native Gravity Forms Merge Tags selector on Notification Message (`notification_edit`) and Text Confirmation (`confirmation`) editors (`_gform_setting_message`) exposes the Persian group `تاریخ‌های جلالی` via `gform_merge_tags`:
+
+| Token | Persian label | Category |
+| --- | --- | --- |
+| `{pgr_jdate_created}` | تاریخ و ساعت ثبت | Date-time |
+| `{pgr_jdate_created_date}` | تاریخ ثبت | Date |
+| `{pgr_jdate_created_time}` | ساعت ثبت | Time |
+| `{pgr_jdate_updated}` | تاریخ و ساعت آخرین ویرایش | Date-time |
+| `{pgr_jdate_updated_date}` | تاریخ آخرین ویرایش | Date |
+| `{pgr_jdate_updated_time}` | ساعت آخرین ویرایش | Time |
+| `{pgr_jdate_payment}` | تاریخ و ساعت پرداخت | Date-time |
+| `{pgr_jdate_payment_date}` | تاریخ پرداخت | Date |
+| `{pgr_jdate_payment_time}` | ساعت پرداخت | Time |
+| `{pgr_jdate_today}` | تاریخ و ساعت فعلی | Date-time |
+| `{pgr_jdate_today_date}` | تاریخ امروز | Date |
+| `{pgr_jdate_today_time}` | ساعت فعلی | Time |
+| `{pgr_jdate_field_N}` | تاریخ جلالی فیلد «{label}» (شناسه N) | Dynamic Gregorian `GF_Field_Date` only |
+
+- **Exclusions:** `pgr_jalali_date` fields, non-date fields, `GF_Field_Date` subclasses, mutated `inputType`, duplicate IDs, cross-form `formId`, non-positive/malformed IDs, and malformed field metadata are excluded. Empty labels render as `بدون عنوان`.
+- **Compatibility:** capability-based across Gravity Forms >= `3.0` with no exact-version lock. Missing/disabled module, non-`fa_IR` site locale, unsupported screen/target element, missing capability/script handle, or incompatible JS/PHP behavioral contract degrades safely to the native picker.
+- **Rendering:** picker-selected items insert the exact existing token into the host editor and are rendered solely by the existing `gform_replace_merge_tags` / G-008 pipeline.
+- **Evidence boundary:** repository PHPUnit, Node.js contract/simulation, and CI checks verify the PHP/JS contracts; real licensed WordPress + Gravity Forms Chromium/TinyMCE interaction, live keyboard/RTL geometry, and live GFAPI save/submission remain `NOT_PROVEN` while `WU008 Licensed Real Integration` is `disabled_manually`.

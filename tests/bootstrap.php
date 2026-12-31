@@ -13,6 +13,7 @@ $GLOBALS['pgr_test_enqueued']        = array();
 $GLOBALS['pgr_test_styles']          = array();
 $GLOBALS['pgr_test_inline_scripts']  = array();
 $GLOBALS['pgr_test_inline_styles']   = array();
+$GLOBALS['pgr_test_script_states']   = array();
 $GLOBALS['pgr_test_style_states']    = array();
 $GLOBALS['pgr_test_locale']          = 'en_US';
 $GLOBALS['pgr_test_is_rtl']          = false;
@@ -20,6 +21,47 @@ $GLOBALS['pgr_test_timezone']        = 'UTC';
 
 function add_action( $hook, $callback, $priority = 10, $accepted_args = 1 ) { $GLOBALS['pgr_test_actions'][ $hook ][ $priority ][] = array( $callback, $accepted_args ); }
 function add_filter( $hook, $callback, $priority = 10, $accepted_args = 1 ) { $GLOBALS['pgr_test_filters'][ $hook ][ $priority ][] = array( $callback, $accepted_args ); }
+function has_filter( $hook, $callback = false ) {
+	$priorities = $GLOBALS['pgr_test_filters'][ $hook ] ?? array();
+	if ( empty( $priorities ) ) {
+		return false;
+	}
+	if ( false === $callback ) {
+		return true;
+	}
+	ksort( $priorities, SORT_NUMERIC );
+	foreach ( $priorities as $priority => $entries ) {
+		foreach ( $entries as $entry ) {
+			if ( $entry[0] === $callback ) {
+				return $priority;
+			}
+		}
+	}
+	return false;
+}
+function remove_filter( $hook, $callback, $priority = 10 ) {
+	if ( empty( $GLOBALS['pgr_test_filters'][ $hook ][ $priority ] ) ) {
+		return false;
+	}
+	$removed = false;
+	$kept    = array();
+	foreach ( $GLOBALS['pgr_test_filters'][ $hook ][ $priority ] as $entry ) {
+		if ( ! $removed && $entry[0] === $callback ) {
+			$removed = true;
+			continue;
+		}
+		$kept[] = $entry;
+	}
+	if ( empty( $kept ) ) {
+		unset( $GLOBALS['pgr_test_filters'][ $hook ][ $priority ] );
+	} else {
+		$GLOBALS['pgr_test_filters'][ $hook ][ $priority ] = $kept;
+	}
+	if ( empty( $GLOBALS['pgr_test_filters'][ $hook ] ) ) {
+		unset( $GLOBALS['pgr_test_filters'][ $hook ] );
+	}
+	return $removed;
+}
 function apply_filters( $hook, $value, ...$args ) {
 	$callbacks = $GLOBALS['pgr_test_filters'][ $hook ] ?? array();
 	ksort( $callbacks, SORT_NUMERIC );
@@ -43,7 +85,7 @@ function __( $text ) { return $text; }
 function esc_html( $text ) { return htmlspecialchars( (string) $text, ENT_QUOTES, 'UTF-8' ); }
 function esc_attr( $text ) { return htmlspecialchars( (string) $text, ENT_QUOTES, 'UTF-8' ); }
 function esc_js( $text ) { return addslashes( (string) $text ); }
-function wp_json_encode( $value ) { return json_encode( $value ); }
+function wp_json_encode( $value, $options = 0, $depth = 512 ) { return json_encode( $value, $options, $depth ); }
 function wp_strip_all_tags( $text ) { return strip_tags( (string) $text ); }
 function absint( $value ) { return abs( (int) $value ); }
 function rgar( $array, $key, $default = null ) { return is_array( $array ) && array_key_exists( $key, $array ) ? $array[ $key ] : $default; }
@@ -63,6 +105,7 @@ function wp_enqueue_style( $handle ) { $GLOBALS['pgr_test_styles'][] = $handle; 
 function wp_add_inline_script( $handle, $data, $position = 'after' ) { $GLOBALS['pgr_test_inline_scripts'][] = array( 'handle' => $handle, 'data' => $data, 'position' => $position ); return true; }
 function wp_add_inline_style( $handle, $data ) { $GLOBALS['pgr_test_inline_styles'][] = array( 'handle' => $handle, 'data' => $data ); return true; }
 function wp_style_is( $handle, $status = 'enqueued' ) { return ! empty( $GLOBALS['pgr_test_style_states'][ $handle ][ $status ] ); }
+function wp_script_is( $handle, $status = 'enqueued' ) { return ! empty( $GLOBALS['pgr_test_script_states'][ $handle ][ $status ] ) || ( 'enqueued' === $status && in_array( $handle, $GLOBALS['pgr_test_enqueued'] ?? array(), true ) ); }
 function did_action( $hook ) { return $GLOBALS['pgr_test_fired_actions'][ $hook ] ?? 0; }
 function determine_locale() { return $GLOBALS['pgr_test_locale']; }
 function get_locale() { return $GLOBALS['pgr_test_site_locale'] ?? $GLOBALS['pgr_test_locale']; }
