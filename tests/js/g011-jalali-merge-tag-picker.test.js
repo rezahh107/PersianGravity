@@ -34,7 +34,7 @@ const SYSTEM_TAGS = [
  */
 function extractInlineTemplateFromPhp() {
 	const methodMatch = phpSource.match(
-		/public static function picker_inline_script_template\(\): string \{\s*return ([\s\S]*?);\s*\}/
+		/public static function picker_inline_script_template\(\): string \{\s*return ([\s\S]*?__PGR_JALALI_PICKER_CATALOG__\);\s*';)\s*\}/
 	);
 	assert.ok( methodMatch, 'picker_inline_script_template() method must exist in PHP source' );
 
@@ -59,7 +59,16 @@ function extractInlineTemplateFromPhp() {
 	return reconstructed;
 }
 
+function extractRetryScriptFromPhp() {
+	const constMatch = phpSource.match(
+		/public const PICKER_RETRY_SCRIPT = '([^']+)';/
+	);
+	assert.ok( constMatch, 'PICKER_RETRY_SCRIPT constant must exist in PHP source' );
+	return constMatch[ 1 ];
+}
+
 const INLINE_TEMPLATE = extractInlineTemplateFromPhp();
+const RETRY_SCRIPT = extractRetryScriptFromPhp();
 
 function buildInlineScript( catalog ) {
 	return INLINE_TEMPLATE.replace(
@@ -650,4 +659,107 @@ test( 'degrades safely when client-side host capabilities are missing or behavio
 		'_gform_setting_message'
 	);
 	assert.equal( loadingResult.pgr_jalali_dates.tags.length, 12 );
+} );
+
+test( 'retries registration cleanly when window.gform loads after before-inline script', () => {
+	const script = buildInlineScript( makeSampleCatalog() );
+	const domListeners = [];
+	const doc = {
+		readyState: 'loading',
+		getElementById( id ) {
+			return id === '_gform_setting_message'
+				? { tagName: 'TEXTAREA', value: '', selectionStart: 0, selectionEnd: 0 }
+				: null;
+		},
+		addEventListener( eventName, handler, options ) {
+			domListeners.push( { eventName, handler, options } );
+		},
+	};
+
+	// Scenario A: window.gform appears between 'before' and 'after' retry trigger.
+	const winA = {};
+	vm.runInNewContext( script, { window: winA, document: doc } );
+	assert.equal( typeof winA.__pgr_jdate_picker_retry, 'function' );
+	assert.equal( domListeners.length, 1 );
+	assert.equal( domListeners[ 0 ].eventName, 'DOMContentLoaded' );
+	assert.deepEqual( normalize( domListeners[ 0 ].options ), { once: true } );
+
+	winA.gform = createGformHooks();
+	vm.runInNewContext( RETRY_SCRIPT, { window: winA, document: doc } );
+	assert.equal( winA.__pgr_jdate_picker_retry, null );
+	assert.equal( winA.gform._filters.gform_merge_tags.length, 1 );
+	assert.equal( winA.gform._filters.__pgr_jdate_picker_contract_probe__, undefined );
+
+	// Firing DOMContentLoaded afterward is a strict no-op (no duplicate filter).
+	domListeners[ 0 ].handler();
+	assert.equal( winA.gform._filters.gform_merge_tags.length, 1 );
+	const outA = winA.gform.applyFilters( 'gform_merge_tags', createNativeGroups(), '_gform_setting_message' );
+	assert.equal( outA.pgr_jalali_dates.tags.length, 12 );
+
+	// Scenario B: window.gform appears after 'after' trigger and before DOMContentLoaded.
+	domListeners.length = 0;
+	const winB = {};
+	vm.runInNewContext( script, { window: winB, document: doc } );
+	vm.runInNewContext( RETRY_SCRIPT, { window: winB, document: doc } );
+	assert.equal( typeof winB.__pgr_jdate_picker_retry, 'function' );
+	winB.gform = createGformHooks();
+	assert.equal( domListeners.length, 1 );
+	domListeners[ 0 ].handler();
+	assert.equal( winB.__pgr_jdate_picker_retry, null );
+	assert.equal( winB.gform._filters.gform_merge_tags.length, 1 );
+	const outB = winB.gform.applyFilters( 'gform_merge_tags', createNativeGroups(), '_gform_setting_message' );
+	assert.equal( outB.pgr_jalali_dates.tags.length, 12 );
+
+	// Scenario C: window.gform remains missing across 'before', 'after', and DOMContentLoaded.
+	domListeners.length = 0;
+	const winC = {};
+	assert.doesNotThrow( () => {
+		vm.runInNewContext( script, { window: winC, document: doc } );
+		vm.runInNewContext( RETRY_SCRIPT, { window: winC, document: doc } );
+		assert.equal( domListeners.length, 1 );
+		domListeners[ 0 ].handler();
+	} );
+	assert.equal( winC.__pgr_jdate_picker_retry, null );
+} );
+
+test( 'tolerates third-party group quirks and contentEditable editor while keeping core guards strict', () => {
+	const script = buildInlineScript( makeSampleCatalog() );
+	const gform = createGformHooks();
+	const contentEditableDoc = createEditorDocument( {
+		element: { tagName: 'DIV', isContentEditable: true },
+		readyState: 'complete',
+	} );
+
+	vm.runInNewContext( script, { window: { gform }, document: contentEditableDoc } );
+
+	// Third-party metadata property, malformed non-core group, and numeric field label must not block PGR-12.
+	const groupsWithAddonQuirks = createNativeGroups();
+	groupsWithAddonQuirks.third_party_meta = 'v2';
+	groupsWithAddonQuirks.broken_addon = { label: { bad: true }, tags: 'not-array' };
+	groupsWithAddonQuirks.numeric_label_addon = {
+		label: 'Addon',
+		tags: [ { tag: '{addon_num}', label: 123 } ],
+	};
+	groupsWithAddonQuirks.partially_bad_addon = {
+		label: 'Partial',
+		tags: [ { tag: '{ok}', label: 'OK' }, { bad: true } ],
+	};
+
+	const tolerantResult = gform.applyFilters(
+		'gform_merge_tags',
+		groupsWithAddonQuirks,
+		'_gform_setting_message'
+	);
+	assert.ok( tolerantResult.pgr_jalali_dates );
+	assert.equal( tolerantResult.pgr_jalali_dates.tags.length, 12 );
+
+	// Core-group contract corruption still fails closed.
+	const brokenCore = createNativeGroups();
+	brokenCore.other = { label: 'Other', tags: [ { value: '{ip}', text: 'IP' } ] };
+	const rejectedCore = gform.applyFilters(
+		'gform_merge_tags',
+		brokenCore,
+		'_gform_setting_message'
+	);
+	assert.equal( rejectedCore.pgr_jalali_dates, undefined );
 } );

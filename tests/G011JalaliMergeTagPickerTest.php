@@ -497,6 +497,51 @@ final class G011JalaliMergeTagPickerTest extends TestCase {
 
 	#[RunInSeparateProcess]
 	#[PreserveGlobalState( false )]
+	public function test_resolve_requested_form_id_prefers_rgget_when_available(): void {
+		$this->boot_picker_runtime_stubs();
+		$this->enable_jalali_presentation_module();
+		( new PGR_GF_Explicit_Jalali_Merge_Tags() )->hooks();
+
+		GFAPI::$forms = array(
+			10 => array(
+				'id'     => 10,
+				'fields' => array(
+					$this->make_date_field( 2, 'Visit', 'mdy', 10 ),
+				),
+			),
+		);
+
+		eval(
+			'function rgget( $name, $array = null ) {'
+			. ' unset( $array );'
+			. ' return array_key_exists( $name, $GLOBALS["pgr_test_rgget"] ?? array() ) ? $GLOBALS["pgr_test_rgget"][ $name ] : "";'
+			. '}'
+		);
+
+		// Valid rgget('id') succeeds even when $_GET['id'] is absent.
+		unset( $_GET['id'] );
+		$GLOBALS['pgr_test_rgget']          = array( 'id' => '10' );
+		$GLOBALS['pgr_test_inline_scripts'] = array();
+		$GLOBALS['pgr_test_inline_styles']  = array();
+		PGR_GF_Explicit_Jalali_Merge_Tags::register_picker();
+		$this->assertCount( 2, $GLOBALS['pgr_test_inline_scripts'] );
+		$catalog = $this->decode_catalog_from_inline_script( $GLOBALS['pgr_test_inline_scripts'][0]['data'] );
+		$this->assertCount( 13, $catalog['tags'] );
+
+		// Missing or invalid rgget('id') fails closed even if $_GET['id'] were populated.
+		$_GET['id'] = '10';
+		foreach ( array( '', '0', '-5', '010', '10abc', array( '10' ), null ) as $bad_id ) {
+			$GLOBALS['pgr_test_rgget']          = array( 'id' => $bad_id );
+			$GLOBALS['pgr_test_inline_scripts'] = array();
+			$GLOBALS['pgr_test_inline_styles']  = array();
+			PGR_GF_Explicit_Jalali_Merge_Tags::register_picker();
+			$this->assertSame( array(), $GLOBALS['pgr_test_inline_scripts'] );
+			$this->assertSame( array(), $GLOBALS['pgr_test_inline_styles'] );
+		}
+	}
+
+	#[RunInSeparateProcess]
+	#[PreserveGlobalState( false )]
 	public function test_scoped_rtl_style_attaches_only_when_picker_activates(): void {
 		$this->boot_picker_runtime_stubs();
 		$this->enable_jalali_presentation_module();
@@ -512,17 +557,51 @@ final class G011JalaliMergeTagPickerTest extends TestCase {
 		$this->run_picker_and_get_inline_script( 10 );
 		$this->assertCount( 1, $GLOBALS['pgr_test_inline_styles'] );
 		$this->assertSame( 'gform_admin', $GLOBALS['pgr_test_inline_styles'][0]['handle'] );
-		$this->assertStringContainsString( '[data-js-input-id="_gform_setting_message"]', $GLOBALS['pgr_test_inline_styles'][0]['data'] );
-		$this->assertStringContainsString( 'direction:rtl', $GLOBALS['pgr_test_inline_styles'][0]['data'] );
-		$this->assertStringNotContainsString( 'html', $GLOBALS['pgr_test_inline_styles'][0]['data'] );
+		$css = $GLOBALS['pgr_test_inline_styles'][0]['data'];
+		$this->assertStringContainsString( '[data-js-input-id="_gform_setting_message"]', $css );
+		$this->assertStringContainsString( '.gform-dropdown button[data-value^="{pgr_jdate_"]', $css );
+		$this->assertStringContainsString( 'direction:rtl', $css );
+		$this->assertStringNotContainsString( 'html', $css );
 
-		// Fallback to common when gform_admin/gform_settings are absent.
+		// Plain button rule must not share a selector list with :has() so browsers without :has() still apply RTL.
+		$blocks = array_filter( explode( '}', $css ) );
+		$this->assertGreaterThanOrEqual( 2, count( $blocks ) );
+		$plain_selector_found = false;
+		foreach ( $blocks as $block ) {
+			$selector = explode( '{', $block, 2 )[0];
+			if ( false !== strpos( $selector, 'button[data-value^="{pgr_jdate_"]' ) && false === strpos( $selector, ':has(' ) ) {
+				$plain_selector_found = true;
+			}
+		}
+		$this->assertTrue( $plain_selector_found, 'Plain button RTL selector must be isolated from :has() rules.' );
+
+		// Registered-only gform_admin must be skipped in favor of enqueued gform_settings.
 		$GLOBALS['pgr_test_style_states'] = array(
-			'common' => array( 'enqueued' => true ),
+			'gform_admin'    => array( 'registered' => true ),
+			'gform_settings' => array( 'enqueued' => true ),
+		);
+		$this->run_picker_and_get_inline_script( 10 );
+		$this->assertCount( 1, $GLOBALS['pgr_test_inline_styles'] );
+		$this->assertSame( 'gform_settings', $GLOBALS['pgr_test_inline_styles'][0]['handle'] );
+
+		// Registered-only gform_admin must also fall through to enqueued common.
+		$GLOBALS['pgr_test_style_states'] = array(
+			'gform_admin' => array( 'registered' => true ),
+			'common'      => array( 'enqueued' => true ),
 		);
 		$this->run_picker_and_get_inline_script( 10 );
 		$this->assertCount( 1, $GLOBALS['pgr_test_inline_styles'] );
 		$this->assertSame( 'common', $GLOBALS['pgr_test_inline_styles'][0]['handle'] );
+
+		// Registered-only handles across the board must not attach dead inline CSS.
+		$GLOBALS['pgr_test_style_states'] = array(
+			'gform_admin'    => array( 'registered' => true ),
+			'gform_settings' => array( 'registered' => true ),
+			'common'         => array( 'registered' => true ),
+			'wp-admin'       => array( 'registered' => true ),
+		);
+		$this->run_picker_and_get_inline_script( 10 );
+		$this->assertSame( array(), $GLOBALS['pgr_test_inline_styles'] );
 	}
 
 	#[RunInSeparateProcess]
@@ -541,11 +620,13 @@ final class G011JalaliMergeTagPickerTest extends TestCase {
 			),
 		);
 
-		$script = $this->run_picker_and_get_inline_script( 10 );
+		$script       = $this->run_picker_and_get_inline_script( 10 );
+		$retry_script = PGR_GF_Explicit_Jalali_Merge_Tags::PICKER_RETRY_SCRIPT;
 
 		$temp_file = tempnam( sys_get_temp_dir(), 'pgr-g011-picker-' );
 		$this->assertNotFalse( $temp_file );
 		$js_file    = $temp_file . '.cjs';
+		$retry_file = $temp_file . '-retry.cjs';
 		$probe_file = $temp_file . '-probe.cjs';
 		$output     = array();
 		$status     = 0;
@@ -553,32 +634,49 @@ final class G011JalaliMergeTagPickerTest extends TestCase {
 		try {
 			$this->assertTrue( rename( $temp_file, $js_file ) );
 			$this->assertNotFalse( file_put_contents( $js_file, $script ) );
+			$this->assertNotFalse( file_put_contents( $retry_file, $retry_script ) );
 			exec( 'node --check ' . escapeshellarg( $js_file ) . ' 2>&1', $output, $status );
 			$this->assertSame( 0, $status, implode( "\n", $output ) );
+			$retry_output = array();
+			$retry_status = 0;
+			exec( 'node --check ' . escapeshellarg( $retry_file ) . ' 2>&1', $retry_output, $retry_status );
+			$this->assertSame( 0, $retry_status, implode( "\n", $retry_output ) );
 
 			$runtime_probe = "const fs=require('node:fs'),vm=require('node:vm'),assert=require('node:assert/strict');\n"
 				. "const src=fs.readFileSync(process.argv[2],'utf8');\n"
-				. "const filters={};\n"
-				. "const gform={\n"
-				. "addFilter(h,cb,p=10,t=''){filters[h]=filters[h]||[];filters[h].push({cb,p,t});},\n"
-				. "removeFilter(h,p,t){if(!filters[h])return;filters[h]=filters[h].filter(e=>!(e.p===p&&e.t===t));if(!filters[h].length)delete filters[h];},\n"
-				. "applyFilters(h,v,...a){return (filters[h]||[]).reduce((acc,e)=>e.cb(acc,...a),v);}\n"
+				. "const retry=fs.readFileSync(process.argv[3],'utf8');\n"
+				. "const makeGform=()=>{\n"
+				. " const filters={};\n"
+				. " return {\n"
+				. "  addFilter(h,cb,p=10,t=''){filters[h]=filters[h]||[];filters[h].push({cb,p,t});},\n"
+				. "  removeFilter(h,p,t){if(!filters[h])return;filters[h]=filters[h].filter(e=>!(e.p===p&&e.t===t));if(!filters[h].length)delete filters[h];},\n"
+				. "  applyFilters(h,v,...a){return (filters[h]||[]).reduce((acc,e)=>e.cb(acc,...a),v);}\n"
+				. " };\n"
 				. "};\n"
 				. "const ta={tagName:'TEXTAREA',value:'LEFT xx RIGHT',selectionStart:5,selectionEnd:7};\n"
 				. "const doc={readyState:'complete',getElementById:id=>id==='_gform_setting_message'?ta:null};\n"
+				. "const gform=makeGform();\n"
 				. "vm.runInNewContext(src,{window:{gform},document:doc});\n"
 				. "const out=gform.applyFilters('gform_merge_tags',{other:{label:'Other',tags:[{tag:'{ip}',label:'IP'}]}},'_gform_setting_message');\n"
 				. "assert.equal(out.pgr_jalali_dates.tags.length,13);\n"
 				. "const token=out.pgr_jalali_dates.tags[12].tag;\n"
 				. "assert.equal(token,'{pgr_jdate_field_2}');\n"
 				. "ta.value=ta.value.slice(0,ta.selectionStart)+token+ta.value.slice(ta.selectionEnd);\n"
-				. "assert.equal(ta.value,'LEFT {pgr_jdate_field_2} RIGHT');\n";
+				. "assert.equal(ta.value,'LEFT {pgr_jdate_field_2} RIGHT');\n"
+				. "const deferredWin={};\n"
+				. "vm.runInNewContext(src,{window:deferredWin,document:doc});\n"
+				. "assert.equal(typeof deferredWin.__pgr_jdate_picker_retry,'function');\n"
+				. "deferredWin.gform=makeGform();\n"
+				. "vm.runInNewContext(retry,{window:deferredWin,document:doc});\n"
+				. "assert.equal(deferredWin.__pgr_jdate_picker_retry,null);\n"
+				. "const deferredOut=deferredWin.gform.applyFilters('gform_merge_tags',{other:{label:'Other',tags:[{tag:'{ip}',label:'IP'}]}},'_gform_setting_message');\n"
+				. "assert.equal(deferredOut.pgr_jalali_dates.tags.length,13);\n";
 
 			$this->assertNotFalse( file_put_contents( $probe_file, $runtime_probe ) );
 			$probe_output = array();
 			$probe_status = 0;
 			exec(
-				'node ' . escapeshellarg( $probe_file ) . ' ' . escapeshellarg( $js_file ) . ' 2>&1',
+				'node ' . escapeshellarg( $probe_file ) . ' ' . escapeshellarg( $js_file ) . ' ' . escapeshellarg( $retry_file ) . ' 2>&1',
 				$probe_output,
 				$probe_status
 			);
@@ -589,6 +687,9 @@ final class G011JalaliMergeTagPickerTest extends TestCase {
 			}
 			if ( is_file( $js_file ) ) {
 				unlink( $js_file );
+			}
+			if ( is_file( $retry_file ) ) {
+				unlink( $retry_file );
 			}
 			if ( is_file( $probe_file ) ) {
 				unlink( $probe_file );
@@ -746,9 +847,12 @@ final class G011JalaliMergeTagPickerTest extends TestCase {
 
 		PGR_GF_Explicit_Jalali_Merge_Tags::register_picker();
 
-		$this->assertCount( 1, $GLOBALS['pgr_test_inline_scripts'] );
+		$this->assertCount( 2, $GLOBALS['pgr_test_inline_scripts'] );
 		$this->assertSame( 'gform_gravityforms_admin', $GLOBALS['pgr_test_inline_scripts'][0]['handle'] );
 		$this->assertSame( 'before', $GLOBALS['pgr_test_inline_scripts'][0]['position'] );
+		$this->assertSame( 'gform_gravityforms_admin', $GLOBALS['pgr_test_inline_scripts'][1]['handle'] );
+		$this->assertSame( 'after', $GLOBALS['pgr_test_inline_scripts'][1]['position'] );
+		$this->assertSame( PGR_GF_Explicit_Jalali_Merge_Tags::PICKER_RETRY_SCRIPT, $GLOBALS['pgr_test_inline_scripts'][1]['data'] );
 		return $GLOBALS['pgr_test_inline_scripts'][0]['data'];
 	}
 

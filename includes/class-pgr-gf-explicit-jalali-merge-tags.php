@@ -23,13 +23,18 @@ final class PGR_GF_Explicit_Jalali_Merge_Tags {
 	private const ADMIN_SCRIPT_HANDLE = 'gform_gravityforms_admin';
 
 	/** Candidate admin stylesheet handles for scoped Jalali-group RTL alignment. */
-	private const ADMIN_STYLE_HANDLES = array( 'gform_admin', 'gform_settings', 'common' );
+	private const ADMIN_STYLE_HANDLES = array( 'gform_admin', 'gform_settings', 'common', 'wp-admin' );
 
 	/** Supported Gravity Forms admin subpages hosting the qualified message editor. */
 	private const SUPPORTED_ADMIN_PAGES = array( 'notification_edit', 'confirmation' );
 
-	/** Scoped RTL rule affecting only the Jalali merge-tag group and its items. */
-	private const PICKER_RTL_CSS = '[data-js-input-id="_gform_setting_message"] button[data-value^="{pgr_jdate_"],[data-js-input-id="_gform_setting_message"] li.gform-dropdown__group:has(button[data-value^="{pgr_jdate_"]){direction:rtl;text-align:right;}';
+	/** Idempotent post-bundle trigger retrying registration if window.gform loads after before-inline execution. */
+	public const PICKER_RETRY_SCRIPT = 'if(window&&typeof window.__pgr_jdate_picker_retry==="function"){window.__pgr_jdate_picker_retry();}';
+
+	/** Scoped RTL rules affecting only Jalali merge-tag items and groups; plain selector separated from :has(). */
+	private const PICKER_RTL_CSS = '[data-js-input-id="_gform_setting_message"] button[data-value^="{pgr_jdate_"],.gform-dropdown button[data-value^="{pgr_jdate_"]{direction:rtl;text-align:right;}'
+		. '[data-js-input-id="_gform_setting_message"] li.gform-dropdown__group:has(button[data-value^="{pgr_jdate_"]){direction:rtl;text-align:right;}'
+		. '.gform-dropdown li.gform-dropdown__group:has(button[data-value^="{pgr_jdate_"]){direction:rtl;text-align:right;}';
 
 	/**
 	 * Authoritative G-011 system-date token families and readable Persian labels.
@@ -126,6 +131,7 @@ final class PGR_GF_Explicit_Jalali_Merge_Tags {
 				return;
 			}
 
+			wp_add_inline_script( self::ADMIN_SCRIPT_HANDLE, self::PICKER_RETRY_SCRIPT, 'after' );
 			self::attach_picker_rtl_style();
 		} catch ( Throwable $exception ) {
 			unset( $exception );
@@ -188,22 +194,7 @@ final class PGR_GF_Explicit_Jalali_Merge_Tags {
 		return '(function(window,document,catalog){' . "\n"
 			. "\t" . '"use strict";' . "\n"
 			. "\t" . 'try{' . "\n"
-			. "\t\t" . 'if(!window||!catalog||typeof catalog.label!=="string"||!Array.isArray(catalog.tags)||!window.gform||typeof window.gform!=="object"||typeof window.gform.addFilter!=="function"||typeof window.gform.applyFilters!=="function"){' . "\n"
-			. "\t\t\t" . 'return;' . "\n"
-			. "\t\t" . '}' . "\n"
-			. "\t\t" . 'var gform=window.gform;' . "\n"
-			. "\t\t" . 'var probeHook="__pgr_jdate_picker_contract_probe__";' . "\n"
-			. "\t\t" . 'var probeValue={};' . "\n"
-			. "\t\t" . 'var probeMatched=false;' . "\n"
-			. "\t\t" . 'gform.addFilter(probeHook,function(candidate,elementId){' . "\n"
-			. "\t\t\t" . 'probeMatched=candidate===probeValue&&elementId==="_gform_setting_message";' . "\n"
-			. "\t\t\t" . 'return candidate;' . "\n"
-			. "\t\t" . '},10,"pgr_jalali_picker_probe");' . "\n"
-			. "\t\t" . 'var probeResult=gform.applyFilters(probeHook,probeValue,"_gform_setting_message");' . "\n"
-			. "\t\t" . 'if(typeof gform.removeFilter==="function"){' . "\n"
-			. "\t\t\t" . 'gform.removeFilter(probeHook,10,"pgr_jalali_picker_probe");' . "\n"
-			. "\t\t" . '}' . "\n"
-			. "\t\t" . 'if(!probeMatched||probeResult!==probeValue){' . "\n"
+			. "\t\t" . 'if(!window||!catalog||typeof catalog.label!=="string"||!Array.isArray(catalog.tags)){' . "\n"
 			. "\t\t\t" . 'return;' . "\n"
 			. "\t\t" . '}' . "\n"
 			. "\t\t" . 'var cloneCatalog=function(source){' . "\n"
@@ -224,6 +215,9 @@ final class PGR_GF_Explicit_Jalali_Merge_Tags {
 			. "\t\t\t" . 'if(!target){' . "\n"
 			. "\t\t\t\t" . 'return document.readyState==="loading";' . "\n"
 			. "\t\t\t" . '}' . "\n"
+			. "\t\t\t" . 'if(target.isContentEditable===true){' . "\n"
+			. "\t\t\t\t" . 'return true;' . "\n"
+			. "\t\t\t" . '}' . "\n"
 			. "\t\t\t" . 'var tagName=typeof target.tagName==="string"?target.tagName.toUpperCase():"";' . "\n"
 			. "\t\t\t" . 'if(tagName==="TEXTAREA"){' . "\n"
 			. "\t\t\t\t" . 'return typeof target.value==="string";' . "\n"
@@ -234,6 +228,7 @@ final class PGR_GF_Explicit_Jalali_Merge_Tags {
 			. "\t\t\t" . '}' . "\n"
 			. "\t\t\t" . 'return false;' . "\n"
 			. "\t\t" . '};' . "\n"
+			. "\t\t" . 'var coreGroupKeys={ungrouped:1,required:1,optional:1,pricing:1,other:1,custom:1};' . "\n"
 			. "\t\t" . 'var hasCompatibleGroupsContract=function(groups){' . "\n"
 			. "\t\t\t" . 'if(!groups||typeof groups!=="object"||Array.isArray(groups)||!Object.isExtensible(groups)){' . "\n"
 			. "\t\t\t\t" . 'return false;' . "\n"
@@ -250,48 +245,102 @@ final class PGR_GF_Explicit_Jalali_Merge_Tags {
 			. "\t\t\t\t" . 'if(key==="pgr_jalali_dates"){' . "\n"
 			. "\t\t\t\t\t" . 'continue;' . "\n"
 			. "\t\t\t\t" . '}' . "\n"
+			. "\t\t\t\t" . 'var isCore=Object.prototype.hasOwnProperty.call(coreGroupKeys,key);' . "\n"
 			. "\t\t\t\t" . 'var group=groups[key];' . "\n"
 			. "\t\t\t\t" . 'if(!group||typeof group!=="object"||Array.isArray(group)||!Array.isArray(group.tags)){' . "\n"
-			. "\t\t\t\t\t" . 'return false;' . "\n"
+			. "\t\t\t\t\t" . 'if(isCore){return false;}' . "\n"
+			. "\t\t\t\t\t" . 'continue;' . "\n"
 			. "\t\t\t\t" . '}' . "\n"
-			. "\t\t\t\t" . 'nativeGroupCount++;' . "\n"
-			. "\t\t\t\t" . 'if(typeof group.label==="string"){' . "\n"
-			. "\t\t\t\t\t" . 'labeledGroupCount++;' . "\n"
-			. "\t\t\t\t" . '}else if(group.label!==false&&group.label!==null&&typeof group.label!=="undefined"){' . "\n"
-			. "\t\t\t\t\t" . 'return false;' . "\n"
+			. "\t\t\t\t" . 'var isStringLabel=typeof group.label==="string";' . "\n"
+			. "\t\t\t\t" . 'if(!isStringLabel&&group.label!==false&&group.label!==null&&typeof group.label!=="undefined"){' . "\n"
+			. "\t\t\t\t\t" . 'if(isCore){return false;}' . "\n"
+			. "\t\t\t\t\t" . 'continue;' . "\n"
 			. "\t\t\t\t" . '}' . "\n"
+			. "\t\t\t\t" . 'var groupValid=true;' . "\n"
+			. "\t\t\t\t" . 'var groupTagCount=0;' . "\n"
 			. "\t\t\t\t" . 'for(var j=0;j<group.tags.length;j++){' . "\n"
 			. "\t\t\t\t\t" . 'var entry=group.tags[j];' . "\n"
-			. "\t\t\t\t\t" . 'if(!entry||typeof entry!=="object"||Array.isArray(entry)||typeof entry.tag!=="string"||typeof entry.label!=="string"){' . "\n"
-			. "\t\t\t\t\t\t" . 'return false;' . "\n"
+			. "\t\t\t\t\t" . 'if(!entry||typeof entry!=="object"||Array.isArray(entry)||typeof entry.tag!=="string"||(typeof entry.label!=="string"&&typeof entry.label!=="number")){' . "\n"
+			. "\t\t\t\t\t\t" . 'if(isCore){return false;}' . "\n"
+			. "\t\t\t\t\t\t" . 'groupValid=false;' . "\n"
+			. "\t\t\t\t\t\t" . 'break;' . "\n"
 			. "\t\t\t\t\t" . '}' . "\n"
 			. "\t\t\t\t\t" . 'if(entry.tag!==""){' . "\n"
-			. "\t\t\t\t\t\t" . 'nativeTagCount++;' . "\n"
+			. "\t\t\t\t\t\t" . 'groupTagCount++;' . "\n"
 			. "\t\t\t\t\t" . '}' . "\n"
 			. "\t\t\t\t" . '}' . "\n"
+			. "\t\t\t\t" . 'if(!groupValid){' . "\n"
+			. "\t\t\t\t\t" . 'continue;' . "\n"
+			. "\t\t\t\t" . '}' . "\n"
+			. "\t\t\t\t" . 'nativeGroupCount++;' . "\n"
+			. "\t\t\t\t" . 'if(isStringLabel){' . "\n"
+			. "\t\t\t\t\t" . 'labeledGroupCount++;' . "\n"
+			. "\t\t\t\t" . '}' . "\n"
+			. "\t\t\t\t" . 'nativeTagCount+=groupTagCount;' . "\n"
 			. "\t\t\t" . '}' . "\n"
 			. "\t\t\t" . 'return nativeGroupCount>0&&labeledGroupCount>0&&nativeTagCount>0;' . "\n"
 			. "\t\t" . '};' . "\n"
 			. "\t\t" . 'window.__pgr_jdate_picker_catalog=cloneCatalog(catalog);' . "\n"
-			. "\t\t" . 'if(gform.__pgr_jdate_picker_registered===true){' . "\n"
+			. "\t\t" . 'var attemptRegister=function(){' . "\n"
+			. "\t\t\t" . 'try{' . "\n"
+			. "\t\t\t\t" . 'var gform=window.gform;' . "\n"
+			. "\t\t\t\t" . 'if(!gform||typeof gform!=="object"||typeof gform.addFilter!=="function"||typeof gform.applyFilters!=="function"){' . "\n"
+			. "\t\t\t\t\t" . 'return false;' . "\n"
+			. "\t\t\t\t" . '}' . "\n"
+			. "\t\t\t\t" . 'if(gform.__pgr_jdate_picker_registered===true){' . "\n"
+			. "\t\t\t\t\t" . 'window.__pgr_jdate_picker_retry=null;' . "\n"
+			. "\t\t\t\t\t" . 'return true;' . "\n"
+			. "\t\t\t\t" . '}' . "\n"
+			. "\t\t\t\t" . 'var probeHook="__pgr_jdate_picker_contract_probe__";' . "\n"
+			. "\t\t\t\t" . 'var probeValue={};' . "\n"
+			. "\t\t\t\t" . 'var probeMatched=false;' . "\n"
+			. "\t\t\t\t" . 'gform.addFilter(probeHook,function(candidate,elementId){' . "\n"
+			. "\t\t\t\t\t" . 'probeMatched=candidate===probeValue&&elementId==="_gform_setting_message";' . "\n"
+			. "\t\t\t\t\t" . 'return candidate;' . "\n"
+			. "\t\t\t\t" . '},10,"pgr_jalali_picker_probe");' . "\n"
+			. "\t\t\t\t" . 'var probeResult=gform.applyFilters(probeHook,probeValue,"_gform_setting_message");' . "\n"
+			. "\t\t\t\t" . 'if(typeof gform.removeFilter==="function"){' . "\n"
+			. "\t\t\t\t\t" . 'gform.removeFilter(probeHook,10,"pgr_jalali_picker_probe");' . "\n"
+			. "\t\t\t\t" . '}' . "\n"
+			. "\t\t\t\t" . 'if(!probeMatched||probeResult!==probeValue){' . "\n"
+			. "\t\t\t\t\t" . 'return false;' . "\n"
+			. "\t\t\t\t" . '}' . "\n"
+			. "\t\t\t\t" . 'gform.addFilter("gform_merge_tags",function(groups,elementId){' . "\n"
+			. "\t\t\t\t\t" . 'try{' . "\n"
+			. "\t\t\t\t\t\t" . 'if(elementId!=="_gform_setting_message"){' . "\n"
+			. "\t\t\t\t\t\t\t" . 'return groups;' . "\n"
+			. "\t\t\t\t\t\t" . '}' . "\n"
+			. "\t\t\t\t\t\t" . 'var activeCatalog=window.__pgr_jdate_picker_catalog;' . "\n"
+			. "\t\t\t\t\t\t" . 'if(!activeCatalog||!Array.isArray(activeCatalog.tags)||activeCatalog.tags.length===0||!hasCompatibleTargetEditor()||!hasCompatibleGroupsContract(groups)){' . "\n"
+			. "\t\t\t\t\t\t\t" . 'return groups;' . "\n"
+			. "\t\t\t\t\t\t" . '}' . "\n"
+			. "\t\t\t\t\t\t" . 'groups.pgr_jalali_dates=cloneCatalog(activeCatalog);' . "\n"
+			. "\t\t\t\t\t\t" . 'return groups;' . "\n"
+			. "\t\t\t\t\t" . '}catch(err){' . "\n"
+			. "\t\t\t\t\t\t" . 'return groups;' . "\n"
+			. "\t\t\t\t\t" . '}' . "\n"
+			. "\t\t\t\t" . '},10,"pgr_jalali_dates");' . "\n"
+			. "\t\t\t\t" . 'gform.__pgr_jdate_picker_registered=true;' . "\n"
+			. "\t\t\t\t" . 'window.__pgr_jdate_picker_retry=null;' . "\n"
+			. "\t\t\t\t" . 'return true;' . "\n"
+			. "\t\t\t" . '}catch(err){' . "\n"
+			. "\t\t\t\t" . 'return false;' . "\n"
+			. "\t\t\t" . '}' . "\n"
+			. "\t\t" . '};' . "\n"
+			. "\t\t" . 'if(attemptRegister()){' . "\n"
 			. "\t\t\t" . 'return;' . "\n"
 			. "\t\t" . '}' . "\n"
-			. "\t\t" . 'gform.addFilter("gform_merge_tags",function(groups,elementId){' . "\n"
-			. "\t\t\t" . 'try{' . "\n"
-			. "\t\t\t\t" . 'if(elementId!=="_gform_setting_message"){' . "\n"
-			. "\t\t\t\t\t" . 'return groups;' . "\n"
+			. "\t\t" . 'window.__pgr_jdate_picker_retry=attemptRegister;' . "\n"
+			. "\t\t" . 'if(document&&document.readyState==="loading"&&typeof document.addEventListener==="function"){' . "\n"
+			. "\t\t\t" . 'document.addEventListener("DOMContentLoaded",function(){' . "\n"
+			. "\t\t\t\t" . 'if(window.__pgr_jdate_picker_retry===attemptRegister){' . "\n"
+			. "\t\t\t\t\t" . 'attemptRegister();' . "\n"
+			. "\t\t\t\t\t" . 'if(window.__pgr_jdate_picker_retry===attemptRegister){' . "\n"
+			. "\t\t\t\t\t\t" . 'window.__pgr_jdate_picker_retry=null;' . "\n"
+			. "\t\t\t\t\t" . '}' . "\n"
 			. "\t\t\t\t" . '}' . "\n"
-			. "\t\t\t\t" . 'var activeCatalog=window.__pgr_jdate_picker_catalog;' . "\n"
-			. "\t\t\t\t" . 'if(!activeCatalog||!Array.isArray(activeCatalog.tags)||activeCatalog.tags.length===0||!hasCompatibleTargetEditor()||!hasCompatibleGroupsContract(groups)){' . "\n"
-			. "\t\t\t\t\t" . 'return groups;' . "\n"
-			. "\t\t\t\t" . '}' . "\n"
-			. "\t\t\t\t" . 'groups.pgr_jalali_dates=cloneCatalog(activeCatalog);' . "\n"
-			. "\t\t\t\t" . 'return groups;' . "\n"
-			. "\t\t\t" . '}catch(err){' . "\n"
-			. "\t\t\t\t" . 'return groups;' . "\n"
-			. "\t\t\t" . '}' . "\n"
-			. "\t\t" . '},10,"pgr_jalali_dates");' . "\n"
-			. "\t\t" . 'gform.__pgr_jdate_picker_registered=true;' . "\n"
+			. "\t\t\t" . '},{once:true});' . "\n"
+			. "\t\t" . '}' . "\n"
 			. "\t" . '}catch(err){' . "\n"
 			. "\t\t" . 'return;' . "\n"
 			. "\t" . '}' . "\n"
@@ -701,8 +750,7 @@ final class PGR_GF_Explicit_Jalali_Merge_Tags {
 		}
 
 		foreach ( self::ADMIN_STYLE_HANDLES as $style_handle ) {
-			if ( wp_style_is( $style_handle, 'enqueued' ) || wp_style_is( $style_handle, 'registered' ) ) {
-				wp_add_inline_style( $style_handle, self::PICKER_RTL_CSS );
+			if ( wp_style_is( $style_handle, 'enqueued' ) && wp_add_inline_style( $style_handle, self::PICKER_RTL_CSS ) ) {
 				return;
 			}
 		}
