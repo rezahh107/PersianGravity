@@ -57,6 +57,8 @@ The V1 `VALIDATED_PRODUCT_RANGE` is Gregorian `1800-01-01..2124-03-19`. Outside 
 
 G-011 adds opt-in, explicit Jalali Merge Tags in `fa_IR`: use `{pgr_jdate_created_date}`, `{pgr_jdate_updated_date}`, `{pgr_jdate_payment_date}`, or `{pgr_jdate_today_date}` for system dates; `{pgr_jdate_field_2}` converts an actual Gregorian Date field with ID 2. Date/time variants are documented in `docs/G011_EXPLICIT_JALALI_MERGE_TAGS.md`. Insert them deliberately in Gravity Forms Text Confirmations, supported Page/Redirect Query Strings, or Notifications. Existing native Merge Tags are never converted automatically and existing forms require manual editing. The module defaults OFF; an absent handler may leave dedicated tags unresolved. Exact GF 3.1.1.1 qualification does not imply support for all newer versions, third-party consumers or live production routes.
 
+With the PGR-12 native picker addendum, enabled `jalali_presentation` on `fa_IR` exposes the Persian group `تاریخ‌های جلالی` inside the native Gravity Forms Notification Message and Text Confirmation (`_gform_setting_message`) Merge Tags picker via capability-based `gform_merge_tags` integration (12 existing system-date tokens plus eligible current-form native Gregorian `GF_Field_Date` fields), reusing the existing G-011/G-008 replacement path and degrading safely to native behavior when prerequisites are unavailable or incompatible. Authentic licensed browser/host qualification remains `NOT_PROVEN` while WU008 is manually disabled.
+
 = Structured Scanner =
 
 Structured Scanner is a transient, display-only controller. Raw scan input is not intentionally persisted as the Scanner field value. Parsed outputs map only to ordinary `text` and `hidden` fields. Mapping is validated as one atomic update plan and fails closed for invalid scans or mappings.
@@ -123,6 +125,7 @@ Source/unit tests are not equivalent to a real licensed WordPress + Gravity Form
 == Changelog ==
 
 = Unreleased =
+* Added capability-based G-011 native Merge Tag picker discoverability (PGR-12): when `jalali_presentation` is enabled and site locale is `fa_IR`, registers the Persian group `تاریخ‌های جلالی` on Notification Message and Text Confirmation (`_gform_setting_message`) editors via `gform_merge_tags` with the 12 existing system-date tokens and eligible current-form native Gregorian `GF_Field_Date` fields, scoped RTL rules, behavioral compatibility probes, and fail-safe native fallback without exact host-version locks.
 
 = 5.1.0 =
 * Migrated Gravity Flow Entry Detail workflow-info date presentation (`jalali_presentation`, OFF by default) from exact `'3.1.0'` version equality to canonical `gravityflow/gravityflow.php` host identity plus its runtime marker/format contract, keeping `GRAVITY_FLOW_VERSION` as bounded diagnostic provenance only.
